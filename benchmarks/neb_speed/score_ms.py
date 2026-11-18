@@ -139,6 +139,9 @@ def summarize(results, refs, ratios_file) -> dict:
             rows.append({"r": r, "cls": cls, "why": why, "ge": ge, "method_ge": ge - (ver["grad"] + ver["hess"] * ratio),
                          "ratio": ratio, **route_metrics(r, ref)})
         ok = [x for x in rows if x["cls"] == "success"]
+        per_rxn = defaultdict(list)
+        for x in rows:
+            per_rxn[x["r"]["reaction"]].append(x["cls"])
         where = Counter()
         tot = 0.0
         for x in rows:
@@ -148,6 +151,8 @@ def summarize(results, refs, ratios_file) -> dict:
                 tot += w
         table[m] = {
             "runs": len(rows), "success": sum(x["cls"] == "success" for x in rows),
+            "reactions": len(per_rxn), "reactions_all_seeds": sum(all(c == "success" for c in v) for v in per_rxn.values()),
+            "reactions_any_seed": sum(any(c == "success" for c in v) for v in per_rxn.values()),
             "partial": sum(x["cls"] == "partial" for x in rows), "fail": sum(x["cls"] == "fail" for x in rows),
             "median_cost_ge_success": _q([x["ge"] for x in ok], 50), "p90_cost_ge_success": _q([x["ge"] for x in ok], 90),
             "median_method_ge_success": _q([x["method_ge"] for x in ok], 50),
@@ -172,10 +177,11 @@ def summarize(results, refs, ratios_file) -> dict:
 
 def markdown(table, refs, title) -> str:
     L = [f"### {title}", "",
-         "| method | runs | success | partial | fail | median cost (grad-eq) | p90 | median band+splits+refine | median path searches | intermediates found / missed / extra | spurious splits | missed splits | median wall s | core-h |",
-         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
+         "| method | runs | success | partial | fail | rxns solved (any seed / all seeds) | median cost (grad-eq) | p90 | median band+splits+refine | median path searches | intermediates found / missed / extra | spurious splits | missed splits | median wall s | core-h |",
+         "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|"]
     for m, t in table.items():
-        L.append(f"| {m} | {t['runs']} | {t['success']} | {t['partial']} | {t['fail']} | {t['median_cost_ge_success']:.0f} | "
+        L.append(f"| {m} | {t['runs']} | {t['success']} | {t['partial']} | {t['fail']} | "
+                 f"{t['reactions_any_seed']} / {t['reactions_all_seeds']} of {t['reactions']} | {t['median_cost_ge_success']:.0f} | "
                  f"{t['p90_cost_ge_success']:.0f} | {t['median_method_ge_success']:.0f} | {t['median_path_searches']:.0f} | "
                  f"{t['intermediates_found']} / {t['intermediates_missed']} / {t['intermediates_extra']} | {t['spurious_splits']} | "
                  f"{t['missed_splits']} | {t['median_wall_s_success']:.1f} | {t['core_hours']:.2f} |")
