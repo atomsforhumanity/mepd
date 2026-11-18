@@ -75,3 +75,11 @@ def test_handoff_arm_hands_off_and_reuses_the_mode_check_hessian(tmp_path):
     # the refiner's starting Hessian is the gate's (same geometry): a cache hit, not a second Hessian
     assert sites["ts_refine:find_ts>ts_opt"]["hess"] == 0 and sites["ts_refine:find_ts>ts_opt"]["hess_cached"] == 1
     json.dumps(res, default=str)
+
+
+def test_core_handoff_hands_off_through_neb_core_hooks(tmp_path):
+    res = run_one.run(RXN, "core_handoff", 0, tmp_path / "core")
+    assert res["status"] == "verified" and res["band"]["handed_off"] and res["band"]["reason"] == "stopped"
+    sites = res["counts"]["by_site"]
+    assert sum(v["hess"] for k, v in sites.items() if "mode_check" in k) == 1
+    assert sites["ts_refine:find_ts>ts_opt"]["hess"] == 0 and sites["ts_refine:find_ts>ts_opt"]["hess_cached"] == 1

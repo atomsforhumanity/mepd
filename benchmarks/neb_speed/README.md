@@ -44,7 +44,9 @@ intermediate (scored "step"), not a fall-back.
 `handoff_gate.py` (pure functions of coordinates, energies, gradients and a Hessian) and `handoff.py` (mepd's
 NEB wrapped, neb.py unchanged): climbing image on during the run, gated early stop, hand-off to mepd.find_ts
 (qcopt) or Sella, fallback to the band. Methods `handoff`, `handoff_sella`, `handoff_noalign` and the sweep
-grid `ho_c<climb>_s<stop>_a<cos|off>_l<latch>[_sella]`. Tests: tests/test_handoff_gate.py.
+grid `ho_c<climb>_s<stop>_a<cos|off>_l<latch>[_sella]`; recommended `handoff_rec`. On team42/core's neb_core:
+`core_handoff` (recommended), `core_handoff_sella`, grid `coreho_s<stop>_a<cos|off>`. Tests:
+tests/test_handoff_gate.py, tests/test_handoff_run.py.
 
 ## What a run records
 

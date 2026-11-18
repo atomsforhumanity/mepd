@@ -149,3 +149,14 @@ def test_after_refine():
         assert hg.after_refine("verified", ends) == "fallback"
     assert hg.after_refine("refine_failed") == "fallback"
     assert hg.after_refine("not_first_order") == "fallback"
+
+
+def test_rigid_tangent_has_no_rigid_part():
+    rng = np.random.default_rng(3)
+    X = rng.normal(size=(5, 4, 3))
+    E = np.array([0, 2, 5, 3, 1.0]) * KCAL
+    T = hg.tangents(X, E, rigid=True)
+    for i in range(1, 4):
+        B = hg.rigid_body_basis(X[i])
+        assert np.allclose(B.T @ T[i].ravel(), 0, atol=1e-10)
+        assert np.linalg.norm(T[i]) == pytest.approx(1.0)

@@ -38,6 +38,8 @@ class GateParams:
     recheck_factor: float = 0.5    # after a failed mode check: the next check at this x the failed force
     max_checks: int = 3            # mode checks (Hessians) at most per band
     min_drop_kcal: float = 0.5     # an interior image this far below the maxima on both sides is an intermediate
+    rigid_tangent: bool = False    # forces against the tangent without its rigid-body part (as neb_core's
+                                   # rigid_tangent; mepd's neb.py keeps it)
 
 
 @dataclass(frozen=True)
@@ -77,12 +79,19 @@ def improved_tangent(x_prev, x, x_next, e_prev, e, e_next) -> np.ndarray:
     return t / n if n > 0 else t
 
 
-def tangents(X, E) -> np.ndarray:
-    """Unit tangents of every image (zeros at the two ends)."""
+def tangents(X, E, rigid: bool = False) -> np.ndarray:
+    """Unit tangents of every image (zeros at the two ends); `rigid`: with translation and rotation about
+    the image's centroid removed (Cartesian-orthogonal), then renormalized."""
     X, E = np.asarray(X, float), np.asarray(E, float)
     T = np.zeros_like(X)
     for i in range(1, len(X) - 1):
-        T[i] = improved_tangent(X[i - 1], X[i], X[i + 1], E[i - 1], E[i], E[i + 1])
+        t = improved_tangent(X[i - 1], X[i], X[i + 1], E[i - 1], E[i], E[i + 1])
+        if rigid:
+            B = rigid_body_basis(X[i])
+            t = (t.ravel() - B @ (B.T @ t.ravel())).reshape(t.shape)
+            n = np.linalg.norm(t)
+            t = t / n if n > 0 else t
+        T[i] = t
     return T
 
 
@@ -96,9 +105,9 @@ def max_atom_norm(v) -> float:
     return float(np.max(np.linalg.norm(v, axis=1))) if v.size else 0.0
 
 
-def perp_forces(X, E, G) -> np.ndarray:
+def perp_forces(X, E, G, rigid: bool = False) -> np.ndarray:
     """Largest atomic |perpendicular gradient| of each image (0 at the ends)."""
-    T = tangents(X, E)
+    T = tangents(X, E, rigid)
     G = np.asarray(G, float)
     f = np.zeros(len(G))
     for i in range(1, len(G) - 1):
@@ -170,7 +179,7 @@ def gate_step(state: GateState, p: GateParams, X, E, G, ids=None) -> tuple[GateS
     off now: no mode check asked for)."""
     X, E, G = np.asarray(X, float), np.asarray(E, float), np.asarray(G, float)
     ids = list(ids) if ids is not None else list(range(len(E)))
-    f = perp_forces(X, E, G)
+    f = perp_forces(X, E, G, p.rigid_tangent)
     fmax = float(f[1:-1].max()) if len(f) > 2 else 0.0
     ci = climbing_index(E)
     mins = interior_minima(E, p.min_drop_kcal)
