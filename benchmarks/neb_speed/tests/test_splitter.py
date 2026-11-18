@@ -21,15 +21,18 @@ KCAL = 627.509474
 def test_label_end():
     assert label_end("a", "a", "b") == "A"
     assert label_end("b", "a", "b") == "B"
-    assert label_end("c", "a", "b", earlier=("c",)) == "earlier"
-    assert label_end("x", "a", "b", earlier=("c",)) == "new"
+    assert label_end("c", "a", "b", behind=("c",)) == "behind"
+    assert label_end("d", "a", "b", behind=("c",), ahead=("d",)) == "ahead"
+    assert label_end("x", "a", "b", behind=("c",)) == "new"
 
 
 @pytest.mark.parametrize("labels,same,want", [
     (("A", "B"), False, "leaf"), (("B", "A"), False, "leaf"),
     (("A", "new"), False, "split"), (("new", "B"), False, "split"),
     (("new", "new"), False, "split2"), (("new", "new"), True, "retry"),
-    (("A", "A"), False, "retry"), (("B", "B"), False, "retry"), (("A", "earlier"), False, "retry"),
+    (("A", "A"), False, "retry"), (("B", "B"), False, "retry"),
+    (("A", "ahead"), False, "shortcut"), (("behind", "B"), False, "shortcut"),
+    (("A", "behind"), False, "retry"), (("ahead", "B"), False, "retry"), (("ahead", "behind"), False, "retry"),
 ])
 def test_after_connect(labels, same, want):
     assert after_connect(labels, same) == want
@@ -65,8 +68,9 @@ def test_band_split_points_dedupes_species_runs():
 
 
 def test_shortcut_side():
-    assert shortcut_side(("A", "earlier")) == "forward"
-    assert shortcut_side(("earlier", "B")) == "backward"
+    assert shortcut_side(("A", "ahead")) == "forward"
+    assert shortcut_side(("behind", "B")) == "backward"
+    assert shortcut_side(("A", "behind")) is None
     assert shortcut_side(("A", "B")) is None and shortcut_side(None) is None
 
 

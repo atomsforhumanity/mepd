@@ -7,13 +7,14 @@ conformers of one species share one), energies (Hartree) and counters. No mepd, 
 state: they port to any driver (BRIEF, "Interface arms build to").
 
 Rules:
-  label_end        an IRC end is "A" or "B" (same signature as that piece end: a conformer of it), "earlier"
-                   (the signature of a minimum the route already split at, outside this piece: the TS leads
-                   back up the route), or "new".
+  label_end        an IRC end is "A" or "B" (same signature as that piece end: a conformer of it), "behind" or
+                   "ahead" (the signature of a route minimum outside this piece, on A's or B's side), or "new".
   after_connect    A+B: the piece is one elementary step ("leaf"). One of A/B + a new minimum: "split" there.
                    Two new minima of different species: "split2" (a middle step; the pieces either side are
-                   searched). A+A, B+B, an "earlier" end, or two new ends of one species: "retry" (the TS is not
-                   this piece's; the band is continued once and its new TS tried).
+                   searched). A + ahead / B + behind: a "shortcut" (a step from this piece's end to a minimum
+                   further along the route; the pieces it bypasses are dropped). A+A, B+B, A + behind, B + ahead,
+                   two route minima, or two new ends of one species: "retry" (the TS is not this piece's; the band
+                   is continued once and its new TS tried).
   pieces           the pieces a split makes, in path order: the step this TS makes ("leaf") and the pieces
                    still to search ("todo").
   accept_minimum   a new minimum becomes a route minimum only if it lies below the TS it came from and at most
@@ -23,9 +24,8 @@ Rules:
   band_split_images  interior minima of a finished band (handoff_gate.interior_minima) to minimize.
   band_split_points  which minimized band minima are new species, in path order, one per species run.
   same_ends        a todo piece whose ends share a signature needs no step (the conformer dedupe).
-  shortcut_side,   a TS (after the retry) that joins A to a minimum the route already holds is a step A -> it;
-  apply_shortcuts  when that minimum lies further along the route (or is its end) the leaves it bypasses are
-                   dropped; one lying behind leaves the piece unconnected (FSM-TS calls every such TS "not connected").
+  shortcut_side,   which way a shortcut goes; apply_shortcuts drops the leaves it bypasses (FSM-TS calls every
+  apply_shortcuts  TS that leads to a species split at above "not connected").
 """
 from __future__ import annotations
 
@@ -48,22 +48,26 @@ class SplitParams:
     pseudo_irc_bohr: float = 0.3      # push along the TS mode (largest atomic shift), FSM-TS's amplitude
 
 
-def label_end(sig, sig_a, sig_b, earlier=()) -> str:
+def label_end(sig, sig_a, sig_b, behind=(), ahead=()) -> str:
     if sig == sig_a:
         return "A"
     if sig == sig_b:
         return "B"
-    if sig in tuple(earlier):
-        return "earlier"
+    if sig in tuple(ahead):
+        return "ahead"
+    if sig in tuple(behind):
+        return "behind"
     return "new"
 
 
 def after_connect(labels, same_new: bool = False) -> str:
-    """'leaf' | 'split' | 'split2' | 'retry' for the two IRC end labels of a piece's TS. `same_new`: the two
-    ends are both new and of one species."""
+    """'leaf' | 'split' | 'split2' | 'shortcut' | 'retry' for the two IRC end labels of a piece's TS.
+    `same_new`: the two ends are both new and of one species."""
     lab = sorted(labels)
     if lab == ["A", "B"]:
         return "leaf"
+    if shortcut_side(labels) is not None:
+        return "shortcut"
     if lab in (["A", "new"], ["B", "new"]):
         return "split"
     if lab == ["new", "new"] and not same_new:
@@ -129,12 +133,12 @@ def same_ends(sig_x, sig_y) -> bool:
 
 
 def shortcut_side(labels) -> str | None:
-    """A TS that joins this piece's A to a minimum the route already holds ('earlier') is a step A -> that minimum
-    ('forward'); B + earlier is a step from it to B ('backward'). None otherwise."""
+    """A TS that joins this piece's A to a route minimum ahead of the piece is a step A -> that minimum
+    ('forward'); B + a route minimum behind it, a step from it to B ('backward'). None otherwise."""
     lab = sorted(labels or ())
-    if lab == ["A", "earlier"]:
+    if lab == ["A", "ahead"]:
         return "forward"
-    if lab == ["B", "earlier"]:
+    if lab == ["B", "behind"]:
         return "backward"
     return None
 

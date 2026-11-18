@@ -63,7 +63,7 @@ def split_route(A, B, ops: Ops, p: SplitParams = SplitParams()) -> tuple[list[Le
     """The route from A to B as leaves in path order (multistep.Leaf: start, end, guess = the step's refined TS,
     or None for a piece that failed; status says how the leaf came about) and a summary."""
     st = _Route(p=p, e_floor=min(ops.energy(A), ops.energy(B)))
-    leaves = _piece(A, B, 0, (), ops, st)
+    leaves = _piece(A, B, 0, (), (), ops, st)
     marks = [lf.info.get("shortcut") for lf in leaves]
     if any(marks):
         keep, applied = apply_shortcuts([ops.signature(lf.start) if lf.start is not None else None for lf in leaves],
@@ -81,7 +81,7 @@ def _err(exc) -> str:
     return f"{type(exc).__name__}: {exc}"[:300]
 
 
-def _ts_and_ends(guess, sa, sb, earlier, ops: Ops):
+def _ts_and_ends(guess, sa, sb, behind, ahead, ops: Ops):
     """(ts, ends, labels, same_new, why) for one TS attempt from `guess`."""
     if guess is None:
         return None, None, None, False, "no guess"
@@ -94,7 +94,7 @@ def _ts_and_ends(guess, sa, sb, earlier, ops: Ops):
     except Exception as exc:
         return ts, None, None, False, "connect: " + _err(exc)
     sigs = [ops.signature(e) for e in ends]
-    labels = tuple(label_end(s, sa, sb, earlier) for s in sigs)
+    labels = tuple(label_end(s, sa, sb, behind, ahead) for s in sigs)
     return ts, ends, labels, sigs[0] == sigs[1], "ok"
 
 
@@ -132,14 +132,21 @@ def _band_split(A, B, band, sa, sb, ops: Ops, st: _Route) -> list:
     return out
 
 
-def _piece(A, B, depth: int, earlier: tuple, ops: Ops, st: _Route) -> list[Leaf]:
+def _children(nodes, behind, ahead, ops: Ops):
+    """(x, y, behind, ahead) for each consecutive pair of `nodes` (A, ..., B in path order): the route minima on
+    each side of the piece, as signatures."""
+    sigs = [ops.signature(n) for n in nodes]
+    return [(nodes[i], nodes[i + 1], behind + tuple(sigs[:i]), tuple(sigs[i + 2:]) + ahead) for i in range(len(nodes) - 1)]
+
+
+def _piece(A, B, depth: int, behind: tuple, ahead: tuple, ops: Ops, st: _Route) -> list[Leaf]:
+    """The leaves of piece (A, B); `behind` / `ahead`: signatures of the route's minima before A / after B."""
     st.max_depth = max(st.max_depth, depth)
     sa, sb = ops.signature(A), ops.signature(B)
     if same_ends(sa, sb):
         st.n_steps -= 1
         st.events.append({"event": "skip_same_species", "depth": depth})
         return []
-    up = earlier + (sa, sb)
     try:
         band = ops.band(A, B)
     except Exception as exc:
@@ -154,21 +161,19 @@ def _piece(A, B, depth: int, earlier: tuple, ops: Ops, st: _Route) -> list[Leaf]
         if ok:
             st.n_steps += len(mins)
             st.events.append({"event": "split_band", "depth": depth, "n": len(mins)})
-            nodes = [A, *mins, B]
             out = []
-            for x, y in zip(nodes, nodes[1:]):
-                out += _piece(x, y, depth + 1, up, ops, st)
+            for x, y, bh, ah in _children([A, *mins, B], behind, ahead, ops):
+                out += _piece(x, y, depth + 1, bh, ah, ops, st)
             return out
         st.events.append({"event": "band_split_refused", "why": why})
 
     # the TS from the hand-off, its IRC ends decide; one fall-back (the band continued) on a wrong saddle
     ts = ends = labels = None
-    tries, found = [], []
+    tries = []
     for attempt in range(2):
-        ts, ends, labels, same_new, why = _ts_and_ends(band.guess, sa, sb, earlier, ops)
+        ts, ends, labels, same_new, why = _ts_and_ends(band.guess, sa, sb, behind, ahead, ops)
         decision = after_connect(labels, same_new) if labels is not None else "retry"
         tries.append({"labels": labels, "decision": decision, "why": why})
-        found.append((ts, ends, labels, band))
         if decision != "retry" or attempt == 1:
             break
         try:
@@ -196,7 +201,7 @@ def _piece(A, B, depth: int, earlier: tuple, ops: Ops, st: _Route) -> list[Leaf]
             except Exception as exc:
                 problem = f"{key} not a minimum: {_err(exc)}"
                 break
-            if label_end(ops.signature(m), sa, sb, earlier) != "new":
+            if label_end(ops.signature(m), sa, sb, behind, ahead) != "new":
                 problem = f"{key} left its species on minimization"
                 break
             ok, why = accept_minimum(ops.energy(m), e_ts, st.e_floor, st.p)
@@ -210,28 +215,27 @@ def _piece(A, B, depth: int, earlier: tuple, ops: Ops, st: _Route) -> list[Leaf]
             if ok:
                 st.n_steps += len(plan) - 1
                 out = []
-                for kind, x, y in plan:
+                seq = [named[plan[0][1]]] + [named[pc[2]] for pc in plan]
+                for (kind, _, _), (x, y, bh, ah) in zip(plan, _children(seq, behind, ahead, ops)):
                     if kind == "leaf":
-                        out.append(Leaf(start=named[x], end=named[y], guess=ts, chain=band.chain,
+                        out.append(Leaf(start=x, end=y, guess=ts, chain=band.chain,
                                         status=f"elementary ({decision})", info={**info, "refined": True}))
                     else:
-                        out += _piece(named[x], named[y], depth + 1, up, ops, st)
+                        out += _piece(x, y, depth + 1, bh, ah, ops, st)
                 return out
             problem = why
         st.events.append({"event": "split_refused", "depth": depth, "why": problem})
         return [Leaf(start=A, end=B, guess=ts, chain=band.chain, status=f"unsplit:{problem}"[:200],
                      info={**info, "refined": True})]
-    # no TS joins this piece's ends: one that joins an end to a minimum the route already holds is a shortcut
-    # (split_route drops the pieces it bypasses when that minimum lies on its side of the route)
-    for ts_k, ends_k, labels_k, band_k in found:
-        side = shortcut_side(labels_k)
-        if side is None:
-            continue
-        other = ends_k[[lab == "earlier" for lab in labels_k].index(True)]
+    if decision == "shortcut":
+        # a step from this piece's end to a route minimum further on; split_route drops the pieces it bypasses
+        side = shortcut_side(labels)
+        other = ends[[lab in ("ahead", "behind") for lab in labels].index(True)]
         start, end = (A, other) if side == "forward" else (other, B)
         st.events.append({"event": "shortcut", "depth": depth, "side": side})
-        return [Leaf(start=start, end=end, guess=ts_k, chain=band_k.chain, status=f"elementary (shortcut {side})",
+        return [Leaf(start=start, end=end, guess=ts, chain=band.chain, status=f"elementary (shortcut {side})",
                      info={**info, "refined": True, "shortcut": side})]
+    # no TS joins this piece
     return [Leaf(start=A, end=B, guess=ts, chain=band.chain,
                  status="unconnected:" + ("+".join(labels) if labels else tries[-1].get("why", "?"))[:200],
                  info={**info, "refined": ts is not None})]
