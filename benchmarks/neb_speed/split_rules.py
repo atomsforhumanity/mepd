@@ -23,6 +23,9 @@ Rules:
   band_split_images  interior minima of a finished band (handoff_gate.interior_minima) to minimize.
   band_split_points  which minimized band minima are new species, in path order, one per species run.
   same_ends        a todo piece whose ends share a signature needs no step (the conformer dedupe).
+  shortcut_side,   a TS (after the retry) that joins A to a minimum the route already holds is a step A -> it;
+  apply_shortcuts  when that minimum lies further along the route (or is its end) the leaves it bypasses are
+                   dropped; one lying behind leaves the piece unconnected (FSM-TS calls every such TS "not connected").
 """
 from __future__ import annotations
 
@@ -123,3 +126,50 @@ def band_split_points(sigs, sig_a, sig_b) -> list[int]:
 
 def same_ends(sig_x, sig_y) -> bool:
     return sig_x == sig_y
+
+
+def shortcut_side(labels) -> str | None:
+    """A TS that joins this piece's A to a minimum the route already holds ('earlier') is a step A -> that minimum
+    ('forward'); B + earlier is a step from it to B ('backward'). None otherwise."""
+    lab = sorted(labels or ())
+    if lab == ["A", "earlier"]:
+        return "forward"
+    if lab == ["B", "earlier"]:
+        return "backward"
+    return None
+
+
+def apply_shortcuts(start_sigs, end_sigs, marks) -> tuple[list[int], list[tuple[int, bool]]]:
+    """Leaves in path order (their start/end signatures); marks[k] is None or the shortcut side of leaf k, whose
+    end (forward) or start (backward) is a minimum met elsewhere on the route. A forward shortcut at k replaces
+    the leaves after it up to the one starting at its end (or to the route's end); a backward one the leaves
+    before it back to the one ending at its start (or to the route's start). Returns the kept leaf indices in
+    order and, per shortcut, whether it applied (a shortcut pointing the other way stays unconnected)."""
+    keep = list(range(len(start_sigs)))
+    applied = []
+    for k in [i for i, m in enumerate(marks) if m]:
+        if k not in keep:
+            continue
+        pos = keep.index(k)
+        if marks[k] == "forward":
+            s = end_sigs[k]
+            js = [p for p in range(pos + 1, len(keep)) if start_sigs[keep[p]] == s]
+            if js:
+                keep = keep[:pos + 1] + keep[js[0]:]
+            elif pos < len(keep) - 1 and end_sigs[keep[-1]] == s:
+                keep = keep[:pos + 1]
+            else:
+                applied.append((k, False))
+                continue
+        else:
+            s = start_sigs[k]
+            js = [p for p in range(pos) if end_sigs[keep[p]] == s]
+            if js:
+                keep = keep[:js[-1] + 1] + keep[pos:]
+            elif pos > 0 and start_sigs[keep[0]] == s:
+                keep = keep[pos:]
+            else:
+                applied.append((k, False))
+                continue
+        applied.append((k, True))
+    return keep, applied

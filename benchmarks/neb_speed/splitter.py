@@ -12,7 +12,8 @@ and no first guess ever shows the intermediate. This driver lets the IRC decide 
                  -> ends A+B: one elementary step; A (or B) + a new minimum X: the step A-X is done, X-B is a new
                     piece (X is the IRC's minimized end, frequency-checked); two new minima X, Y: X-Y is done,
                     A-X and Y-B are new pieces; anything else: the band is continued once (the gate's fall-back)
-                    and its TS tried again.
+                    and its TS tried again; a TS joining A (B) to a minimum already on the route further on (back)
+                    is kept as a shortcut and the pieces it bypasses are dropped.
   Stop rules (split_rules.py): depth and leaf limits, new minima below their TS and <= 150 kcal/mol above the
   floor, failed SCF / minimizations end the piece as failed (never as a split), pieces whose ends share a
   signature are skipped (a conformer split is never made).
@@ -30,8 +31,9 @@ from typing import Any, Callable
 import numpy as np
 
 from multistep import Leaf
-from split_rules import (HARTREE_TO_KCAL, SplitParams, accept_minimum, after_connect, band_split_images,
-                         band_split_points, label_end, may_split, pieces, same_ends)
+from split_rules import (HARTREE_TO_KCAL, SplitParams, accept_minimum, after_connect, apply_shortcuts,
+                         band_split_images, band_split_points, label_end, may_split, pieces, same_ends,
+                         shortcut_side)
 
 
 @dataclass
@@ -62,6 +64,15 @@ def split_route(A, B, ops: Ops, p: SplitParams = SplitParams()) -> tuple[list[Le
     or None for a piece that failed; status says how the leaf came about) and a summary."""
     st = _Route(p=p, e_floor=min(ops.energy(A), ops.energy(B)))
     leaves = _piece(A, B, 0, (), ops, st)
+    marks = [lf.info.get("shortcut") for lf in leaves]
+    if any(marks):
+        keep, applied = apply_shortcuts([ops.signature(lf.start) if lf.start is not None else None for lf in leaves],
+                                        [ops.signature(lf.end) if lf.end is not None else None for lf in leaves], marks)
+        for k, ok in applied:
+            if not ok:
+                leaves[k].status = "unconnected:shortcut points back along the route"
+        st.events.append({"event": "shortcuts", "applied": applied, "dropped": [k for k in range(len(leaves)) if k not in keep]})
+        leaves = [leaves[k] for k in keep]
     return leaves, {"path_searches": st.bands, "n_leaves": len(leaves), "depth": st.max_depth,
                     "leaf_statuses": [lf.status for lf in leaves], "events": st.events, "split_params": asdict(p)}
 
@@ -152,11 +163,12 @@ def _piece(A, B, depth: int, earlier: tuple, ops: Ops, st: _Route) -> list[Leaf]
 
     # the TS from the hand-off, its IRC ends decide; one fall-back (the band continued) on a wrong saddle
     ts = ends = labels = None
-    tries = []
+    tries, found = [], []
     for attempt in range(2):
         ts, ends, labels, same_new, why = _ts_and_ends(band.guess, sa, sb, earlier, ops)
         decision = after_connect(labels, same_new) if labels is not None else "retry"
         tries.append({"labels": labels, "decision": decision, "why": why})
+        found.append((ts, ends, labels, band))
         if decision != "retry" or attempt == 1:
             break
         try:
@@ -209,7 +221,17 @@ def _piece(A, B, depth: int, earlier: tuple, ops: Ops, st: _Route) -> list[Leaf]
         st.events.append({"event": "split_refused", "depth": depth, "why": problem})
         return [Leaf(start=A, end=B, guess=ts, chain=band.chain, status=f"unsplit:{problem}"[:200],
                      info={**info, "refined": True})]
-    # no TS joins this piece
+    # no TS joins this piece's ends: one that joins an end to a minimum the route already holds is a shortcut
+    # (split_route drops the pieces it bypasses when that minimum lies on its side of the route)
+    for ts_k, ends_k, labels_k, band_k in found:
+        side = shortcut_side(labels_k)
+        if side is None:
+            continue
+        other = ends_k[[lab == "earlier" for lab in labels_k].index(True)]
+        start, end = (A, other) if side == "forward" else (other, B)
+        st.events.append({"event": "shortcut", "depth": depth, "side": side})
+        return [Leaf(start=start, end=end, guess=ts_k, chain=band_k.chain, status=f"elementary (shortcut {side})",
+                     info={**info, "refined": True, "shortcut": side})]
     return [Leaf(start=A, end=B, guess=ts, chain=band.chain,
                  status="unconnected:" + ("+".join(labels) if labels else tries[-1].get("why", "?"))[:200],
                  info={**info, "refined": ts is not None})]
@@ -230,12 +252,15 @@ def _pseudo_irc(ts, eng, amplitude: float, check: bool):
 
 
 def _irc_ends(ts, eng, amplitude: float):
+    """mepd.irc's path, both ends minimized without the frequency check (only new minima are checked, by
+    `confirm`); the pseudo-IRC when the IRC itself fails (as run_one's verification)."""
     import mepd
 
     try:
-        return list(mepd.irc(ts, eng).ends)
+        ends = mepd.irc(ts, eng, minimize_ends=False).ends
     except mepd.ConvergenceError:
-        return _pseudo_irc(ts, eng, amplitude, check=True)
+        return _pseudo_irc(ts, eng, amplitude, check=False)
+    return [mepd.minimize(n, eng, check_frequencies=False) for n in ends]
 
 
 def _confirm_minimum(node, eng):
@@ -267,7 +292,7 @@ def mepd_ops(eng, band_method, seed, outdir, p: SplitParams) -> Ops:
         refine=lambda guess: mepd.find_ts(guess, eng, **TSInputs().find_ts_keywords(eng)),
         connect=(lambda ts: _pseudo_irc(ts, eng, p.pseudo_irc_bohr, check=False)) if p.connect == "pseudo"
         else (lambda ts: _irc_ends(ts, eng, p.pseudo_irc_bohr)),
-        confirm=(lambda n: _confirm_minimum(n, eng)) if p.connect == "pseudo" else (lambda n: n),
+        confirm=lambda n: _confirm_minimum(n, eng),
         minimize=lambda n: _band_minimum(n, eng),
         signature=signature, energy=energy,
         distance=lambda a, b: float(np.linalg.norm(np.asarray(a.coords) - np.asarray(b.coords))),

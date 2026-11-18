@@ -10,8 +10,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from split_rules import (SplitParams, accept_minimum, after_connect, band_split_points, label_end,  # noqa: E402
-                         may_split, pieces)
+from split_rules import (SplitParams, accept_minimum, after_connect, apply_shortcuts, band_split_points,  # noqa: E402
+                         label_end, may_split, pieces, shortcut_side)
 from splitter import Ops, split_route  # noqa: E402
 
 KCAL = 627.509474
@@ -62,6 +62,27 @@ def test_may_split_limits():
 def test_band_split_points_dedupes_species_runs():
     assert band_split_points(["a", "x", "x", "b", "y", None], "a", "b") == [1, 4]
     assert band_split_points(["a", "b"], "a", "b") == []
+
+
+def test_shortcut_side():
+    assert shortcut_side(("A", "earlier")) == "forward"
+    assert shortcut_side(("earlier", "B")) == "backward"
+    assert shortcut_side(("A", "B")) is None and shortcut_side(None) is None
+
+
+def test_apply_shortcuts():
+    # route R-Y (shortcut: R->X found instead), Y-X, X-P: the Y-X leaf is bypassed
+    keep, applied = apply_shortcuts(["R", "Y", "X"], ["X", "X", "P"], ["forward", None, None])
+    assert keep == [0, 2] and applied == [(0, True)]
+    # a forward shortcut straight to the route's end drops everything after it
+    keep, _ = apply_shortcuts(["R", "Y"], ["P", "P"], ["forward", None])
+    assert keep == [0]
+    # backward: R-X, X-Y, (shortcut X->P found for piece Y-P): the X-Y leaf is bypassed
+    keep, applied = apply_shortcuts(["R", "X", "X"], ["X", "Y", "P"], [None, None, "backward"])
+    assert keep == [0, 2] and applied == [(2, True)]
+    # a forward shortcut to a minimum that lies behind it does not apply
+    keep, applied = apply_shortcuts(["R", "X", "Y"], ["X", "Y", "X"], [None, None, "forward"])
+    assert keep == [0, 1, 2] and applied == [(2, False)]
 
 
 # ---------------------------------------------------------------- the driver on a model surface
