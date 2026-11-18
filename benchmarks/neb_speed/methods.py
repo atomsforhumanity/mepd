@@ -230,6 +230,7 @@ def core_neb_method(name: str, **settings) -> Method:
 
     def run_band(R, P, eng, seed, outdir):
         from mepd.chain import Chain
+        from mepd.errors import ElectronicStructureError
         from mepd.fakeoutputs import FakeQCIOOutput, FakeQCIOResults
         from mepd.helper_functions import get_mass
         from mepd.msmep import MSMEP
@@ -243,6 +244,7 @@ def core_neb_method(name: str, **settings) -> Method:
         masses = np.array([get_mass(sym) for sym in path.nodes[0].symbols])
         events = []
         res = neb_core.run(X0, list(range(len(X0))), eng.evaluate, _settings_obj(), masses=masses,
+                           retry_on=(ElectronicStructureError,),
                            progress=lambda ev: events.append((ev["phase"], ev["n_evaluated"], ev.get("barrier"))))
         nodes = []
         for x, e, g in zip(res.X, res.E, res.G):
@@ -266,11 +268,16 @@ CORE = {
     "core_cg": dict(optimizer="cg"),                                    # control: neb.py's NEB-CG on arrays
     "core_lbfgs": dict(optimizer="lbfgs"),                              # global L-BFGS, 0.2 bohr per-image cap
     "core_fire": dict(optimizer="fire"),                                # FIRE 2.0, 0.2 bohr per-image cap
-    "core_cg_dyneb": dict(optimizer="cg", freeze="dyneb"),
-    "core_lbfgs_dyneb": dict(optimizer="lbfgs", freeze="dyneb"),
-    "core_fire_dyneb": dict(optimizer="fire", freeze="dyneb"),
-    "core_lbfgs_ci": dict(optimizer="lbfgs", climb="during"),            # climbing image on at |g_perp| < 0.02
-    "core_fire_ci": dict(optimizer="fire", climb="during"),
+    # rigid-motion-free tangent (consistent g_perp / spring metrics)
+    "core_cg_rt": dict(optimizer="cg", rigid_tangent=True),
+    "core_lbfgs_rt": dict(optimizer="lbfgs", rigid_tangent=True),
+    "core_fire_rt": dict(optimizer="fire", rigid_tangent=True),
+    # + DyNEB freezing (fmax 0.005, alpha_s 1)
+    "core_lbfgs_rt_dyneb": dict(optimizer="lbfgs", rigid_tangent=True, freeze="dyneb"),
+    "core_fire_rt_dyneb": dict(optimizer="fire", rigid_tangent=True, freeze="dyneb"),
+    # + climbing image switched on during the run (every image's |g_perp|_inf < 0.02)
+    "core_lbfgs_rt_ci": dict(optimizer="lbfgs", rigid_tangent=True, climb="during"),
+    "core_fire_rt_ci": dict(optimizer="fire", rigid_tangent=True, climb="during"),
 }
 
 METHODS: dict[str, Method] = {m.name: m for m in [

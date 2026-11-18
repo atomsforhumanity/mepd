@@ -42,6 +42,8 @@ class NEBSettings:
     k: float = 0.1                      # largest spring constant, Eh/bohr^2 (ChainInputs.k)
     delta_k: float = 0.09               # energy weighting (ChainInputs.delta_k)
     optimizer: str = "cg"               # "cg" | "lbfgs" | "fire"
+    rigid_tangent: bool = False         # tangent without rigid motion (mepd: off; its g_perp and spring
+                                        # force then keep rigid parts that only cancel in their sum)
     max_steps: int = 2000
     # convergence (NEBInputs defaults)
     rms_grad_thre: float = 0.005
@@ -52,6 +54,8 @@ class NEBSettings:
     ts_converged_stop: bool = True
     ts_converged_window: int = 15
     ts_converged_window_thre: float = 0.5
+    plateau_window: int = 500           # stop (no climbing) when no force metric improved by plateau_rtol
+    plateau_rtol: float = 0.01          # over this many steps (neb.py's plateau exit); 0: off
     # climbing image
     climb: str = "after"                # "after" (insert + climb alone) | "during" | "none"
     climb_thre: float = 0.02            # "during": switched on when every image's |g_perp|_inf is below this
@@ -151,10 +155,17 @@ class Forces:
 
 
 def neb_forces(X, E, G, k: float, delta_k: float, climb: Optional[int] = None,
-               masses: Optional[np.ndarray] = None) -> Forces:
-    """The NEB gradient of a band (chainhelpers.compute_NEB_gradient), its parts, and the tangents."""
+               masses: Optional[np.ndarray] = None, rigid_tangent: bool = False) -> Forces:
+    """The NEB gradient of a band (chainhelpers.compute_NEB_gradient), its parts, and the tangents.
+    rigid_tangent: each tangent has translation and rotation about the image's centroid removed
+    (Cartesian-orthogonal) before it is used, so g_perp and the spring force carry no rigid part."""
     X, E, G = np.asarray(X, float), np.asarray(E, float), np.asarray(G, float)
     T = tangents(X, E)
+    if rigid_tangent:
+        ones = np.ones(X.shape[1])
+        for i in range(1, len(X) - 1):
+            t = project_rigid(X[i], T[i], ones)
+            T[i] = t / np.linalg.norm(t)
     ks = spring_constants(E, k, delta_k)
     gperp = np.zeros_like(X)
     gspring = np.zeros_like(X)
@@ -240,9 +251,21 @@ def ts_region_converged(m: dict, barriers: Sequence[float], n_images: int, s: NE
     return abs(barriers[-1] - barriers[-1 - w]) <= s.ts_converged_window_thre
 
 
+_PLATEAU_KEYS = ("max_rms_grad", "mean_rms_grad", "ts_grad", "ts_spring", "max_spring")
+
+
+def plateaued(history: Sequence[tuple], window: int, rtol: float) -> bool:
+    """neb.NEB._metrics_plateauing: none of the force metrics (tuples in _PLATEAU_KEYS order, this step
+    last) improved by more than rtol (relative) between `window` steps ago and now."""
+    if window <= 0 or len(history) < window + 1:
+        return False
+    a, b = history[-window - 1], history[-1]
+    return all((x - y) / max(abs(x), 1e-12) <= rtol for x, y in zip(a, b))
+
+
 def frozen_mask(E, G, f: Forces, s: NEBSettings, climb: Optional[int] = None) -> np.ndarray:
     """Images that do not move (and are not recomputed) this step. Ends always. Never the highest
-    image, the climbing image, or an interior minimum between maxima and its two neighbours (a region
+    image (with DyNEB, nor its two neighbours), the climbing image, or an interior minimum between maxima and its two neighbours (a region
     the splitter may cut)."""
     E = np.asarray(E, float)
     n = len(E)
@@ -259,6 +282,8 @@ def frozen_mask(E, G, f: Forces, s: NEBSettings, climb: Optional[int] = None) ->
     else:
         ok = np.zeros(n, bool)
     keep = {int(np.argmax(E))}
+    if s.freeze == "dyneb":                 # the TS-region test reads the springs next to the top
+        keep |= {i_max - 1, i_max + 1}
     if climb is not None:
         keep.add(climb)
     for i in interior_minima(E):
@@ -422,7 +447,8 @@ class NEBState:
     opt: dict = field(default_factory=dict)
     prev_gneb: Optional[np.ndarray] = None
     minimum_steps: int = 0
-    reason: Optional[str] = None        # why the band stopped: converged | ts_region | minimum | max_steps
+    plateau: tuple = ()                 # recent force metrics (plateau test), at most plateau_window + 1
+    reason: Optional[str] = None        # why the band stopped: converged | ts_region | plateau | minimum | max_steps
     climb_reason: Optional[str] = None  # climb="after": climb_converged | climb_max_steps
     metrics: dict = field(default_factory=dict)
     next_id: int = 0
@@ -459,7 +485,7 @@ def step(state: NEBState, X, E, G) -> tuple[np.ndarray, NEBState, bool]:
     X, E, G = np.asarray(X, float), np.asarray(E, float), np.asarray(G, float)
     n = len(X)
     climb = state.ids.index(state.climb_id) if state.climb_id is not None else None
-    f = neb_forces(X, E, G, s.k, s.delta_k, climb=climb, masses=state.masses)
+    f = neb_forces(X, E, G, s.k, s.delta_k, climb=climb, masses=state.masses, rigid_tangent=s.rigid_tangent)
     m = band_metrics(E, G, f)
     barriers = state.barriers + (m["barrier"],)
 
@@ -493,8 +519,12 @@ def step(state: NEBState, X, E, G) -> tuple[np.ndarray, NEBState, bool]:
         done = "ts_region"
     elif state.nstep >= s.max_steps:
         done = "max_steps"
+    plateau = (state.plateau + (tuple(m[k] for k in _PLATEAU_KEYS),))[-(s.plateau_window + 1):]
+    if done is None and plateaued(plateau, s.plateau_window, s.plateau_rtol):
+        done = "plateau"
+    state = replace(state, plateau=plateau)
     if done is not None:
-        if s.climb == "after" and done != "minimum":
+        if s.climb == "after" and done not in ("minimum", "plateau"):
             lo, hi = _climb_pair(E)
             new = 0.5 * (X[lo] + X[hi])          # neb.py: geodesic midpoint; here linear
             cid = state.next_id
@@ -513,7 +543,7 @@ def step(state: NEBState, X, E, G) -> tuple[np.ndarray, NEBState, bool]:
                 opt = _new_opt(s) if climb is None and s.optimizer != "cg" else state.opt   # new force: new memory
                 state = replace(state, climb_id=state.ids[i_hi], opt=opt)
                 climb = i_hi
-                f = neb_forces(X, E, G, s.k, s.delta_k, climb=climb, masses=state.masses)
+                f = neb_forces(X, E, G, s.k, s.delta_k, climb=climb, masses=state.masses, rigid_tangent=s.rigid_tangent)
 
     opt = state.opt
     if s.optimizer == "cg" and state.prev_gneb is not None and state.prev_gneb.shape == f.gneb.shape:
@@ -553,36 +583,53 @@ class NEBResult:
 
 def run(X0, ids, evaluate: Callable, settings: NEBSettings = NEBSettings(), masses=None,
         stop: Optional[Callable[[], bool]] = None, progress: Optional[Callable[[dict], None]] = None,
-        known: Optional[dict] = None) -> NEBResult:
+        known: Optional[dict] = None, retry_on: tuple = (), max_retries: int = 3) -> NEBResult:
     """Optimize the band X0 (its ends fixed). `evaluate(X_list, image_ids) -> (E, G)` is called once per
-    step with the images that moved. `known` = {id: (E, G)} for images already computed (the ends)."""
+    step with the images that moved. `known` = {id: (E, G)} for images already computed (the ends).
+    An evaluation raising one of `retry_on` (e.g. an SCF failure) moves those images halfway back to
+    where they were last computed and resets the optimizer's memory, at most `max_retries` times in a
+    row; then the error propagates."""
     X = np.asarray(X0, float)
     state = init_state(ids, settings, masses)
-    values = dict(known or {})
+    values = {i: (float(e), np.asarray(g, float), None) for i, (e, g) in (known or {}).items()}
     state = replace(state, evaluate_ids=tuple(i for i in state.ids if i not in values))
-    counts = {"band": 0, "climb": 0}
+    counts = {"band": 0, "climb": 0, "retreats": 0}
     steps = {"band": 0, "climb": 0}
+    fails = 0
     while True:
         if stop is not None and stop():
             reason = "stopped"
             break
-        todo = [i for i in state.evaluate_ids]
+        todo = list(state.evaluate_ids)
         if todo:
             pos = [state.ids.index(i) for i in todo]
-            e, g = evaluate([X[p] for p in pos], todo)
-            for i, ei, gi in zip(todo, e, g):
-                values[i] = (float(ei), np.asarray(gi, float).reshape(X.shape[1:]))
+            try:
+                e, g = evaluate([X[p] for p in pos], todo)
+            except retry_on:
+                fails += 1
+                if fails > max_retries:
+                    raise
+                X = X.copy()
+                for i, p in zip(todo, pos):
+                    if i in values and values[i][2] is not None:
+                        X[p] = 0.5 * (X[p] + values[i][2])
+                state = replace(state, opt=_new_opt(settings), prev_gneb=None)
+                counts["retreats"] += 1
+                continue
+            fails = 0
+            for i, p, ei, gi in zip(todo, pos, e, g):
+                values[i] = (float(ei), np.asarray(gi, float).reshape(X.shape[1:]), X[p].copy())
             counts[state.phase] += len(todo)
-        E = np.array([values[i][0] for i in state.ids])
-        G = np.array([values[i][1] for i in state.ids])
+        ids_now = list(state.ids)
+        E = np.array([values[i][0] for i in ids_now])
+        G = np.array([values[i][1] for i in ids_now])
         phase = state.phase
         X_next, state, done = step(state, X, E, G)
         if not done and state.phase == phase:
             steps[phase] += 1
         if progress is not None:
-            progress({"phase": phase, "step": state.nstep, "energies": E.tolist(), "ids": list(state.ids)
-                      if len(state.ids) == len(E) else [i for i in state.ids if i in values],
-                      "n_evaluated": len(todo), **{k: v for k, v in state.metrics.items()}})
+            progress({"phase": phase, "step": steps[phase], "ids": ids_now, "energies": E.tolist(),
+                      "n_evaluated": len(todo), **state.metrics})
         X = X_next
         if done:
             reason = state.reason
