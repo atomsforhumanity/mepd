@@ -281,6 +281,62 @@ CORE = {
     "core_fire_rt_dyneb_ci": dict(optimizer="fire", rigid_tangent=True, freeze="dyneb", climb="during"),
 }
 
+def core_minimizer(**settings) -> Callable:
+    """team42/core's portable NEB as the path method on every piece of MSMEP's recursive splitting: the band
+    from the piece MSMEP interpolated, through the evaluate boundary, then mepd's elementary-step check on the
+    result (as neb.py checks at convergence) to say whether to split and where."""
+    def make(initial_chain, inputs, engine):
+        return _CoreMinimizer(initial_chain=initial_chain, inputs=inputs, engine=engine, settings=settings)
+
+    make.__name__ = "neb_core(" + ",".join(f"{k}={v}" for k, v in sorted(settings.items())) + ")"
+    return make
+
+
+@dataclass
+class _CoreMinimizer:
+    initial_chain: Any
+    inputs: Any
+    engine: Any
+    settings: dict
+    chain_trajectory: list = field(default_factory=list)
+    optimized: Any = None
+    grad_calls_made: int = 0
+    geom_grad_calls_made: int = 0
+
+    def optimize_chain(self):
+        from mepd.chain import Chain
+        from mepd.elementarystep import check_if_elem_step, elem_step_check_kwargs
+        from mepd.errors import ElectronicStructureError
+        from mepd.fakeoutputs import FakeQCIOOutput, FakeQCIOResults
+        from mepd.helper_functions import get_mass
+        from mepd.nodes.nodehelpers import update_node_cache
+        from mepd.pathminimizers import neb_core
+
+        c0 = self.initial_chain
+        self.chain_trajectory.append(c0)
+        X0 = np.array([nd.coords for nd in c0.nodes])
+        masses = np.array([get_mass(sym) for sym in c0.nodes[0].symbols])
+        res = neb_core.run(X0, list(range(len(X0))), self.engine.evaluate, neb_core.NEBSettings(**self.settings),
+                           masses=masses, retry_on=(ElectronicStructureError,))
+        nodes = []
+        for x, e, g in zip(res.X, res.E, res.G):
+            nd = c0.nodes[0].update_coords(np.asarray(x))
+            update_node_cache([nd], [FakeQCIOOutput.model_validate({"results": FakeQCIOResults.model_validate(
+                {"energy": float(e), "gradient": g})})])
+            nodes.append(nd)
+        chain = Chain.model_validate({"nodes": nodes, "parameters": c0.parameters})
+        self.chain_trajectory.append(chain)
+        self.optimized = chain
+        self.converged = res.reason in ("converged", "ts_region")
+        self.core_reason = res.reason
+        params = self.inputs.path_min_inputs
+        if not getattr(params, "do_elem_step_checks", True):
+            from mepd.elementarystep import IS_ELEM_STEP
+
+            return IS_ELEM_STEP
+        return check_if_elem_step(chain, engine=self.engine, verbose=False, **elem_step_check_kwargs(params))
+
+
 METHODS: dict[str, Method] = {m.name: m for m in [
     mepd_method("neb_cg", "NEB"),                    # neb.py, its default optimizer (CG)
     mepd_method("fneb", "FNEB"),
@@ -296,6 +352,8 @@ METHODS: dict[str, Method] = {m.name: m for m in [
     recursive_method("gsm_rec", "GSM"),
     recursive_method("geometric_neb_rec", "GEOMETRIC-NEB"),
     *[core_neb_method(k, **v) for k, v in CORE.items()],
+    # team42/core inside mepd's recursive splitting (multi-step part)
+    recursive_method("core_fire_rt_dyneb_ci_rec", "NEB", minimizer=core_minimizer(**CORE["core_fire_rt_dyneb_ci"])),
 ]}
 
 
