@@ -39,8 +39,8 @@ IMAG_CUTOFF_CM = 10.0
 PSEUDO_IRC_BOHR = 0.3
 
 
-class Timeout(Exception):
-    pass
+class Timeout(BaseException):
+    """BaseException: mepd's recursive search catches Exception per branch and would go on past the limit."""
 
 
 def _alarm(signum, frame):
@@ -137,7 +137,8 @@ def run_route(rid: str, method: str, seed: int, outdir: Path, timeout_s: float =
             step = {"k": k, "leaf_status": lf.status, "leaf": lf.info}
             if lf.start is not None:
                 mepd.write_xyz(outdir / f"step{k}_ends.xyz", [lf.start, lf.end])
-                mepd.energies([lf.start, lf.end], eng)
+                with ev.in_phase("verify"):
+                    mepd.energies([lf.start, lf.end], eng)
                 step["start_kcal"] = (float(lf.start.energy) - e_r) * HARTREE_TO_KCAL
                 step["end_kcal"] = (float(lf.end.energy) - e_r) * HARTREE_TO_KCAL
                 step["start_is"] = end_label(lf.start, R, P)

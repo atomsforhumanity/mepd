@@ -29,7 +29,7 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 TOL_KCAL = 0.5
 
-from score import _q, epoch_of, site_group  # noqa: E402
+from score import EPOCH_FLAG_KCAL, _q, epoch_of, epoch_spread, ref_key, site_group  # noqa: E402
 
 
 def load(roots) -> list[dict]:
@@ -60,13 +60,13 @@ def references(results: list[dict]) -> dict:
     refs = {}
     for r in results:
         if r.get("route_verified"):
-            key = f"{epoch_of(r)}|{r['reaction']}"
+            key = ref_key(r)
             if key not in refs or r["rate_limiting_kcal"] < refs[key]["rate_limiting_kcal"]:
                 st = r["steps_route"]
                 wells = [min(st[k]["barrier_kcal"], st[k + 1]["barrier_kcal"]) - st[k]["end_kcal"] for k in range(len(st) - 1)]
                 refs[key] = {"rate_limiting_kcal": r["rate_limiting_kcal"], "method": r["method"], "seed": r["seed"],
                              "n_steps": len(st), "intermediates": intermediates(r), "path": r.get("_path"),
-                             "barriers_kcal": [s["barrier_kcal"] for s in st], "minima_kcal": [s["end_kcal"] for s in st[:-1]],
+                             "barriers_kcal": [s["barrier_kcal"] for s in st], "epoch": epoch_of(r), "minima_kcal": [s["end_kcal"] for s in st[:-1]],
                              "shallowest_well_kcal": min(wells) if wells else None}
     return refs
 
@@ -82,7 +82,7 @@ def classify(r: dict, refs: dict) -> tuple[str, str]:
                 return "fail", "step_irc:" + "+".join(sorted(s.get("irc_ends") or []))
             return "fail", f"step_{s.get('status')}"
         return "fail", "chain_broken"
-    ref = refs[f"{epoch_of(r)}|{r['reaction']}"]
+    ref = refs[ref_key(r)]
     return ("success" if r["rate_limiting_kcal"] <= ref["rate_limiting_kcal"] + TOL_KCAL else "partial"), "-"
 
 
@@ -135,7 +135,7 @@ def summarize(results, refs, ratios_file) -> dict:
             ge = c["grad"] + c["hess"] * ratio
             ver = c["by_phase"].get("verify", {"grad": 0, "hess": 0})
             cls, why = classify(r, refs)
-            ref = refs.get(f"{epoch_of(r)}|{r['reaction']}")
+            ref = refs.get(ref_key(r))
             rows.append({"r": r, "cls": cls, "why": why, "ge": ge, "method_ge": ge - (ver["grad"] + ver["hess"] * ratio),
                          "ratio": ratio, **route_metrics(r, ref)})
         ok = [x for x in rows if x["cls"] == "success"]
@@ -180,7 +180,7 @@ def markdown(table, refs, title) -> str:
                  f"{t['missed_splits']} | {t['median_wall_s_success']:.1f} | {t['core_hours']:.2f} |")
     L += ["", "Reference routes:", ""]
     for k, v in sorted(refs.items()):
-        L.append(f"- {k.split('|')[1]}: {v['n_steps']} steps, rate-limiting {v['rate_limiting_kcal']:.1f} kcal/mol "
+        L.append(f"- {k}: {v['n_steps']} steps, rate-limiting {v['rate_limiting_kcal']:.1f} kcal/mol "
                  f"({v['method']}), shallowest well {v['shallowest_well_kcal'] if v['shallowest_well_kcal'] is None else round(v['shallowest_well_kcal'], 1)}")
     L += ["", "Where the cost goes and why runs fail:", ""]
     for m, t in table.items():
@@ -198,13 +198,15 @@ def main():
     refs = references(results)
     chosen = [r for r in results if a.split == "all" or r["split"] == a.split]
     table = summarize(chosen, refs, HERE / "set" / "hess_ratio.json")
-    md = markdown(table, {k: v for k, v in refs.items() if any(k.endswith("|" + r["reaction"]) for r in chosen)},
+    md = markdown(table, {k: v for k, v in refs.items() if any(k == r["reaction"] for r in chosen)},
                   f"Multi-step routes, {a.split} ({len({r['reaction'] for r in chosen})} reactions)")
     print(md)
     if a.out:
         out = Path(a.out)
         out.mkdir(parents=True, exist_ok=True)
-        (out / "refs_ms.json").write_text(json.dumps(refs, indent=1) + "\n")
+        spread = epoch_spread(results, lambda r: r.get("route_verified"), lambda r: r["rate_limiting_kcal"])
+        (out / "refs_ms.json").write_text(json.dumps({"pooled_over_epochs": True, "refs": refs,
+                                                      f"epoch_spread_over_{EPOCH_FLAG_KCAL}_kcal": spread}, indent=1) + "\n")
         (out / f"summary_ms_{a.split}.json").write_text(json.dumps(table, indent=1, default=str) + "\n")
         (out / f"summary_ms_{a.split}.md").write_text(md)
 
