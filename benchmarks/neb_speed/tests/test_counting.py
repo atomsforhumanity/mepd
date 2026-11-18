@@ -2,6 +2,7 @@
 checked against axtb_backend's own call log ($MEPD_CALL_LOG, one line per computed point or Hessian),
 with cached nodes, cached Hessians, thread-pool (parallel) evaluations, a whole path method, and a
 second process (GSM's engine server) that spills its records to a file."""
+import copy
 import json
 import os
 import pickle
@@ -107,3 +108,29 @@ def test_records_from_another_process_are_merged(tmp_path, call_log):
     other = [r for r in recs if r["pid"] != os.getpid()]
     assert len(other) == 2 and all(r["phase"] == "band" and r["site"] == "engine_server" for r in other)
     assert np.isfinite([r["wall"] for r in recs]).all()
+
+
+def test_an_arm_minimizer_runs_inside_the_splitting_loop(tmp_path):
+    """multistep.run_tree hands every piece to the arm's minimizer factory; its leaves come back in order."""
+    from mepd.pathminimizers.fneb import FreezingNEB
+
+    from methods import _run_inputs
+    from multistep import run_tree
+
+    calls = []
+
+    def arm(initial_chain, inputs, engine):
+        calls.append(len(initial_chain))
+        return FreezingNEB(initial_chain=initial_chain, engine=engine, parameters=inputs.path_min_inputs,
+                           optimizer=copy.deepcopy(inputs.optimizer), gi_inputs=inputs.gi_inputs)
+
+    R, P = load_end("zm032", "reactant"), load_end("zm032", "product")
+    ev = Evaluator(R)
+    eng = counted_engine(ev)
+    ri = _run_inputs("FNEB", 0)
+    ri.engine = eng
+    with ev.in_phase("band"):
+        tree, leaves, info = run_tree(R, P, eng, ri, minimizer=arm)
+    assert calls and info["path_searches"] == len(calls)
+    assert leaves and leaves[0].guess is not None
+    assert summarize(ev.merged())["grad"] > 0

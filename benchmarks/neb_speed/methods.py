@@ -28,6 +28,19 @@ class Method:
     run_band: Callable
     settings: Callable[[int], dict]
     refine: Optional[Callable] = None
+    # Multi-step reactions: run_route(R, P, engine, seed, outdir) -> (list[multistep.Leaf], info). None: the
+    # method's single band is the whole route (no splitting, e.g. ASE NEB), reported as is.
+    run_route: Optional[Callable] = None
+
+    def route(self, R, P, eng, seed, outdir):
+        if self.run_route is not None:
+            return self.run_route(R, P, eng, seed, outdir)
+        from multistep import Leaf
+
+        band = self.run_band(R, P, eng, seed, outdir)
+        chain = band.chain
+        leaf = Leaf(start=R, end=P, guess=band.guess, chain=chain, status="unsplit (method does not split)", info=band.info)
+        return [leaf], {"path_searches": 1, "splitting": False, **{k: band.info.get(k) for k in ("converged",)}}
 
 
 def _plain(obj):
@@ -175,6 +188,30 @@ def ase_neb_method(name: str, climb: bool, fmax: float, steps: int, refine_with_
     return Method(name=name, run_band=run_band, settings=settings, refine=refine if refine_with_sella else None)
 
 
+def recursive_method(name: str, path_method: str, path_min_inputs: dict | None = None,
+                     optimizer_kwds: dict | None = None, minimizer: Optional[Callable] = None) -> Method:
+    """mepd's recursive splitting (`mepd run --recursive`) with `path_method`'s defaults, or with an arm's
+    `minimizer(initial_chain, inputs, engine)` as the path method on every piece (multistep.py)."""
+    base = mepd_method(name, path_method, path_min_inputs, optimizer_kwds)
+
+    def settings(seed):
+        return {**base.settings(seed), "recursive": True, "minimizer": getattr(minimizer, "__name__", None)}
+
+    def run_route(R, P, eng, seed, outdir):
+        from multistep import run_tree
+
+        ri = _run_inputs(path_method, seed, path_min_inputs, optimizer_kwds)
+        ri.engine = eng
+        tree, leaves, info = run_tree(R, P, eng, ri, minimizer)
+        try:
+            tree.write_to_disk(outdir / "tree")
+        except Exception as exc:   # the tree on disk is for inspection only
+            info["tree_write_error"] = f"{type(exc).__name__}: {exc}"[:200]
+        return leaves, {**info, "splitting": True}
+
+    return Method(name=name, run_band=base.run_band, settings=settings, run_route=run_route)
+
+
 METHODS: dict[str, Method] = {m.name: m for m in [
     mepd_method("neb_cg", "NEB"),                    # neb.py, its default optimizer (CG)
     mepd_method("fneb", "FNEB"),
@@ -183,6 +220,12 @@ METHODS: dict[str, Method] = {m.name: m for m in [
     mepd_method("geometric_neb", "GEOMETRIC-NEB"),
     ase_neb_method("ase_neb_fire_ci", climb=True, fmax=0.05, steps=1000, refine_with_sella=False),
     ase_neb_method("ase_neb_sella", climb=False, fmax=0.5, steps=300, refine_with_sella=True),
+    # mepd run --recursive with each path method that splits
+    recursive_method("neb_cg_rec", "NEB"),
+    recursive_method("fneb_rec", "FNEB"),
+    recursive_method("fsm_ts_rec", "FSM-TS"),
+    recursive_method("gsm_rec", "GSM"),
+    recursive_method("geometric_neb_rec", "GEOMETRIC-NEB"),
 ]}
 
 
