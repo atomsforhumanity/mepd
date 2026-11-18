@@ -127,10 +127,12 @@ def stereo_same(c) -> bool:
     """Same stereochemistry by a mepd.compare_structures Comparison, under the coordinator's rule (2026-11-17):
     trigonal-bipyramidal and octahedral labels at 5- and 6-coordinate centres are ignored (pseudorotamers, e.g.
     Berry pseudorotation at P(V), interconvert over small barriers); tetrahedral and double-bond stereo count.
-    Undecidable stereochemistry (c.stereo None) is not the same, as in mepd.same_molecule."""
+    Only a difference in the stereo SMILES themselves can be forgiven: stereo False for another reason (e.g. a
+    different count of twisted small-ring trans alkenes, with identical SMILES) stays different. Undecidable
+    stereochemistry (c.stereo None) is not the same, as in mepd.same_molecule."""
     if c.same:
         return True
-    if not c.graph or c.stereo is not False or not all(c.smiles):
+    if not c.graph or c.stereo is not False or not all(c.smiles) or c.smiles[0] == c.smiles[1]:
         return False
     return _TB_OH.sub("", c.smiles[0]) == _TB_OH.sub("", c.smiles[1])
 

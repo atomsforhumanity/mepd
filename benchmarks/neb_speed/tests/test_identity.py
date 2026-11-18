@@ -42,6 +42,12 @@ def test_tetrahedral_and_double_bond_stereo_still_count():
     assert not stereo_same(_C(True, False, ("C[C@H](F)O[P@TB7](C)(C)(C)C", "C[C@@H](F)O[P@TB6](C)(C)(C)C")))
 
 
+def test_stereo_differences_outside_the_smiles_still_count():
+    # ms_isoprene_ma_para: identical SMILES, stereo False for "small-ring trans alkenes differ (1 vs 0)"
+    s = "[H]C1=C(C)CC[C@@H](C(=O)OC)C1"
+    assert not stereo_same(_C(True, False, (s, s)))
+
+
 def test_undecidable_or_other_graph_is_not_same():
     assert not stereo_same(_C(True, None, (TB7, None)))
     assert not stereo_same(_C(False, False, (TB7, TB6)))
