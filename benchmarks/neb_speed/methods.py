@@ -241,6 +241,7 @@ CORE = {
     # + climbing image switched on during the run (every image's |g_perp|_inf < 0.02)
     "core_lbfgs_rt_ci": dict(optimizer="lbfgs", rigid_tangent=True, climb="during"),
     "core_fire_rt_ci": dict(optimizer="fire", rigid_tangent=True, climb="during"),
+    "core_fire_rt_dyneb_ci": dict(optimizer="fire", rigid_tangent=True, freeze="dyneb", climb="during"),
 }
 
 METHODS: dict[str, Method] = {m.name: m for m in [
