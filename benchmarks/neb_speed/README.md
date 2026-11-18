@@ -33,6 +33,19 @@ optionally its own `refine`). An arm that follows BRIEF's interface calls the ev
 there, by phase and call site. Today's mepd methods run on `evaluate.counted_engine`, mepd's engine with
 every calculation routed through the same boundary.
 
+A method may also give a `fallback(band, engine, outdir) -> Band` (team42/handoff): when its refiner fails, the
+TS is not first order, or the verified ends leave the band's saddle (R+R, P+P, two new minima), run_one relabels
+that verification `handoff_check` (counted in the method's cost, not in the common verification), calls the
+fallback once (phase band) and refines and verifies its guess again. Ends R/P + a new minimum are an
+intermediate (scored "step"), not a fall-back.
+
+## The hand-off arm (team42/handoff)
+
+`handoff_gate.py` (pure functions of coordinates, energies, gradients and a Hessian) and `handoff.py` (mepd's
+NEB wrapped, neb.py unchanged): climbing image on during the run, gated early stop, hand-off to mepd.find_ts
+(qcopt) or Sella, fallback to the band. Methods `handoff`, `handoff_sella`, `handoff_noalign` and the sweep
+grid `ho_c<climb>_s<stop>_a<cos|off>_l<latch>[_sella]`. Tests: tests/test_handoff_gate.py.
+
 ## What a run records
 
 Gradients (every phase: band, TS refinement, verification), Hessians computed and cache hits, by phase and

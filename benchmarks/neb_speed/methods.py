@@ -20,6 +20,7 @@ class Band:
     chain: Any                      # the final path (a mepd Chain) or None
     guess: Any                      # TS guess handed to the refiner (a StructureNode with its energy) or None
     info: dict = field(default_factory=dict)
+    resume: Any = None              # what a method's fallback needs to continue this band (not recorded)
 
 
 @dataclass
@@ -28,6 +29,9 @@ class Method:
     run_band: Callable
     settings: Callable[[int], dict]
     refine: Optional[Callable] = None
+    # fallback(band, engine, outdir) -> Band | None: a second band after a hand-off that failed (refiner raised,
+    # TS not first order, or verified ends that leave the band's saddle); run_one refines and verifies it again
+    fallback: Optional[Callable] = None
 
 
 def _plain(obj):
@@ -212,3 +216,9 @@ def _dataset_ts_band(R, P, eng, seed, outdir):
 
 METHODS["dataset_ts"] = Method(name="dataset_ts", run_band=_dataset_ts_band,
                                settings=lambda seed: {"kind": "diagnostic", "guess": "source TS frame", "refine": "mepd.find_ts defaults"})
+
+
+# ---------------------------------------------------------------- arms that register their own configurations
+import handoff as _handoff  # noqa: E402  (team42/handoff: gated early stop + hand-off to a TS refiner)
+
+_handoff.register(METHODS)

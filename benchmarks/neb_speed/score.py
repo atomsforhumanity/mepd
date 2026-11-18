@@ -45,8 +45,12 @@ def load_results(roots: list[Path]) -> list[dict]:
     return list(out.values())
 
 
+EPOCH_ALIASES: dict[str, str] = {}      # --epoch-alias NEW=OLD: two commits with the same mepd/ tree (git diff empty)
+
+
 def epoch_of(r: dict) -> str:
-    return (r.get("epoch") or {}).get("epoch", "?")
+    e = (r.get("epoch") or {}).get("epoch", "?")
+    return EPOCH_ALIASES.get(e, e)
 
 
 def references(results: list[dict], extra: list[dict] | None = None) -> dict:
@@ -104,7 +108,9 @@ def site_group(site: str) -> str:
     s = site.split(":", 1)[1] if ":" in site else site
     if phase == "ts_refine" and "ase_opt" in s:
         return "Sella"
-    for key, name in (("elem_check", "elementary-step check"), ("climb_refine", "climbing refinement"),
+    if phase == "handoff_check":
+        return "failed hand-off's verification"
+    for key, name in (("mode_check", "hand-off mode check (Hessian)"), ("elem_check", "elementary-step check"), ("climb_refine", "climbing refinement"),
                       ("ts+pseudo_irc", "FSM-TS TS + pseudo-IRC"), ("fallback", "fallback method"),
                       ("engine_server", "GSM string (server)"), ("modes", "FD Hessian (pseudo-IRC)"),
                       ("find_ts", "TS refinement"), ("sella", "Sella"), ("irc>minimize", "IRC end minimizations"),
@@ -181,7 +187,10 @@ def main():
     ap.add_argument("--split", default="dev", choices=["dev", "heldout", "all"])
     ap.add_argument("--refs-extra", nargs="*", default=[], help="result roots whose verified TSs only join the references")
     ap.add_argument("--out", default=None)
+    ap.add_argument("--epoch-alias", nargs="*", default=[], metavar="NEW=OLD",
+                    help="score epoch NEW as OLD (only when `git diff OLD NEW -- mepd` is empty and axtb/level agree)")
     a = ap.parse_args()
+    EPOCH_ALIASES.update(dict(x.split("=", 1) for x in a.epoch_alias))
     from methods import DIAGNOSTIC
 
     results = [r for r in load_results([Path(p) for p in a.roots]) if r["method"] not in DIAGNOSTIC]

@@ -11,6 +11,11 @@ Phases, each counted at the evaluate boundary (evaluate.py):
              mepd.irc (qcopt, ends minimized), or, when the IRC itself fails, a pseudo-IRC (0.3 bohr push both
              ways along the imaginary mode, both sides minimized); each end labelled R / P / other by
              labelled bonds + species.
+  handoff_check  a method with a `fallback` (team42/handoff): when its refiner fails, the TS is not first
+             order, or the verified ends leave the band's saddle (R+R, P+P, two new minima), that
+             verification is relabelled handoff_check (the method's own check, counted with the method),
+             the method continues its band (phase band) and the new guess is refined and verified again,
+             once. A TS joining one end to a new minimum is not a fall-back (an intermediate: "step").
 Scoring against the reference TSs is score.py's job (results here are raw: barrier, verdict, counts).
 
     python run_one.py REACTION METHOD SEED OUTDIR [--timeout S]
@@ -33,6 +38,7 @@ sys.path.insert(0, str(HERE))
 
 from common import HARTREE_TO_KCAL, LEVEL, end_label, load_end, numerics_epoch, reaction  # noqa: E402
 from evaluate import Evaluator, counted_engine, install_pool_sites, summarize  # noqa: E402
+from handoff_gate import after_refine  # noqa: E402
 from methods import METHODS  # noqa: E402
 
 IMAG_CUTOFF_CM = 10.0
@@ -45,6 +51,44 @@ class Timeout(Exception):
 
 def _alarm(signum, frame):
     raise Timeout()
+
+
+class NotFirstOrder(RuntimeError):
+    pass
+
+
+def _verify(ts, eng, ev, R, P, e_r, res, outdir):
+    """The common verification: frequencies (one imaginary mode), IRC (or the pseudo-IRC fallback), ends
+    labelled R / P / other. Sets res's fields; raises NotFirstOrder."""
+    import mepd
+
+    with ev.in_phase("verify"):
+        freqs = mepd.frequencies(ts, eng)
+        mepd.energies([ts], eng)
+        res["ts_energy"] = float(ts.energy)
+        res["barrier_kcal"] = (float(ts.energy) - e_r) * HARTREE_TO_KCAL
+        res["n_imag"] = int(freqs.n_imaginary(IMAG_CUTOFF_CM))
+        res["imag_cm"] = [float(f) for f in freqs.lowest(2)]
+        if res["n_imag"] != 1:
+            raise NotFirstOrder(f"not a first-order saddle ({res['n_imag']} imaginary modes)")
+        try:
+            ends = list(mepd.irc(ts, eng).ends)
+            res["verify_route"] = "irc"
+        except mepd.ConvergenceError as exc:
+            # BRIEF: IRC or mepd's pseudo-IRC. Pushed 0.3 bohr (largest atomic shift) both ways along
+            # the imaginary mode, each side minimized (FSM-TS's pseudo-IRC, frequency-checked here).
+            from mepd.discovery.vri import push_along_mode
+
+            res["irc_failure"] = f"{type(exc).__name__}: {exc}"[:300]
+            res["verify_route"] = "pseudo_irc"
+            mode = np.asarray(freqs.modes[0], dtype=float)
+            ends = [mepd.minimize(n, eng) for n in push_along_mode(ts, mode, PSEUDO_IRC_BOHR)]
+        mepd.write_xyz(outdir / "irc_ends.xyz", ends)
+        labels = [end_label(e, R, P) for e in ends]
+        res["irc_ends"] = labels
+        res["irc_end_energies_kcal"] = [(float(mepd.energies([e], eng)[0]) - e_r) * HARTREE_TO_KCAL for e in ends]
+        res["connects"] = sorted(labels) == ["P", "R"]
+        res["status"] = "verified" if res["connects"] else "not_connected"
 
 
 def run(rid: str, method: str, seed: int, outdir: Path, timeout_s: float = 3600.0) -> dict:
@@ -82,46 +126,65 @@ def run(rid: str, method: str, seed: int, outdir: Path, timeout_s: float = 3600.
         res["guess_energy_kcal"] = (float(band.guess.energy) - e_r) * HARTREE_TO_KCAL \
             if band.guess._cached_energy is not None else None
 
-        phase = "ts_refine"
-        t0 = time.perf_counter()
-        with ev.in_phase("ts_refine"):
-            if spec.refine is not None:
-                ts = spec.refine(band.guess, eng)
-            else:
-                ts = mepd.find_ts(band.guess, eng, **TSInputs().find_ts_keywords(eng))
-        res["phase_wall_s"]["ts_refine"] = time.perf_counter() - t0
-        mepd.write_xyz(outdir / "ts.xyz", [ts])
-
-        phase = "verify"
-        t0 = time.perf_counter()
-        with ev.in_phase("verify"):
-            freqs = mepd.frequencies(ts, eng)
-            mepd.energies([ts], eng)
-            res["ts_energy"] = float(ts.energy)
-            res["barrier_kcal"] = (float(ts.energy) - e_r) * HARTREE_TO_KCAL
-            res["n_imag"] = int(freqs.n_imaginary(IMAG_CUTOFF_CM))
-            res["imag_cm"] = [float(f) for f in freqs.lowest(2)]
-            if res["n_imag"] != 1:
-                raise RuntimeError(f"not a first-order saddle ({res['n_imag']} imaginary modes)")
+        attempts = []
+        while True:
+            i_verify, first_exc = None, None
             try:
-                ends = list(mepd.irc(ts, eng).ends)
-                res["verify_route"] = "irc"
-            except mepd.ConvergenceError as exc:
-                # BRIEF: IRC or mepd's pseudo-IRC. Pushed 0.3 bohr (largest atomic shift) both ways along
-                # the imaginary mode, each side minimized (FSM-TS's pseudo-IRC, frequency-checked here).
-                from mepd.discovery.vri import push_along_mode
+                phase = "ts_refine"
+                t0 = time.perf_counter()
+                with ev.in_phase("ts_refine"):
+                    if spec.refine is not None:
+                        ts = spec.refine(band.guess, eng)
+                    else:
+                        ts = mepd.find_ts(band.guess, eng, **TSInputs().find_ts_keywords(eng))
+                res["phase_wall_s"]["ts_refine"] = res["phase_wall_s"].get("ts_refine", 0.0) + time.perf_counter() - t0
+                mepd.write_xyz(outdir / "ts.xyz", [ts])
 
-                res["irc_failure"] = f"{type(exc).__name__}: {exc}"[:300]
-                res["verify_route"] = "pseudo_irc"
-                mode = np.asarray(freqs.modes[0], dtype=float)
-                ends = [mepd.minimize(n, eng) for n in push_along_mode(ts, mode, PSEUDO_IRC_BOHR)]
-        res["phase_wall_s"]["verify"] = time.perf_counter() - t0
-        mepd.write_xyz(outdir / "irc_ends.xyz", ends)
-        labels = [end_label(e, R, P) for e in ends]
-        res["irc_ends"] = labels
-        res["irc_end_energies_kcal"] = [(float(mepd.energies([e], eng)[0]) - e_r) * HARTREE_TO_KCAL for e in ends]
-        res["connects"] = sorted(labels) == ["P", "R"]
-        res["status"] = "verified" if res["connects"] else "not_connected"
+                phase = "verify"
+                i_verify = len(ev.records)
+                t0 = time.perf_counter()
+                _verify(ts, eng, ev, R, P, e_r, res, outdir)
+                res["phase_wall_s"]["verify"] = time.perf_counter() - t0
+                outcome = "verified"
+            except Timeout:
+                raise
+            except Exception as exc:
+                if spec.fallback is None or attempts or not (phase == "ts_refine" or isinstance(exc, NotFirstOrder)):
+                    raise
+                outcome = "refine_failed" if phase == "ts_refine" else "not_first_order"
+                first_exc = exc
+            decision = after_refine(outcome, res.get("irc_ends")) if spec.fallback is not None else "accept"
+            if decision != "fallback" or attempts:
+                break
+            # The hand-off failed: the method continues its band (phase band) and the new guess is refined and
+            # verified again; this attempt's verification was the method's own check (relabelled handoff_check,
+            # counted with the method). A method with nothing to continue (fallback -> None) keeps this result.
+            failed_phase, phase = phase, "band"
+            i_fallback = len(ev.records)
+            t0 = time.perf_counter()
+            with ev.in_phase("band"):
+                new_band = spec.fallback(band, eng, outdir)
+            res["phase_wall_s"]["band"] += time.perf_counter() - t0
+            if new_band is None or new_band.guess is None:
+                phase = failed_phase
+                if outcome != "verified":
+                    raise first_exc
+                break
+            for r in ev.records[i_verify if i_verify is not None else i_fallback:i_fallback]:
+                r["phase"] = "handoff_check"
+            if i_verify is not None:
+                res["phase_wall_s"]["handoff_check"] = res["phase_wall_s"].pop("verify", None)
+            attempts.append({"outcome": outcome,
+                             "failure": None if outcome == "verified" else f"{failed_phase}: {type(first_exc).__name__}: {first_exc}"[:500],
+                             **{k: res.pop(k) for k in ("status", "barrier_kcal", "n_imag", "imag_cm", "irc_ends", "connects",
+                                                         "verify_route", "irc_failure", "ts_energy",
+                                                         "irc_end_energies_kcal") if k in res}})
+            res["handoff_attempts"] = attempts
+            band = new_band
+            res["band"] = band.info
+            if band.chain is not None:
+                mepd.write_xyz(outdir / "band.xyz", band.chain.nodes)
+            res["guess_energy_kcal"] = (float(band.guess.energy) - e_r) * HARTREE_TO_KCAL
     except Timeout:
         res["status"], res["failure"] = "timeout", f"{phase}: wall limit {timeout_s:.0f} s"
     except Exception as exc:
