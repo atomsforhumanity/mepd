@@ -45,8 +45,28 @@ def load_results(roots: list[Path]) -> list[dict]:
     return list(out.values())
 
 
+_TREES: dict = {}
+
+
 def epoch_of(r: dict) -> str:
-    return (r.get("epoch") or {}).get("epoch", "?")
+    """The run's numerics epoch: mepd/'s content hash + axtb version (common.epoch_tag). Results recorded
+    before the tag changed (2026-11-17, HEAD-based tags) are re-tagged from their recorded commit (git's tree
+    of mepd/ at that commit) and diff hash."""
+    from common import REPO, epoch_tag
+
+    e = r.get("epoch") or {}
+    tree = e.get("mepd_tree")
+    if not tree and e.get("mepd_commit"):
+        c = e["mepd_commit"]
+        if c not in _TREES:
+            import subprocess
+
+            _TREES[c] = subprocess.run(["git", "rev-parse", f"{c}:mepd"], cwd=REPO, capture_output=True,
+                                       text=True).stdout.strip() or None
+        tree = _TREES[c]
+    if not tree:
+        return e.get("epoch", "?")
+    return epoch_tag(tree, e.get("mepd_diff_sha"), e.get("axtb_version"))
 
 
 def ref_key(r: dict) -> str:
@@ -60,14 +80,15 @@ EPOCH_FLAG_KCAL = 0.1
 
 
 def epoch_spread(results: list[dict], ok, value) -> dict:
-    """{reaction: {epoch: lowest value}} for reactions whose per-epoch lowest values differ by > EPOCH_FLAG_KCAL."""
+    """Numerics check across epochs: for each (reaction, method, seed) run in more than one epoch, the values per
+    epoch; returned where they differ by > EPOCH_FLAG_KCAL. (Comparing each epoch's lowest over methods would
+    compare methods whenever an epoch holds only some of them.)"""
     per = {}
     for r in results:
         if ok(r):
-            d = per.setdefault(r["reaction"], {})
-            e = epoch_of(r)
-            d[e] = min(d.get(e, float("inf")), value(r))
-    return {k: v for k, v in per.items() if len(v) > 1 and max(v.values()) - min(v.values()) > EPOCH_FLAG_KCAL}
+            per.setdefault((r["reaction"], r["method"], r["seed"]), {})[epoch_of(r)] = value(r)
+    return {f"{k[0]}|{k[1]}|s{k[2]}": v for k, v in per.items()
+            if len(v) > 1 and max(v.values()) - min(v.values()) > EPOCH_FLAG_KCAL}
 
 
 def references(results: list[dict], extra: list[dict] | None = None) -> dict:
