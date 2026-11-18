@@ -44,7 +44,7 @@ class Ops:
     connect: Callable[[Any], list]         # TS -> [e0, e1], both sides minimized
     confirm: Callable[[Any], Any]          # node -> a checked minimum (raises when it is not one)
     minimize: Callable[[Any], Any]         # node -> minimized node (band minima)
-    signature: Callable[[Any], Any]        # node -> hashable species signature (conformers alike)
+    signature: Callable[[Any], Any]        # node -> hashable species key; == is the identity (conformers alike)
     energy: Callable[[Any], float]         # Hartree
     distance: Callable[[Any, Any], float]
 
@@ -279,11 +279,38 @@ def _band_minimum(node, eng):
     return mepd.minimize(node, eng, check_frequencies=False)
 
 
+class Species:
+    """A minimum's identity for the splitter, the same as verification's (common.end_label): the mapped signature
+    (common.signature: heavy-atom bonds by index, H count per heavy atom) and the same stereochemistry
+    (mepd.compare_structures from 3D). A stereochemistry that cannot be decided counts as the same (the signature
+    decides): an undecidable comparison must not make a split. Hashes by the signature alone."""
+
+    __slots__ = ("sig", "node")
+
+    def __init__(self, node):
+        from common import signature
+
+        self.sig, self.node = signature(node), node
+
+    def __eq__(self, other):
+        if not isinstance(other, Species) or self.sig != other.sig:
+            return False
+        if self.node is other.node:
+            return True
+        from mepd.compare import compare_structures
+
+        return compare_structures(self.node, other.node).stereo is not False
+
+    def __hash__(self):
+        return hash(self.sig)
+
+    def __repr__(self):
+        return f"Species({self.sig!r})"
+
+
 def mepd_ops(eng, band_method, seed, outdir, p: SplitParams) -> Ops:
     import mepd
     from mepd.inputs import TSInputs
-
-    from common import signature
 
     def energy(n):
         if n._cached_energy is None:
@@ -298,7 +325,7 @@ def mepd_ops(eng, band_method, seed, outdir, p: SplitParams) -> Ops:
         else (lambda ts: _irc_ends(ts, eng, p.pseudo_irc_bohr)),
         confirm=lambda n: _confirm_minimum(n, eng),
         minimize=lambda n: _band_minimum(n, eng),
-        signature=signature, energy=energy,
+        signature=Species, energy=energy,
         distance=lambda a, b: float(np.linalg.norm(np.asarray(a.coords) - np.asarray(b.coords))),
     )
 

@@ -226,3 +226,19 @@ def test_band_minimum_splits_before_any_ts():
     steps, leaves, info = _route(m)
     events = [e["event"] for e in info["events"]]
     assert "split_band" in events and steps == [(0, 1), (1, 2)]
+
+
+def test_species_identity_is_verifications():
+    """Species (the mepd wiring's identity): conformers / rigid copies alike, a mirror image (same signature,
+    other stereo) not: the identity verification uses, so the splitter never makes a leaf that cannot verify."""
+    mepd = pytest.importorskip("mepd")
+    from splitter import Species
+
+    a = mepd.from_smiles("[C@H](F)(Cl)Br")
+    X = np.asarray(a.coords, float)
+    rot = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])
+    rotated = a.update_coords(X @ rot.T)
+    mirror = a.update_coords(X * np.array([-1.0, 1.0, 1.0]))
+    assert Species(a) == Species(a) and Species(a) == Species(rotated)
+    assert Species(a).sig == Species(mirror).sig and Species(a) != Species(mirror)
+    assert hash(Species(a)) == hash(Species(mirror))
