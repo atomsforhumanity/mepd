@@ -175,6 +175,67 @@ def ase_neb_method(name: str, climb: bool, fmax: float, steps: int, refine_with_
     return Method(name=name, run_band=run_band, settings=settings, refine=refine if refine_with_sella else None)
 
 
+# ---------------------------------------------------------------- team42/core: the portable NEB (mepd.pathminimizers.neb_core)
+def core_neb_method(name: str, **settings) -> Method:
+    """neb_core on mepd's own seeded geodesic path (the one neb_cg starts from), evaluated straight
+    through the evaluate boundary (one batch per step: the images that moved)."""
+    def _settings_obj():
+        from mepd.pathminimizers.neb_core import NEBSettings
+
+        return NEBSettings(**settings)
+
+    def settings_of(seed):
+        from dataclasses import asdict
+
+        ri = _run_inputs("NEB", seed)
+        return {"kind": "neb_core", "neb_core": asdict(_settings_obj()), "initial_path": "mepd geodesic, GIInputs defaults",
+                "gi_inputs": _plain(ri.gi_inputs), "chain_inputs": _plain(ri.chain_inputs), "refine": "mepd.find_ts defaults"}
+
+    def run_band(R, P, eng, seed, outdir):
+        from mepd.chain import Chain
+        from mepd.fakeoutputs import FakeQCIOOutput, FakeQCIOResults
+        from mepd.helper_functions import get_mass
+        from mepd.msmep import MSMEP
+        from mepd.nodes.nodehelpers import update_node_cache
+        from mepd.pathminimizers import neb_core
+
+        ri = _run_inputs("NEB", seed)
+        ri.engine = eng
+        path = MSMEP(inputs=ri)._create_interpolation(_initial_chain(R, P, ri))
+        X0 = np.array([nd.coords for nd in path.nodes])
+        masses = np.array([get_mass(sym) for sym in path.nodes[0].symbols])
+        events = []
+        res = neb_core.run(X0, list(range(len(X0))), eng.evaluate, _settings_obj(), masses=masses,
+                           progress=lambda ev: events.append((ev["phase"], ev["n_evaluated"], ev.get("barrier"))))
+        nodes = []
+        for x, e, g in zip(res.X, res.E, res.G):
+            nd = path.nodes[0].update_coords(np.asarray(x))
+            update_node_cache([nd], [FakeQCIOOutput.model_validate({"results": FakeQCIOResults.model_validate(
+                {"energy": float(e), "gradient": g})})])
+            nodes.append(nd)
+        chain = Chain.model_validate({"nodes": nodes, "parameters": ri.chain_inputs})
+        guess = nodes[res.ts_index]
+        info = {"converged": res.reason in ("converged", "ts_region"), "reason": res.reason, "climb_reason": res.climb_reason,
+                "guess_from": "climbing_image" if res.climb_id is not None else "highest_image", "n_images": len(nodes),
+                "steps": {"band": res.steps["band"], "climb": res.steps["climb"]}, "evaluations": res.evaluations,
+                "metrics": {k: v for k, v in res.metrics.items() if k != "interior_minima"},
+                "evaluated_per_step": [n for _, n, _ in events]}
+        return Band(chain=chain, guess=guess, info=info)
+
+    return Method(name=name, run_band=run_band, settings=settings_of)
+
+
+CORE = {
+    "core_cg": dict(optimizer="cg"),                                    # control: neb.py's NEB-CG on arrays
+    "core_lbfgs": dict(optimizer="lbfgs"),                              # global L-BFGS, 0.2 bohr per-image cap
+    "core_fire": dict(optimizer="fire"),                                # FIRE 2.0, 0.2 bohr per-image cap
+    "core_cg_dyneb": dict(optimizer="cg", freeze="dyneb"),
+    "core_lbfgs_dyneb": dict(optimizer="lbfgs", freeze="dyneb"),
+    "core_fire_dyneb": dict(optimizer="fire", freeze="dyneb"),
+    "core_lbfgs_ci": dict(optimizer="lbfgs", climb="during"),            # climbing image on at |g_perp| < 0.02
+    "core_fire_ci": dict(optimizer="fire", climb="during"),
+}
+
 METHODS: dict[str, Method] = {m.name: m for m in [
     mepd_method("neb_cg", "NEB"),                    # neb.py, its default optimizer (CG)
     mepd_method("fneb", "FNEB"),
@@ -183,6 +244,7 @@ METHODS: dict[str, Method] = {m.name: m for m in [
     mepd_method("geometric_neb", "GEOMETRIC-NEB"),
     ase_neb_method("ase_neb_fire_ci", climb=True, fmax=0.05, steps=1000, refine_with_sella=False),
     ase_neb_method("ase_neb_sella", climb=False, fmax=0.5, steps=300, refine_with_sella=True),
+    *[core_neb_method(k, **v) for k, v in CORE.items()],
 ]}
 
 
