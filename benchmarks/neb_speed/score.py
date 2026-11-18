@@ -194,6 +194,7 @@ def summarize_methods(results: list[dict], refs: dict, ratios: dict) -> dict:
             "median_hess_success": _q([c["hess"] for c in ok], 50),
             "median_cost_ge_all": _q([c["cost_ge"] for c in costs], 50), "p90_cost_ge_all": _q([c["cost_ge"] for c in costs], 90),
             "median_wall_s_success": _q([r["wall_s"] for r, k in zip(rs, cls) if k == "success"], 50),
+            "median_cold_s": _q([r["cold_s"] for r in rs if r.get("cold_s") is not None], 50),
             "median_eval_share_of_wall": _q([r["counts"]["eval_wall_s"] / r["wall_s"] for r in rs if r["wall_s"] > 0], 50),
             "core_hours": sum(r["wall_s"] * r.get("cores", 1) for r in rs) / 3600.0,
             "phase_share": {p: v / tot for p, v in sorted(phase.items())},
@@ -217,8 +218,8 @@ def markdown(table: dict, title: str) -> str:
     for m, t in table.items():
         ph = ", ".join(f"{p} {100 * v:.0f}%" for p, v in t["phase_share"].items())
         wh = "; ".join(f"{k} {100 * v:.0f}%" for k, v in t["where"].items())
-        lines.append(f"- **{m}**: {ph}. Top: {wh}. Time inside the engine: {100 * t['median_eval_share_of_wall']:.0f}% of wall "
-                     f"(median). Fails: {t['fail_reasons'] or '-'}")
+        lines.append(f"- **{m}**: {ph}. Top: {wh}. Time inside the engine: {100 * t['median_eval_share_of_wall']:.0f}% of warm wall "
+                     f"(median); cold first-run cost per process {t['median_cold_s']:.1f} s (median, where recorded). Fails: {t['fail_reasons'] or '-'}")
     return "\n".join(lines) + "\n"
 
 
