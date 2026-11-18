@@ -101,3 +101,48 @@ found / missed / extra, spurious / missed splits, total route cost; warm wall pe
 bs07 (CP + ethylene) are reported whatever happens.
 Rules after: no tuning on held-out results; a harness crash (not a bad result) is fixed, said so, and every
 affected run is rerun.
+
+Pre-registration committed: team42/combine d9a5a19 (benchmarks/neb_speed/combine/), 2026-11-18, before any held-out run.
+
+## Held-out (run once)
+Runs (2026-11-18, once, as pre-registered): runs/ho_single (225 runs, cores 4-9), runs/ho_multi (108 routes,
+cores 10-15). No harness crash: every run wrote its result (rc 0 for all 333). Method failures seen: neb_cg
+methanolysis_accl s0 (refine: axtb SCF failure in the Hessian at its guess), neb_cg_rec ms_isoprene_ma_para s2
+(1800 s wall limit). Nothing was rerun. Scores: runs/score_ho_single/single_heldout{,_ownrefs}.md,
+runs/score_ho_multi/multi_heldout{,_ownrefs}.md (own-refs sensitivity: identical success counts in both parts).
+
+Single-step held-out (45 runs each):
+
+| method | S / P / step / F | solved any / every seed of 15 | band+refine med / p90 | all-in med / p90 | warm wall s med / p90 |
+|---|---|---|---|---|---|
+| neb_cg | 32 / 0 / 7 / 6 | 11 / 10 | 441 / 906 | 583 / 1361 | 2.5 / 14.2 |
+| fsm_ts | 34 / 0 / 9 / 2 | 12 / 11 | 270 / 528 | 555 / 819 | 3.6 / 12.4 |
+| fneb | 33 / 1 / 7 / 4 | 11 / 11 | 137 / 256 | 294 / 733 | 4.4 / 13.3 |
+| core_handoff | 33 / 0 / 9 / 3 | 11 / 11 | 88 / 213 | 260 / 674 | 0.8 / 6.6 |
+| split_ho_irc (final) | 33 / 0 / 9 / 3 | 11 / 11 | 247 / 604 | 318 / 956 | 1.3 / 8.5 |
+
+Paired band+refine geo-mean (both solve; only-candidate / only-other runs): core_handoff vs neb_cg 0.23 (32; +1/-0),
+fsm_ts 0.44 (33; +0/-1 bs03 s1), fneb 0.70 (33; 0/0). split_ho_irc vs neb_cg 0.53, fsm_ts 1.06, fneb 1.68 (all-in
+0.61 / 0.94 / 1.19). The 3 "step" reactions for every method (isoprene_ma_para, t1x_rxn8095, zm095) are stepwise at
+g-xTB (their multi-step forms are in the multi-step part).
+Robustness targets: bs03 Cope (held-out) fails for split_ho_irc and core_handoff on all 3 seeds (other+other x2,
+R+R x1); only fsm_ts s1 verifies it (38.87), fneb s1 partial (48.5). bs07 CP+ethylene (dev) fails for every method
+and seed here (reference 26.2 only from bench's gsm s2).
+
+Multi-step held-out (27 routes each):
+
+| method | S / P / F | any / every seed of 9 | band+splits+refine med / p90 | all-in med / p90 | total route cost | intermediates found / missed / extra | spurious / missed splits | warm wall s med / p90 |
+|---|---|---|---|---|---|---|---|---|
+| neb_cg_rec | 7 / 1 / 19 | 3 / 2 | 1808 / 2197 | 2440 / 2781 | 141785 | 6 / 30 / 10 | 0 / 12 | 15.8 / 23.2 |
+| fsm_ts_rec | 9 / 9 / 9 | 4 / 2 | 788 / 1485 | 1406 / 2259 | 33344 | 10 / 26 / 7 | 0 / 9 | 15.1 / 37.4 |
+| fneb_rec | 4 / 6 / 17 | 2 / 1 | 326 / 521 | 694 / 1073 | 18121 | 1 / 35 / 3 | 0 / 14 | 12.8 / 19.8 |
+| split_ho_irc (final) | 20 / 5 / 2 | 8 / 5 | 1206 / 3206 | 1888 / 3944 | 68346 | 22 / 14 / 13 | 0 / 1 | 12.0 / 62.4 |
+
+Paired band+splits+refine: split_ho_irc vs fsm_ts_rec 1.21 on 8 shared successes (+12 / -1: ms_zm095 s0), vs
+fneb_rec 1.39 on 3 (+17 / -1: ms_acetal s0), vs neb_cg_rec 0.51 on 7 (+13 / -0). Its median cost is higher than on
+dev because it solves the long routes the others fail (zmc_016_027, zmc_030_031, ms_isoprene_ma_para: 3 steps
+and 2-step routes nobody else verifies).
+split_ho_irc's misses: ms_zm095 x3 partial (158.6 vs 84.9: a direct high saddle instead of the reference's 4
+steps), zmc_016_027 s0 partial (112.3 vs 91.9), zmc_096_097 s1/s2 fail (P+other, other+other), ms_acetal s0
+partial (79.9 vs 79.3).
+Held-out compute: 1.63 core-h (sum of warm walls); all combine runs 4.55 core-h, plus the suite (~0.3 core-h).
