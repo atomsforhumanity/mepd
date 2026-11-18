@@ -168,7 +168,7 @@ def run_route(rid: str, method: str, seed: int, outdir: Path, timeout_s: float =
     judges the route against the reference."""
     import mepd
 
-    from common import signature
+    from common import same_species, signature
 
     mepd.set_threads(1)
     install_pool_sites()
@@ -221,7 +221,7 @@ def run_route(rid: str, method: str, seed: int, outdir: Path, timeout_s: float =
         # does the chain of steps run from R to P through shared minima?
         joins = []
         for (a0, a1), (b0, b1) in zip(minima, minima[1:]):
-            joins.append(signature(a1) == signature(b0) and mepd.same_molecule(a1, b0))
+            joins.append(same_species(a1, b0))
         res["chain_joins"] = joins
         res["chain_connects"] = bool(minima) and end_label(minima[0][0], R, P) == "R" and \
             end_label(minima[-1][1], R, P) == "P" and all(joins) and len(minima) == len(leaves)

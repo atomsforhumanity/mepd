@@ -280,10 +280,11 @@ def _band_minimum(node, eng):
 
 
 class Species:
-    """A minimum's identity for the splitter, the same as verification's (common.end_label): the mapped signature
-    (common.signature: heavy-atom bonds by index, H count per heavy atom) and the same stereochemistry
-    (mepd.compare_structures from 3D). A stereochemistry that cannot be decided counts as the same (the signature
-    decides): an undecidable comparison must not make a split. Hashes by the signature alone."""
+    """A minimum's identity for the splitter, the same as verification's (common.end_label / same_species): the
+    mapped signature (common.signature: heavy-atom bonds by index, H count per heavy atom) and the same
+    stereochemistry (common.stereo_same: from 3D, 5-/6-coordinate stereo labels ignored). A stereochemistry that
+    cannot be decided counts as the same here (the signature decides): an undecidable comparison must not make a
+    split. Hashes by the signature alone."""
 
     __slots__ = ("sig", "node")
 
@@ -299,7 +300,10 @@ class Species:
             return True
         from mepd.compare import compare_structures
 
-        return compare_structures(self.node, other.node).stereo is not False
+        from common import stereo_same
+
+        c = compare_structures(self.node, other.node)
+        return c.stereo is None or stereo_same(c)
 
     def __hash__(self):
         return hash(self.sig)

@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 from pathlib import Path
 
@@ -118,14 +119,34 @@ def signature(node) -> tuple:
     return frozenset(heavy), tuple(sorted(hcount.items())), hh
 
 
-def end_label(node, reactant, product, intermediates: dict | None = None) -> str:
-    """'R', 'P', an intermediate's name, or 'other': the same mapped signature and the same species
-    (mepd.same_molecule, stereo included)."""
-    import mepd
+# Stereo labels of 5- and 6-coordinate centres in RDKit SMILES: trigonal bipyramid (@TB1-20), octahedral (@OH1-30).
+_TB_OH = re.compile(r"@(?:TB|OH)\d+")
 
-    s = signature(node)
+
+def stereo_same(c) -> bool:
+    """Same stereochemistry by a mepd.compare_structures Comparison, under the coordinator's rule (2026-11-17):
+    trigonal-bipyramidal and octahedral labels at 5- and 6-coordinate centres are ignored (pseudorotamers, e.g.
+    Berry pseudorotation at P(V), interconvert over small barriers); tetrahedral and double-bond stereo count.
+    Undecidable stereochemistry (c.stereo None) is not the same, as in mepd.same_molecule."""
+    if c.same:
+        return True
+    if not c.graph or c.stereo is not False or not all(c.smiles):
+        return False
+    return _TB_OH.sub("", c.smiles[0]) == _TB_OH.sub("", c.smiles[1])
+
+
+def same_species(a, b) -> bool:
+    """One species: the same mapped signature and the same stereochemistry (stereo_same)."""
+    from mepd.compare import compare_structures
+
+    return signature(a) == signature(b) and stereo_same(compare_structures(a, b))
+
+
+def end_label(node, reactant, product, intermediates: dict | None = None) -> str:
+    """'R', 'P', an intermediate's name, or 'other': the same species (same_species: mapped signature + stereo,
+    5-/6-coordinate stereo labels ignored)."""
     for name, ref in (("R", reactant), ("P", product), *sorted((intermediates or {}).items())):
-        if s == signature(ref) and mepd.same_molecule(node, ref, stereo=True):
+        if same_species(node, ref):
             return name
     return "other"
 

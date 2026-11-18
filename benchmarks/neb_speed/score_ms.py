@@ -9,8 +9,8 @@ all methods and seeds read (dataset mechanisms are diagnostic only). A run is a
   partial   verified, higher;
   fail      otherwise (first reason: band/tree error, a step not verified, the chain broken).
 Also per run: steps and intermediates against the reference route (an intermediate is matched by its mapped
-signature, conformers alike), missed intermediates, extra ones, spurious splits (an intermediate with the
-signature of a neighbouring minimum: a conformer split) and missed splits (a reported step whose TS leads
+signature, conformers alike), missed intermediates, extra ones, spurious splits (an intermediate that is the
+same species as a neighbouring minimum, common.same_species: a conformer or pseudorotamer split) and missed splits (a reported step whose TS leads
 from one of its ends to a new minimum: it should have been split). Cost: every band, split, refinement and
 verification, in gradient equivalents (Hessians at the molecule's measured ratio; multi-step molecules not in
 hess_ratio.json use the ratio of the same atom count, interpolated).
@@ -104,11 +104,44 @@ def dataset_intermediate(rid: str):
     return _DATASET_I[rid]
 
 
+def route_minima(r: dict):
+    """The route's minima in order (first step's start, then every step's end) from the run's step{k}_ends.xyz,
+    or None when a step has no saved ends."""
+    import mepd
+
+    from common import reaction
+
+    meta = reaction(r["reaction"])
+    st = r.get("steps_route") or []
+    base = Path(r.get("_path", "."))
+    nodes = []
+    for s in st:
+        f = next((d / f"step{s['k']}_ends.xyz" for d in (base, base / "run") if (d / f"step{s['k']}_ends.xyz").exists()), None)
+        if f is None:
+            return None
+        a, b = mepd.read_frames(f, charge=meta["charge"], multiplicity=meta["multiplicity"])
+        nodes += ([a] if not nodes else []) + [b]
+    return nodes
+
+
+def spurious_splits(r: dict) -> int:
+    """Intermediates that are the same species as a neighbouring minimum (common.same_species: signature +
+    stereo, 5-/6-coordinate stereo labels ignored): conformer splits. By signature when the ends were not saved."""
+    st = r.get("steps_route") or []
+    nodes = route_minima(r) if st else None
+    if nodes is not None:
+        from common import same_species
+
+        return sum(1 for k in range(1, len(nodes) - 1)
+                   if same_species(nodes[k], nodes[k - 1]) or same_species(nodes[k], nodes[k + 1]))
+    sigs = [s.get("start_sig") for s in st[:1]] + [s.get("end_sig") for s in st]
+    return sum(1 for k in range(1, len(sigs) - 1) if sigs[k] in (sigs[k - 1], sigs[k + 1]))
+
+
 def route_metrics(r: dict, ref: dict | None) -> dict:
     st = r.get("steps_route") or []
     mine = [m for m in intermediates(r) if m]
-    sigs = [s.get("start_sig") for s in st[:1]] + [s.get("end_sig") for s in st]
-    spurious = sum(1 for k in range(1, len(sigs) - 1) if sigs[k] in (sigs[k - 1], sigs[k + 1]))
+    spurious = spurious_splits(r)
     missed_splits = sum(1 for s in st if s.get("status") == "not_connected"
                         and sorted(s.get("irc_ends") or []) in (["R", "other"], ["P", "other"]))
     out = {"n_steps": len(st), "spurious_splits": spurious, "missed_splits": missed_splits}
