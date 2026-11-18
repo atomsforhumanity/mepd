@@ -47,6 +47,10 @@ _SITES = {
     "stationary_point_modes": "modes",
     "run_geodesic": "interpolation",
     "_handoff_mode_check": "mode_check",
+    "_pseudo_irc": "split_pseudo_irc",          # team42/split (splitter.py)
+    "_irc_ends": "split_irc",
+    "_confirm_minimum": "split_confirm_min",
+    "_band_minimum": "split_band_min",
 }
 _QCOPT = {"transition_state": "ts_opt", "irc": "irc", "minimize": "min"}
 _COMPUTE = {"find_ts": "find_ts", "irc": "irc", "minimize": "minimize", "frequencies": "freq"}

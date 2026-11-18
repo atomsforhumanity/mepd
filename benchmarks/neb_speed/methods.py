@@ -393,3 +393,7 @@ METHODS["dataset_ts"] = Method(name="dataset_ts", run_band=_dataset_ts_band,
 import handoff as _handoff  # noqa: E402  (team42/handoff: gated early stop + hand-off to a TS refiner)
 
 _handoff.register(METHODS)
+
+import splitter as _splitter  # noqa: E402  (team42/split: IRC-driven splitting on core_handoff, multi-step part)
+
+_splitter.register(METHODS)

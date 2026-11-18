@@ -1,0 +1,327 @@
+"""team42/split: an IRC-driven splitting driver for multi-step reactions, beside MSMEP (mepd/msmep.py, not edited).
+
+MSMEP decides from the band whether a piece is elementary (its elementary-step check minimizes band images) and
+only later is each leaf's TS refined and its IRC run. Bench's multi-step baselines (ms_base_s0) show where that
+goes wrong: the band passes the check while its TS's IRC runs from one end to a new minimum (missed splits),
+and no first guess ever shows the intermediate. This driver lets the IRC decide instead:
+
+  piece (A, B):  band (core_handoff: neb_core + the hand-off gate)
+                 -> if the finished band holds interior minima: minimize them; new species split the piece there
+                 -> TS refined from the hand-off image (mepd.find_ts at `mepd ts` defaults, frequency-checked)
+                 -> pseudo-IRC (push 0.3 bohr both ways along the TS mode, minimize) or mepd.irc
+                 -> ends A+B: one elementary step; A (or B) + a new minimum X: the step A-X is done, X-B is a new
+                    piece (X is the IRC's minimized end, frequency-checked); two new minima X, Y: X-Y is done,
+                    A-X and Y-B are new pieces; anything else: the band is continued once (the gate's fall-back)
+                    and its TS tried again.
+  Stop rules (split_rules.py): depth and leaf limits, new minima below their TS and <= 150 kcal/mol above the
+  floor, failed SCF / minimizations end the piece as failed (never as a split), pieces whose ends share a
+  signature are skipped (a conformer split is never made).
+
+The decisions are split_rules.py's pure functions; this file only runs them on `Ops` (callables: band, fall-back,
+refine, connect, confirm, minimize, signature, energy, distance), so the same driver runs on mepd + axtb
+(`split_method`) and on a model surface (tests/test_splitter.py). Everything is counted at the evaluate
+boundary in run_one's band phase (band + splits + refines), as MSMEP's recursive methods are.
+"""
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import Any, Callable
+
+import numpy as np
+
+from multistep import Leaf
+from split_rules import (HARTREE_TO_KCAL, SplitParams, accept_minimum, after_connect, band_split_images,
+                         band_split_points, label_end, may_split, pieces, same_ends)
+
+
+@dataclass
+class Ops:
+    band: Callable[[Any, Any], Any]        # (A, B) -> Band (chain, guess, info, resume)
+    fallback: Callable[[Any], Any]         # Band -> Band | None: the band continued (the gate's fall-back)
+    refine: Callable[[Any], Any]           # guess -> TS; raises when it fails or is not first order
+    connect: Callable[[Any], list]         # TS -> [e0, e1], both sides minimized
+    confirm: Callable[[Any], Any]          # node -> a checked minimum (raises when it is not one)
+    minimize: Callable[[Any], Any]         # node -> minimized node (band minima)
+    signature: Callable[[Any], Any]        # node -> hashable species signature (conformers alike)
+    energy: Callable[[Any], float]         # Hartree
+    distance: Callable[[Any, Any], float]
+
+
+@dataclass
+class _Route:
+    p: SplitParams
+    e_floor: float
+    n_steps: int = 1                       # steps emitted + pieces still to search
+    bands: int = 0
+    max_depth: int = 0
+    events: list = field(default_factory=list)
+
+
+def split_route(A, B, ops: Ops, p: SplitParams = SplitParams()) -> tuple[list[Leaf], dict]:
+    """The route from A to B as leaves in path order (multistep.Leaf: start, end, guess = the step's refined TS,
+    or None for a piece that failed; status says how the leaf came about) and a summary."""
+    st = _Route(p=p, e_floor=min(ops.energy(A), ops.energy(B)))
+    leaves = _piece(A, B, 0, (), ops, st)
+    return leaves, {"path_searches": st.bands, "n_leaves": len(leaves), "depth": st.max_depth,
+                    "leaf_statuses": [lf.status for lf in leaves], "events": st.events, "split_params": asdict(p)}
+
+
+def _err(exc) -> str:
+    return f"{type(exc).__name__}: {exc}"[:300]
+
+
+def _ts_and_ends(guess, sa, sb, earlier, ops: Ops):
+    """(ts, ends, labels, same_new, why) for one TS attempt from `guess`."""
+    if guess is None:
+        return None, None, None, False, "no guess"
+    try:
+        ts = ops.refine(guess)
+    except Exception as exc:
+        return None, None, None, False, "refine: " + _err(exc)
+    try:
+        ends = list(ops.connect(ts))
+    except Exception as exc:
+        return ts, None, None, False, "connect: " + _err(exc)
+    sigs = [ops.signature(e) for e in ends]
+    labels = tuple(label_end(s, sa, sb, earlier) for s in sigs)
+    return ts, ends, labels, sigs[0] == sigs[1], "ok"
+
+
+def _band_split(A, B, band, sa, sb, ops: Ops, st: _Route) -> list:
+    """New route minima at the finished band's interior minima, in path order (empty: none)."""
+    chain = band.chain
+    if chain is None or len(chain) < 3:
+        return []
+    imgs = band_split_images(np.asarray(chain.energies, float), st.p)
+    if not imgs:
+        return []
+    found, sigs = [], []
+    for i in imgs:
+        try:
+            m = ops.minimize(chain[i])
+            found.append(m)
+            sigs.append(ops.signature(m))
+        except Exception as exc:
+            found.append(None)
+            sigs.append(None)
+            st.events.append({"event": "band_minimum_failed", "image": i, "error": _err(exc)})
+    out = []
+    for k in band_split_points(sigs, sa, sb):
+        try:
+            m = ops.confirm(found[k])
+        except Exception as exc:
+            st.events.append({"event": "band_minimum_rejected", "image": imgs[k], "why": _err(exc)})
+            continue
+        ok, why = accept_minimum(ops.energy(m), float(np.max(chain.energies)), st.e_floor, st.p)
+        if ok and ops.signature(m) not in (sa, sb):
+            out.append(m)
+        else:
+            st.events.append({"event": "band_minimum_rejected", "image": imgs[k], "why": why})
+    st.events.append({"event": "band_minima", "images": imgs, "new": len(out)})
+    return out
+
+
+def _piece(A, B, depth: int, earlier: tuple, ops: Ops, st: _Route) -> list[Leaf]:
+    st.max_depth = max(st.max_depth, depth)
+    sa, sb = ops.signature(A), ops.signature(B)
+    if same_ends(sa, sb):
+        st.n_steps -= 1
+        st.events.append({"event": "skip_same_species", "depth": depth})
+        return []
+    up = earlier + (sa, sb)
+    try:
+        band = ops.band(A, B)
+    except Exception as exc:
+        st.bands += 1
+        return [Leaf(start=A, end=B, status=f"failed:band:{type(exc).__name__}", info={"error": _err(exc)})]
+    st.bands += 1
+
+    # the band itself shows intermediates: split at them first (each part gets its own band)
+    mins = _band_split(A, B, band, sa, sb, ops, st)
+    if mins:
+        ok, why = may_split(depth, st.n_steps, len(mins), st.p)
+        if ok:
+            st.n_steps += len(mins)
+            st.events.append({"event": "split_band", "depth": depth, "n": len(mins)})
+            nodes = [A, *mins, B]
+            out = []
+            for x, y in zip(nodes, nodes[1:]):
+                out += _piece(x, y, depth + 1, up, ops, st)
+            return out
+        st.events.append({"event": "band_split_refused", "why": why})
+
+    # the TS from the hand-off, its IRC ends decide; one fall-back (the band continued) on a wrong saddle
+    ts = ends = labels = None
+    tries = []
+    for attempt in range(2):
+        ts, ends, labels, same_new, why = _ts_and_ends(band.guess, sa, sb, earlier, ops)
+        decision = after_connect(labels, same_new) if labels is not None else "retry"
+        tries.append({"labels": labels, "decision": decision, "why": why})
+        if decision != "retry" or attempt == 1:
+            break
+        try:
+            nb = ops.fallback(band)
+        except Exception as exc:
+            tries.append({"fallback_error": _err(exc)})
+            break
+        if nb is None or nb.guess is None:
+            break
+        band = nb
+    st.events.append({"event": "piece", "depth": depth, "tries": tries})
+    info = {"depth": depth, "tries": tries, "band": {k: band.info.get(k) for k in ("handed_off", "reason", "n_images")}}
+
+    if decision == "leaf":
+        return [Leaf(start=A, end=B, guess=ts, chain=band.chain, status="elementary", info={**info, "refined": True})]
+    if decision in ("split", "split2"):
+        named = {"A": A, "B": B, "e0": ends[0], "e1": ends[1]}
+        e_ts = ops.energy(ts)
+        problem = None
+        for key, lab in zip(("e0", "e1"), labels):
+            if lab != "new":
+                continue
+            try:
+                m = ops.confirm(named[key])
+            except Exception as exc:
+                problem = f"{key} not a minimum: {_err(exc)}"
+                break
+            if label_end(ops.signature(m), sa, sb, earlier) != "new":
+                problem = f"{key} left its species on minimization"
+                break
+            ok, why = accept_minimum(ops.energy(m), e_ts, st.e_floor, st.p)
+            if not ok:
+                problem = f"{key} {why}"
+                break
+            named[key] = m
+        if problem is None:
+            plan = pieces(labels, ops.distance(named["e0"], A) <= ops.distance(named["e1"], A))
+            ok, why = may_split(depth, st.n_steps, len(plan) - 1, st.p)
+            if ok:
+                st.n_steps += len(plan) - 1
+                out = []
+                for kind, x, y in plan:
+                    if kind == "leaf":
+                        out.append(Leaf(start=named[x], end=named[y], guess=ts, chain=band.chain,
+                                        status=f"elementary ({decision})", info={**info, "refined": True}))
+                    else:
+                        out += _piece(named[x], named[y], depth + 1, up, ops, st)
+                return out
+            problem = why
+        st.events.append({"event": "split_refused", "depth": depth, "why": problem})
+        return [Leaf(start=A, end=B, guess=ts, chain=band.chain, status=f"unsplit:{problem}"[:200],
+                     info={**info, "refined": True})]
+    # no TS joins this piece
+    return [Leaf(start=A, end=B, guess=ts, chain=band.chain,
+                 status="unconnected:" + ("+".join(labels) if labels else tries[-1].get("why", "?"))[:200],
+                 info={**info, "refined": ts is not None})]
+
+
+# ---------------------------------------------------------------- the benchmark wiring (mepd + axtb, counted)
+def _pseudo_irc(ts, eng, amplitude: float, check: bool):
+    """FSM-TS's pseudo-IRC: push `amplitude` bohr (largest atomic shift) both ways along the TS's imaginary mode
+    (the frequencies find_ts checked), minimize each side."""
+    import mepd
+    from mepd.discovery.vri import push_along_mode
+
+    freqs = getattr(ts, "frequencies", None)
+    if freqs is None or freqs.modes is None:
+        freqs = mepd.frequencies(ts, eng)
+    mode = np.asarray(freqs.modes[0], dtype=float)
+    return [mepd.minimize(n, eng, check_frequencies=check) for n in push_along_mode(ts, mode, amplitude)]
+
+
+def _irc_ends(ts, eng, amplitude: float):
+    import mepd
+
+    try:
+        return list(mepd.irc(ts, eng).ends)
+    except mepd.ConvergenceError:
+        return _pseudo_irc(ts, eng, amplitude, check=True)
+
+
+def _confirm_minimum(node, eng):
+    import mepd
+
+    return mepd.minimize(node, eng)
+
+
+def _band_minimum(node, eng):
+    import mepd
+
+    return mepd.minimize(node, eng, check_frequencies=False)
+
+
+def mepd_ops(eng, band_method, seed, outdir, p: SplitParams) -> Ops:
+    import mepd
+    from mepd.inputs import TSInputs
+
+    from common import signature
+
+    def energy(n):
+        if n._cached_energy is None:
+            mepd.energies([n], eng)
+        return float(n._cached_energy)
+
+    return Ops(
+        band=lambda A, B: band_method.run_band(A, B, eng, seed, outdir),
+        fallback=lambda band: band_method.fallback(band, eng, outdir),
+        refine=lambda guess: mepd.find_ts(guess, eng, **TSInputs().find_ts_keywords(eng)),
+        connect=(lambda ts: _pseudo_irc(ts, eng, p.pseudo_irc_bohr, check=False)) if p.connect == "pseudo"
+        else (lambda ts: _irc_ends(ts, eng, p.pseudo_irc_bohr)),
+        confirm=(lambda n: _confirm_minimum(n, eng)) if p.connect == "pseudo" else (lambda n: n),
+        minimize=lambda n: _band_minimum(n, eng),
+        signature=signature, energy=energy,
+        distance=lambda a, b: float(np.linalg.norm(np.asarray(a.coords) - np.asarray(b.coords))),
+    )
+
+
+def split_method(name: str, p: SplitParams = SplitParams(), **core_settings):
+    """The splitter on core_handoff (neb_core FIRE 2.0 + rigid-motion-free tangent + DyNEB + climbing during the
+    run, the gate's hand-off and fall-back). Multi-step part: run_route gives the leaves, each with its refined
+    TS (run_one's ts_refine hands it back unchanged; verify is the common one). Single-step part: the route
+    too, and the run's TS is its highest step's (a route that split reads as "step" or a failure there)."""
+    from handoff import core_handoff_method
+    from handoff_gate import GateParams
+    from methods import Band, Method
+
+    band_method = core_handoff_method(name + "/band", GateParams(), **core_settings)
+    refined: dict = {}                     # the route's own TSs (one run per process)
+
+    def settings(seed):
+        return {**band_method.settings(seed), "kind": "split(neb_core+handoff)", "split": asdict(p),
+                "driver": "splitter.split_route (IRC-driven; split_rules.py)",
+                "refine_in_driver": "mepd.find_ts, TSInputs().find_ts_keywords (mepd ts defaults)"}
+
+    def run_route(R, P, eng, seed, outdir):
+        leaves, info = split_route(R, P, mepd_ops(eng, band_method, seed, outdir, p), p)
+        for lf in leaves:
+            if lf.guess is not None and lf.info.get("refined"):
+                refined[id(lf.guess)] = lf.guess
+        return leaves, {**info, "splitting": True}
+
+    def refine(guess, eng):
+        if id(guess) in refined:
+            return guess
+        import mepd
+        from mepd.inputs import TSInputs
+
+        return mepd.find_ts(guess, eng, **TSInputs().find_ts_keywords(eng))
+
+    def run_band(R, P, eng, seed, outdir):
+        leaves, info = run_route(R, P, eng, seed, outdir)
+        withts = [(k, lf) for k, lf in enumerate(leaves) if lf.guess is not None]
+        info = {**info, "n_steps": len(leaves)}
+        if not withts:
+            return Band(chain=None, guess=None, info={**info, "error": "; ".join(lf.status for lf in leaves)})
+        k, top = max(withts, key=lambda t: float(t[1].guess.energy))
+        return Band(chain=top.chain, guess=top.guess, info={**info, "top_step": k})
+
+    return Method(name=name, run_band=run_band, settings=settings, refine=refine, run_route=run_route)
+
+
+def register(methods: dict) -> None:
+    for m in [split_method("split_ho", SplitParams(connect="pseudo")),
+              split_method("split_ho_irc", SplitParams(connect="irc"))]:
+        methods[m.name] = m
+
+
+__all__ = ["Ops", "split_route", "split_method", "register", "HARTREE_TO_KCAL"]

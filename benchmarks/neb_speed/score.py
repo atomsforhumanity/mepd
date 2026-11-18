@@ -151,6 +151,8 @@ def site_group(site: str) -> str:
         return "failed hand-off's verification"
     for key, name in (("mode_check", "hand-off mode check (Hessian)"), ("elem_check", "elementary-step check"), ("climb_refine", "climbing refinement"),
                       ("ts+pseudo_irc", "FSM-TS TS + pseudo-IRC"), ("fallback", "fallback method"),
+                      ("split_pseudo_irc", "splitter pseudo-IRC"), ("split_irc", "splitter IRC"),
+                      ("split_confirm_min", "splitter minimum check"), ("split_band_min", "splitter band minima"),
                       ("engine_server", "GSM string (server)"), ("modes", "FD Hessian (pseudo-IRC)"),
                       ("find_ts", "TS refinement"), ("sella", "Sella"), ("irc>minimize", "IRC end minimizations"),
                       ("irc", "IRC"), ("freq", "frequency check")):
