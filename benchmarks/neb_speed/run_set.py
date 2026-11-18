@@ -2,7 +2,7 @@
 path, many paths at once, as the explorer and channels run them). Finished runs (result.json) are skipped.
 
     python run_set.py OUT --methods neb_cg fsm_ts ... [--reactions ID ...] [--split dev|heldout|all]
-                      [--seeds 0 1 2] [--cores 16-23] [--timeout 3600] [--list]
+                      [--seeds 0 1 2] [--part single|multi|all] [--cores 16-23] [--timeout 3600] [--list]
 
 --list prints the task lines (reaction method seed) instead of running them (for a cluster task list).
 """
@@ -29,8 +29,9 @@ def cores_of(spec: str) -> list[int]:
     return out
 
 
-def tasks(methods, reactions, split, seeds):
-    rs = [r for r in load_set() if (split == "all" or r["split"] == split) and (not reactions or r["id"] in reactions)]
+def tasks(methods, reactions, split, seeds, part="single"):
+    rs = [r for r in load_set() if (split == "all" or r["split"] == split) and (not reactions or r["id"] in reactions)
+          and (part == "all" or r["part"] == part)]
     # largest molecules first: the long runs start early
     rs.sort(key=lambda r: -r["natoms"])
     return [(r["id"], m, s) for r in rs for m in methods for s in seeds]
@@ -43,11 +44,12 @@ def main():
     ap.add_argument("--reactions", nargs="*")
     ap.add_argument("--split", default="all", choices=["dev", "heldout", "all"])
     ap.add_argument("--seeds", nargs="+", type=int, default=[0])
+    ap.add_argument("--part", default="single", choices=["single", "multi", "all"], help="single-step set, multi-step set")
     ap.add_argument("--cores", default=None, help="e.g. 16-23 (default: all this process may use)")
     ap.add_argument("--timeout", type=float, default=3600.0)
     ap.add_argument("--list", action="store_true")
     a = ap.parse_args()
-    todo = tasks(a.methods, a.reactions, a.split, a.seeds)
+    todo = tasks(a.methods, a.reactions, a.split, a.seeds, a.part)
     if a.list:
         for t in todo:
             print(*t)

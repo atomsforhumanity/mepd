@@ -56,3 +56,43 @@ fallback info; the numerics epoch (mepd commit + diff hash, axtb version, conven
 the method's full settings. `score.py` takes the reference barrier per reaction as the lowest verified TS
 over all results read (union over methods and seeds, per epoch) and classifies each run success / partial /
 step / fail. Headline cost: gradients + Hessians x the molecule's ratio (gradient equivalents).
+
+## Multi-step part (Jan, 2026-11-17)
+
+`set_ms/set.json`: 18 reactions that must split, fixed before any multi-step run (`ms_sources.json`):
+10 two-step chains of Zimmerman reactions sharing a reactant (`ms_build.py`: P_a -> X -> P_b, both steps and
+X checked to exist at the level; its rule is in its docstring), 4 literature/textbook mechanisms from SMILES
+(imine via carbinolamine, aldol via the enol, acetal via the hemiacetal, Staudinger via the zwitterion), and
+the single set's 4 reactions whose baseline TSs led to new minima. `set_ms/split.json`: split.py's rule per
+category; the 4 from the single set keep their split. `ms_prepare.py` builds it.
+
+```bash
+python run_set.py OUT --part multi --methods fsm_ts_rec fneb_rec ... --split dev --cores 20-23
+python score_ms.py OUT --split dev --out OUT/score
+```
+
+A multi-step run (`run_one.run_route`, chosen by the reaction's part) runs the method's route: for the
+`*_rec` methods, mepd's recursive splitting (MSMEP, as `mepd run --recursive`), every band, check and split in
+the band phase; for the others their single band (no splitting, reported as is). Each leaf's TS is then
+refined and verified between the leaf's own two minima. `score_ms.py` scores the whole decomposition: every
+step verified, the steps chained R -> ... -> P, rate-limiting barrier within 0.5 kcal/mol of the reference
+route (lowest over all methods' verified routes); also intermediates found / missed / extra against the
+reference, spurious splits (an intermediate equal to a neighbour: a conformer split), missed splits (a step
+whose TS leads to a new minimum), path searches, and the total cost.
+
+### An arm inside the splitting loop
+
+```python
+from methods import METHODS, recursive_method
+
+def my_minimizer(initial_chain, inputs, engine):      # one piece of the route
+    return MyPathMinimizer(initial_chain, engine, ...)  # optimize_chain() -> ElemStepResults,
+                                                        # .chain_trajectory, .optimized, optional .ts_node
+METHODS["my_arm_rec"] = recursive_method("my_arm_rec", "NEB", minimizer=my_minimizer)
+```
+
+MSMEP keeps doing the interpolation of each piece, the splits at minima and the recursion; the arm decides
+when its band is done and whether it is elementary (`mepd.elementarystep.check_if_elem_step` on its band, or
+its own check returning an `ElemStepResults` with `minimization_results` to split at). Calculations go
+through the same evaluate boundary as single steps (`engine.evaluate`). Test:
+`tests/test_counting.py::test_an_arm_minimizer_runs_inside_the_splitting_loop`.

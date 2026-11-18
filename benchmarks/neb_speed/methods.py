@@ -32,6 +32,19 @@ class Method:
     # fallback(band, engine, outdir) -> Band | None: a second band after a hand-off that failed (refiner raised,
     # TS not first order, or verified ends that leave the band's saddle); run_one refines and verifies it again
     fallback: Optional[Callable] = None
+    # Multi-step reactions: run_route(R, P, engine, seed, outdir) -> (list[multistep.Leaf], info). None: the
+    # method's single band is the whole route (no splitting, e.g. ASE NEB), reported as is.
+    run_route: Optional[Callable] = None
+
+    def route(self, R, P, eng, seed, outdir):
+        if self.run_route is not None:
+            return self.run_route(R, P, eng, seed, outdir)
+        from multistep import Leaf
+
+        band = self.run_band(R, P, eng, seed, outdir)
+        chain = band.chain
+        leaf = Leaf(start=R, end=P, guess=band.guess, chain=chain, status="unsplit (method does not split)", info=band.info)
+        return [leaf], {"path_searches": 1, "splitting": False, **{k: band.info.get(k) for k in ("converged",)}}
 
 
 def _plain(obj):
@@ -179,6 +192,30 @@ def ase_neb_method(name: str, climb: bool, fmax: float, steps: int, refine_with_
     return Method(name=name, run_band=run_band, settings=settings, refine=refine if refine_with_sella else None)
 
 
+def recursive_method(name: str, path_method: str, path_min_inputs: dict | None = None,
+                     optimizer_kwds: dict | None = None, minimizer: Optional[Callable] = None) -> Method:
+    """mepd's recursive splitting (`mepd run --recursive`) with `path_method`'s defaults, or with an arm's
+    `minimizer(initial_chain, inputs, engine)` as the path method on every piece (multistep.py)."""
+    base = mepd_method(name, path_method, path_min_inputs, optimizer_kwds)
+
+    def settings(seed):
+        return {**base.settings(seed), "recursive": True, "minimizer": getattr(minimizer, "__name__", None)}
+
+    def run_route(R, P, eng, seed, outdir):
+        from multistep import run_tree
+
+        ri = _run_inputs(path_method, seed, path_min_inputs, optimizer_kwds)
+        ri.engine = eng
+        tree, leaves, info = run_tree(R, P, eng, ri, minimizer)
+        try:
+            tree.write_to_disk(outdir / "tree")
+        except Exception as exc:   # the tree on disk is for inspection only
+            info["tree_write_error"] = f"{type(exc).__name__}: {exc}"[:200]
+        return leaves, {**info, "splitting": True}
+
+    return Method(name=name, run_band=base.run_band, settings=settings, run_route=run_route)
+
+
 # ---------------------------------------------------------------- team42/core: the portable NEB (mepd.pathminimizers.neb_core)
 def core_neb_method(name: str, **settings) -> Method:
     """neb_core on mepd's own seeded geodesic path (the one neb_cg starts from), evaluated straight
@@ -248,6 +285,62 @@ CORE = {
     "core_fire_rt_dyneb_ci": dict(optimizer="fire", rigid_tangent=True, freeze="dyneb", climb="during"),
 }
 
+def core_minimizer(**settings) -> Callable:
+    """team42/core's portable NEB as the path method on every piece of MSMEP's recursive splitting: the band
+    from the piece MSMEP interpolated, through the evaluate boundary, then mepd's elementary-step check on the
+    result (as neb.py checks at convergence) to say whether to split and where."""
+    def make(initial_chain, inputs, engine):
+        return _CoreMinimizer(initial_chain=initial_chain, inputs=inputs, engine=engine, settings=settings)
+
+    make.__name__ = "neb_core(" + ",".join(f"{k}={v}" for k, v in sorted(settings.items())) + ")"
+    return make
+
+
+@dataclass
+class _CoreMinimizer:
+    initial_chain: Any
+    inputs: Any
+    engine: Any
+    settings: dict
+    chain_trajectory: list = field(default_factory=list)
+    optimized: Any = None
+    grad_calls_made: int = 0
+    geom_grad_calls_made: int = 0
+
+    def optimize_chain(self):
+        from mepd.chain import Chain
+        from mepd.elementarystep import check_if_elem_step, elem_step_check_kwargs
+        from mepd.errors import ElectronicStructureError
+        from mepd.fakeoutputs import FakeQCIOOutput, FakeQCIOResults
+        from mepd.helper_functions import get_mass
+        from mepd.nodes.nodehelpers import update_node_cache
+        from mepd.pathminimizers import neb_core
+
+        c0 = self.initial_chain
+        self.chain_trajectory.append(c0)
+        X0 = np.array([nd.coords for nd in c0.nodes])
+        masses = np.array([get_mass(sym) for sym in c0.nodes[0].symbols])
+        res = neb_core.run(X0, list(range(len(X0))), self.engine.evaluate, neb_core.NEBSettings(**self.settings),
+                           masses=masses, retry_on=(ElectronicStructureError,))
+        nodes = []
+        for x, e, g in zip(res.X, res.E, res.G):
+            nd = c0.nodes[0].update_coords(np.asarray(x))
+            update_node_cache([nd], [FakeQCIOOutput.model_validate({"results": FakeQCIOResults.model_validate(
+                {"energy": float(e), "gradient": g})})])
+            nodes.append(nd)
+        chain = Chain.model_validate({"nodes": nodes, "parameters": c0.parameters})
+        self.chain_trajectory.append(chain)
+        self.optimized = chain
+        self.converged = res.reason in ("converged", "ts_region")
+        self.core_reason = res.reason
+        params = self.inputs.path_min_inputs
+        if not getattr(params, "do_elem_step_checks", True):
+            from mepd.elementarystep import IS_ELEM_STEP
+
+            return IS_ELEM_STEP
+        return check_if_elem_step(chain, engine=self.engine, verbose=False, **elem_step_check_kwargs(params))
+
+
 METHODS: dict[str, Method] = {m.name: m for m in [
     mepd_method("neb_cg", "NEB"),                    # neb.py, its default optimizer (CG)
     mepd_method("fneb", "FNEB"),
@@ -256,7 +349,15 @@ METHODS: dict[str, Method] = {m.name: m for m in [
     mepd_method("geometric_neb", "GEOMETRIC-NEB"),
     ase_neb_method("ase_neb_fire_ci", climb=True, fmax=0.05, steps=1000, refine_with_sella=False),
     ase_neb_method("ase_neb_sella", climb=False, fmax=0.5, steps=300, refine_with_sella=True),
+    # mepd run --recursive with each path method that splits
+    recursive_method("neb_cg_rec", "NEB"),
+    recursive_method("fneb_rec", "FNEB"),
+    recursive_method("fsm_ts_rec", "FSM-TS"),
+    recursive_method("gsm_rec", "GSM"),
+    recursive_method("geometric_neb_rec", "GEOMETRIC-NEB"),
     *[core_neb_method(k, **v) for k, v in CORE.items()],
+    # team42/core inside mepd's recursive splitting (multi-step part)
+    recursive_method("core_fire_rt_dyneb_ci_rec", "NEB", minimizer=core_minimizer(**CORE["core_fire_rt_dyneb_ci"])),
 ]}
 
 

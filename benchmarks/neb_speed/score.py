@@ -53,15 +53,37 @@ def epoch_of(r: dict) -> str:
     return EPOCH_ALIASES.get(e, e)
 
 
+def ref_key(r: dict) -> str:
+    """References are pooled over numerics epochs (coordinator, 2026-11-17: local and cluster counts differ by
+    floating point); each run keeps its epoch, and epoch_spread() flags a reaction whose per-epoch references
+    differ by more than EPOCH_FLAG_KCAL."""
+    return r["reaction"]
+
+
+EPOCH_FLAG_KCAL = 0.1
+
+
+def epoch_spread(results: list[dict], ok, value) -> dict:
+    """{reaction: {epoch: lowest value}} for reactions whose per-epoch lowest values differ by > EPOCH_FLAG_KCAL."""
+    per = {}
+    for r in results:
+        if ok(r):
+            d = per.setdefault(r["reaction"], {})
+            e = epoch_of(r)
+            d[e] = min(d.get(e, float("inf")), value(r))
+    return {k: v for k, v in per.items() if len(v) > 1 and max(v.values()) - min(v.values()) > EPOCH_FLAG_KCAL}
+
+
 def references(results: list[dict], extra: list[dict] | None = None) -> dict:
-    """{(epoch, reaction): {"barrier_kcal", "method", "seed", "path"}} over verified TSs."""
+    """{reaction: {"barrier_kcal", "method", "seed", "path", "epoch"}} over verified TSs, pooled over epochs."""
     refs = {}
     for r in list(results) + list(extra or []):
         if r.get("status") != "verified":
             continue
-        key = f"{epoch_of(r)}|{r['reaction']}"
+        key = ref_key(r)
         if key not in refs or r["barrier_kcal"] < refs[key]["barrier_kcal"]:
-            refs[key] = {"barrier_kcal": r["barrier_kcal"], "method": r["method"], "seed": r["seed"], "path": r.get("_path")}
+            refs[key] = {"barrier_kcal": r["barrier_kcal"], "method": r["method"], "seed": r["seed"], "path": r.get("_path"),
+                         "epoch": epoch_of(r)}
     return refs
 
 
@@ -85,7 +107,7 @@ def classify(r: dict, refs: dict) -> str:
         return "step"          # a TS from one end to a new minimum: an intermediate, if the reaction is stepwise
     if r.get("status") != "verified":
         return "fail"
-    ref = refs.get(f"{epoch_of(r)}|{r['reaction']}")
+    ref = refs.get(ref_key(r))
     return "success" if r["barrier_kcal"] <= ref["barrier_kcal"] + TOL_KCAL else "partial"
 
 
@@ -203,7 +225,12 @@ def main():
         old = json.loads((out / "refs.json").read_text())["refs"] if (out / "refs.json").exists() else {}
         moved = {k: {"was": old[k]["barrier_kcal"], "now": v["barrier_kcal"]} for k, v in refs.items()
                  if k in old and abs(old[k]["barrier_kcal"] - v["barrier_kcal"]) > 1e-6}
-        (out / "refs.json").write_text(json.dumps({"tolerance_kcal": TOL_KCAL, "refs": refs, "moved_since_last": moved}, indent=1) + "\n")
+        spread = epoch_spread(list(results) + list(extra), lambda r: r.get("status") == "verified", lambda r: r["barrier_kcal"])
+        (out / "refs.json").write_text(json.dumps({"tolerance_kcal": TOL_KCAL, "pooled_over_epochs": True, "refs": refs,
+                                                   "moved_since_last": moved, "epoch_spread_over_0.1_kcal": spread},
+                                                  indent=1) + "\n")
+        if spread:
+            print(f"WARNING: per-epoch references differ by > {EPOCH_FLAG_KCAL} kcal/mol: {spread}")
     chosen = [r for r in results if a.split == "all" or r.get("split") == a.split]
     table = summarize_methods(chosen, refs, ratios)
     md = markdown(table, f"NEB speed baselines, {a.split} set ({len({r['reaction'] for r in chosen})} reactions)")
@@ -216,7 +243,7 @@ def main():
             c = cost(r, ratios)
             rows.append({"reaction": r["reaction"], "method": r["method"], "seed": r["seed"], "class": classify(r, refs),
                          "reason": fail_reason(r), "barrier_kcal": r.get("barrier_kcal"),
-                         "ref_kcal": (refs.get(f"{epoch_of(r)}|{r['reaction']}") or {}).get("barrier_kcal"),
+                         "ref_kcal": (refs.get(ref_key(r)) or {}).get("barrier_kcal"),
                          "grad": c["grad"], "hess": c["hess"], "cost_ge": c["cost_ge"], "wall_s": r["wall_s"],
                          "irc_ends": r.get("irc_ends"), "band": {k: (r.get("band") or {}).get(k) for k in ("converged", "path_method_used", "fallback_reason", "is_elem_step")}})
         (out / f"runs_{a.split}.json").write_text(json.dumps(rows, indent=1, default=str) + "\n")
