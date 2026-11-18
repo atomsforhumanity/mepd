@@ -1,0 +1,163 @@
+"""One benchmark run: one reaction, one method configuration, one seed.
+
+Phases, each counted at the evaluate boundary (evaluate.py):
+  band       the method under test, from the reaction's two prepared ends: the initial path (geodesic,
+             seeded with `seed`), the band or string, and whatever the method runs itself (its own
+             elementary-step checks, climbing refinement, FSM-TS's TS search and pseudo-IRC, fallbacks);
+  ts_refine  the hand-off: mepd.find_ts from the method's TS (FSM-TS) or its highest image, at `mepd ts`'s
+             defaults (qcopt, axtb Hessian, fmax 0.001 eV/A, frequency check); a method may name its own
+             refiner instead (ASE NEB -> Sella);
+  verify     the same for every method: frequencies at the TS (one imaginary mode below -10 cm^-1) and
+             mepd.irc (qcopt, ends minimized), or, when the IRC itself fails, a pseudo-IRC (0.3 bohr push both
+             ways along the imaginary mode, both sides minimized); each end labelled R / P / other by
+             labelled bonds + species.
+Scoring against the reference TSs is score.py's job (results here are raw: barrier, verdict, counts).
+
+    python run_one.py REACTION METHOD SEED OUTDIR [--timeout S]
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import sys
+import time
+import traceback
+from pathlib import Path
+
+import numpy as np
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+
+from common import HARTREE_TO_KCAL, LEVEL, end_label, load_end, numerics_epoch, reaction  # noqa: E402
+from evaluate import Evaluator, counted_engine, install_pool_sites, summarize  # noqa: E402
+from methods import METHODS  # noqa: E402
+
+IMAG_CUTOFF_CM = 10.0
+PSEUDO_IRC_BOHR = 0.3
+
+
+class Timeout(Exception):
+    pass
+
+
+def _alarm(signum, frame):
+    raise Timeout()
+
+
+def run(rid: str, method: str, seed: int, outdir: Path, timeout_s: float = 3600.0) -> dict:
+    import mepd
+    from mepd.inputs import TSInputs
+
+    mepd.set_threads(1)
+    install_pool_sites()
+    outdir.mkdir(parents=True, exist_ok=True)
+    meta = reaction(rid)
+    R, P = load_end(rid, "reactant"), load_end(rid, "product")
+    ev = Evaluator(R, spill=outdir / "spill.jsonl")
+    eng = counted_engine(ev)
+    spec = METHODS[method]
+    res = {"reaction": rid, "method": method, "seed": seed, "split": meta["split"], "cat": meta["cat"],
+           "natoms": meta["natoms"], "settings": spec.settings(seed), "level": LEVEL, "epoch": numerics_epoch(),
+           "cores": 1, "status": None, "failure": None, "phase_wall_s": {}}
+    e_r = float(mepd.energies([R.copy()], counted_engine(Evaluator(R)))[0])   # the floor: not counted, not this run
+    res["e_reactant"] = e_r
+    signal.signal(signal.SIGALRM, _alarm)
+    signal.alarm(int(timeout_s))
+    t_all = time.perf_counter()
+    phase = "band"
+    ts = None
+    try:
+        t0 = time.perf_counter()
+        with ev.in_phase("band"):
+            band = spec.run_band(R, P, eng, seed, outdir)
+        res["phase_wall_s"]["band"] = time.perf_counter() - t0
+        res["band"] = band.info
+        if band.chain is not None:
+            mepd.write_xyz(outdir / "band.xyz", band.chain.nodes)
+        if band.guess is None:
+            raise RuntimeError("band gave no TS guess: " + str(band.info.get("error", ""))[:300])
+        res["guess_energy_kcal"] = (float(band.guess.energy) - e_r) * HARTREE_TO_KCAL \
+            if band.guess._cached_energy is not None else None
+
+        phase = "ts_refine"
+        t0 = time.perf_counter()
+        with ev.in_phase("ts_refine"):
+            if spec.refine is not None:
+                ts = spec.refine(band.guess, eng)
+            else:
+                ts = mepd.find_ts(band.guess, eng, **TSInputs().find_ts_keywords(eng))
+        res["phase_wall_s"]["ts_refine"] = time.perf_counter() - t0
+        mepd.write_xyz(outdir / "ts.xyz", [ts])
+
+        phase = "verify"
+        t0 = time.perf_counter()
+        with ev.in_phase("verify"):
+            freqs = mepd.frequencies(ts, eng)
+            mepd.energies([ts], eng)
+            res["ts_energy"] = float(ts.energy)
+            res["barrier_kcal"] = (float(ts.energy) - e_r) * HARTREE_TO_KCAL
+            res["n_imag"] = int(freqs.n_imaginary(IMAG_CUTOFF_CM))
+            res["imag_cm"] = [float(f) for f in freqs.lowest(2)]
+            if res["n_imag"] != 1:
+                raise RuntimeError(f"not a first-order saddle ({res['n_imag']} imaginary modes)")
+            try:
+                ends = list(mepd.irc(ts, eng).ends)
+                res["verify_route"] = "irc"
+            except mepd.ConvergenceError as exc:
+                # BRIEF: IRC or mepd's pseudo-IRC. Pushed 0.3 bohr (largest atomic shift) both ways along
+                # the imaginary mode, each side minimized (FSM-TS's pseudo-IRC, frequency-checked here).
+                from mepd.discovery.vri import push_along_mode
+
+                res["irc_failure"] = f"{type(exc).__name__}: {exc}"[:300]
+                res["verify_route"] = "pseudo_irc"
+                mode = np.asarray(freqs.modes[0], dtype=float)
+                ends = [mepd.minimize(n, eng) for n in push_along_mode(ts, mode, PSEUDO_IRC_BOHR)]
+        res["phase_wall_s"]["verify"] = time.perf_counter() - t0
+        mepd.write_xyz(outdir / "irc_ends.xyz", ends)
+        labels = [end_label(e, R, P) for e in ends]
+        res["irc_ends"] = labels
+        res["irc_end_energies_kcal"] = [(float(mepd.energies([e], eng)[0]) - e_r) * HARTREE_TO_KCAL for e in ends]
+        res["connects"] = sorted(labels) == ["P", "R"]
+        res["status"] = "verified" if res["connects"] else "not_connected"
+    except Timeout:
+        res["status"], res["failure"] = "timeout", f"{phase}: wall limit {timeout_s:.0f} s"
+    except Exception as exc:
+        res["status"] = "failed"
+        res["failure"] = f"{phase}: {type(exc).__name__}: {exc}"[:500]
+        (outdir / "traceback.txt").write_text(traceback.format_exc())
+    finally:
+        signal.alarm(0)
+    res.setdefault("phase_wall_s", {}).setdefault(phase, None)
+    res["wall_s"] = time.perf_counter() - t_all
+    recs = ev.merged()
+    res["counts"] = summarize(recs)
+    res["steps"] = {"evaluate_batches": ev.batches, **(res.get("band") or {}).get("steps", {})}
+    with open(outdir / "records.jsonl", "w") as fh:
+        for r in recs:
+            fh.write(json.dumps(r) + "\n")
+    (outdir / "result.json").write_text(json.dumps(res, indent=1, default=str) + "\n")
+    return res
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("reaction")
+    ap.add_argument("method")
+    ap.add_argument("seed", type=int)
+    ap.add_argument("outdir")
+    ap.add_argument("--timeout", type=float, default=3600.0)
+    a = ap.parse_args()
+    out = Path(a.outdir).resolve()
+    out.mkdir(parents=True, exist_ok=True)
+    os.chdir(out)                      # methods that write files (geomeTRIC NEB) write them here
+    res = run(a.reaction, a.method, a.seed, out, a.timeout)
+    c = res["counts"]
+    print(f"{a.reaction} {a.method} s{a.seed}: {res['status']} {res.get('failure') or ''} "
+          f"barrier={res.get('barrier_kcal')} grad={c['grad']} hess={c['hess']} wall={res['wall_s']:.1f}s")
+
+
+if __name__ == "__main__":
+    main()

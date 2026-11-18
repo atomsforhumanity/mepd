@@ -1,0 +1,214 @@
+"""The method configurations the instrument runs. Each is a band (or string) from the two ends plus,
+optionally, its own TS refiner (default: mepd.find_ts at `mepd ts` defaults, see run_one.py).
+
+Baselines (2026-11-17): mepd's path methods with the defaults `mepd run` gives them (RunInputs with only
+path_min_method set; the optimizer default "cg"), and two external references on the same engine:
+ASE NEB + FIRE with a climbing image, and a loose ASE NEB handed to Sella. An arm adds its entry here
+(or a module that registers one); its `settings(seed)` is recorded in full with every result.
+"""
+from __future__ import annotations
+
+import copy
+from dataclasses import dataclass, field
+from typing import Any, Callable, Optional
+
+import numpy as np
+
+
+@dataclass
+class Band:
+    chain: Any                      # the final path (a mepd Chain) or None
+    guess: Any                      # TS guess handed to the refiner (a StructureNode with its energy) or None
+    info: dict = field(default_factory=dict)
+
+
+@dataclass
+class Method:
+    name: str
+    run_band: Callable
+    settings: Callable[[int], dict]
+    refine: Optional[Callable] = None
+
+
+def _plain(obj):
+    if isinstance(obj, dict):
+        return {k: _plain(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_plain(v) for v in obj]
+    if hasattr(obj, "__dict__") and not isinstance(obj, type):
+        return {"__class__": type(obj).__name__, **{k: _plain(v) for k, v in vars(obj).items() if not k.startswith("_")}}
+    if isinstance(obj, (np.floating, np.integer)):
+        return obj.item()
+    return obj if isinstance(obj, (str, int, float, bool, type(None))) else repr(obj)
+
+
+def _run_inputs(path_method: str, seed: int, path_min_inputs: dict | None = None, optimizer_kwds: dict | None = None):
+    from common import LEVEL
+    from mepd.inputs import RunInputs
+
+    return RunInputs(path_min_method=path_method, path_min_inputs=copy.deepcopy(path_min_inputs),
+                     optimizer_kwds=copy.deepcopy(optimizer_kwds), gi_inputs={"random_seed": int(seed)},
+                     gxtb_engine_kwds={k: LEVEL[k] for k in ("backend", "axtb_conventions", "n_threads", "n_parallel")})
+
+
+def _initial_chain(R, P, ri):
+    from mepd.chain import Chain
+
+    return Chain.model_validate({"nodes": [R.copy(), P.copy()], "parameters": ri.chain_inputs})
+
+
+def mepd_method(name: str, path_method: str, path_min_inputs: dict | None = None,
+                optimizer_kwds: dict | None = None) -> Method:
+    def settings(seed):
+        ri = _run_inputs(path_method, seed, path_min_inputs, optimizer_kwds)
+        return {"kind": "mepd", "path_min_method": path_method, "path_min_inputs": _plain(vars(ri.path_min_inputs)),
+                "optimizer": _plain(ri.optimizer), "chain_inputs": _plain(ri.chain_inputs),
+                "gi_inputs": _plain(ri.gi_inputs), "ts_inputs": _plain(ri.ts_inputs)}
+
+    def run_band(R, P, eng, seed, outdir):
+        from mepd.msmep import MSMEP
+
+        ri = _run_inputs(path_method, seed, path_min_inputs, optimizer_kwds)
+        ri.engine = eng
+        msmep = MSMEP(inputs=ri)
+        n, elem = msmep.run_minimize_chain(_initial_chain(R, P, ri))
+        chain = getattr(n, "optimized", None) or (n.chain_trajectory[-1] if n.chain_trajectory else None)
+        own = getattr(n, "ts_node", None)
+        guess = own if own is not None else (chain.get_ts_node() if chain is not None and len(chain) > 2 else None)
+        if guess is not None and guess._cached_energy is None:
+            eng.compute_energies([guess])
+        info = {"converged": bool(getattr(n, "converged", False)), "path_method_used": getattr(n, "path_method_used", path_method),
+                "fallback_reason": getattr(n, "fallback_reason", None), "guess_from": "own_ts" if own is not None else "highest_image",
+                "is_elem_step": getattr(elem, "is_elem_step", None), "splitting_criterion": getattr(elem, "splitting_criterion", None),
+                "pseudo_irc": _plain(getattr(n, "pseudo_irc", None)), "n_images": len(chain) if chain is not None else None,
+                "self_reported_grad_calls": int(getattr(n, "grad_calls_made", 0) or 0) + int(getattr(n, "geom_grad_calls_made", 0) or 0),
+                "steps": {"chain_trajectory": len(getattr(n, "chain_trajectory", []) or [])}}
+        return Band(chain=chain, guess=guess, info=info)
+
+    return Method(name=name, run_band=run_band, settings=settings)
+
+
+# ---------------------------------------------------------------- ASE references on the same engine
+ASE_NEB = {"k": 0.1, "method": "improvedtangent"}        # eV/A^2; ASE's default k, its recommended tangent
+
+
+def _ase_images(R, P, eng, seed):
+    """mepd's own seeded geodesic path (the same as the mepd NEB runs start from), as ASE Atoms."""
+    from mepd.engines.gxtb import _GXTBASEResultsCalculator
+    from mepd.msmep import MSMEP
+    from mepd.qcdata_structure_helpers import structure_to_ase_atoms
+
+    ri = _run_inputs("NEB", seed)
+    ri.engine = eng
+    path = MSMEP(inputs=ri)._create_interpolation(_initial_chain(R, P, ri))
+    images = []
+    for node in path.nodes:
+        atoms = structure_to_ase_atoms(node.structure)
+        atoms.calc = _GXTBASEResultsCalculator(eng, charge=int(R.structure.charge), multiplicity=int(R.structure.multiplicity))
+        images.append(atoms)
+    return images, ri
+
+
+def _node_from_atoms(atoms, like, eng):
+    """A node of an ASE image, carrying the energy and gradient ASE's calculator already has for it
+    (no new calculation; computed only when the calculator has none)."""
+    from ase.units import Bohr, Hartree
+    from mepd.fakeoutputs import FakeQCIOOutput, FakeQCIOResults
+    from mepd.nodes.node import StructureNode
+    from mepd.nodes.nodehelpers import update_node_cache
+    from mepd.qcdata_structure_helpers import ase_atoms_to_structure
+
+    node = StructureNode(structure=ase_atoms_to_structure(atoms, charge=int(like.structure.charge),
+                                                          multiplicity=int(like.structure.multiplicity)))
+    calc = atoms.calc
+    res = getattr(calc, "results", {}) or {}
+    if "energy" in res and "forces" in res and calc.atoms is not None and np.allclose(calc.atoms.positions, atoms.positions):
+        out = FakeQCIOOutput.model_validate({"results": FakeQCIOResults.model_validate(
+            {"energy": float(res["energy"]) / Hartree, "gradient": -np.asarray(res["forces"]) * Bohr / Hartree})})
+        update_node_cache([node], [out])
+    else:
+        eng.compute_energies([node])
+    return node
+
+
+def ase_neb_method(name: str, climb: bool, fmax: float, steps: int, refine_with_sella: bool) -> Method:
+    sella_kw = {"order": 1, "internal": True, "fmax": 0.001, "steps": 1000}
+
+    def settings(seed):
+        s = {"kind": "ase", "neb": {**ASE_NEB, "climb": climb}, "optimizer": "FIRE (ASE defaults)", "fmax_eV_A": fmax,
+             "steps": steps, "initial_path": "mepd geodesic, GIInputs defaults", "gi_random_seed": seed,
+             "nimages": _run_inputs("NEB", seed).gi_inputs.nimages}
+        if refine_with_sella:
+            s["refine"] = {"program": "sella", **sella_kw, "hessian": "Sella's own (gradient-based)"}
+        return s
+
+    def run_band(R, P, eng, seed, outdir):
+        from ase.mep import NEB
+        from ase.optimize import FIRE
+        from mepd.chain import Chain
+
+        images, ri = _ase_images(R, P, eng, seed)
+        neb = NEB(images, climb=climb, **ASE_NEB)
+        opt = FIRE(neb, logfile=str(outdir / "ase_neb.log"))
+        converged = bool(opt.run(fmax=fmax, steps=steps))
+        nodes = [_node_from_atoms(a, R, eng) for a in images]     # energies already cached on the engine path
+        chain = Chain.model_validate({"nodes": nodes, "parameters": ri.chain_inputs})
+        k = int(np.argmax([n.energy for n in nodes[1:-1]])) + 1
+        return Band(chain=chain, guess=nodes[k], info={"converged": converged, "guess_from": "highest_image",
+                                                       "steps": {"optimizer_steps": int(opt.nsteps)}})
+
+    def refine(guess, eng):
+        from mepd.qcdata_structure_helpers import structure_to_ase_atoms
+        from mepd.engines.gxtb import _GXTBASEResultsCalculator
+        from sella import Sella
+
+        atoms = structure_to_ase_atoms(guess.structure)
+        atoms.calc = _GXTBASEResultsCalculator(eng, charge=int(guess.structure.charge),
+                                               multiplicity=int(guess.structure.multiplicity))
+        opt = Sella(atoms, order=sella_kw["order"], internal=sella_kw["internal"], logfile=None, trajectory=None)
+        if not opt.run(fmax=sella_kw["fmax"], steps=sella_kw["steps"]):
+            from mepd.errors import ConvergenceError
+
+            raise ConvergenceError(f"Sella did not converge in {sella_kw['steps']} steps")
+        return _node_from_atoms(atoms, guess, eng)
+
+    return Method(name=name, run_band=run_band, settings=settings, refine=refine if refine_with_sella else None)
+
+
+METHODS: dict[str, Method] = {m.name: m for m in [
+    mepd_method("neb_cg", "NEB"),                    # neb.py, its default optimizer (CG)
+    mepd_method("fneb", "FNEB"),
+    mepd_method("fsm_ts", "FSM-TS"),                 # mepd run's default
+    mepd_method("gsm", "GSM"),
+    mepd_method("geometric_neb", "GEOMETRIC-NEB"),
+    ase_neb_method("ase_neb_fire_ci", climb=True, fmax=0.05, steps=1000, refine_with_sella=False),
+    ase_neb_method("ase_neb_sella", climb=False, fmax=0.5, steps=300, refine_with_sella=True),
+]}
+
+
+# ---------------------------------------------------------------- set check (diagnostic, never a reference)
+DIAGNOSTIC = {"dataset_ts"}
+
+
+def _dataset_ts_band(R, P, eng, seed, outdir):
+    """The source's own TS frame (DFT; Transition1x's, Birkholz-Schlegel's, Zimmerman's) as the guess:
+    does the reaction, as prepared, have a g-xTB TS joining its ends? A check of the set only: score.py
+    never takes these TSs into the reference (no hand-built or given TSs in the instrument's numbers)."""
+    from mepd.nodes.node import StructureNode
+    from qcdata import Structure
+
+    from common import reaction
+    from prepare import HERE as SRC_HERE, _frames
+
+    rid = outdir.parent.name                    # run_set's layout: OUT/<method>/<reaction>/s<seed>
+    meta = reaction(rid)
+    if "file" not in meta:
+        return Band(chain=None, guess=None, info={"error": "no source TS (SMILES reaction)"})
+    fr = _frames(SRC_HERE / "sources" / meta["file"])
+    guess = StructureNode(structure=Structure.from_xyz(fr[1], charge=meta["charge"], multiplicity=meta["multiplicity"]))
+    eng.compute_energies([guess])
+    return Band(chain=None, guess=guess, info={"guess_from": "source_ts_frame"})
+
+
+METHODS["dataset_ts"] = Method(name="dataset_ts", run_band=_dataset_ts_band,
+                               settings=lambda seed: {"kind": "diagnostic", "guess": "source TS frame", "refine": "mepd.find_ts defaults"})
