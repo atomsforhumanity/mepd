@@ -22,10 +22,10 @@ HARTREE_TO_KCAL = 627.509474
 
 
 def numerics_epoch() -> dict:
-    """What fixes the numbers a run produces (the port's convention, OPEN_ISSUES 2026-11-17: per method,
-    GSM build included, commit plus a diff-hash suffix for a dirty checkout): mepd's commit and the hash of
-    `git diff HEAD -- mepd`, axtb's version, the level, the GSM binary's sha256. Two results compare only
-    when their epochs agree; a reference TS table is per epoch."""
+    """What fixes the numbers a run produces. The epoch tag (coordinator, 2026-11-17) is the content hash of
+    mepd/ (git's tree object of mepd/ at HEAD, plus the hash of `git diff HEAD -- mepd` for a dirty checkout)
+    and axtb's version, not the commit: a commit that changes only the benchmark keeps the epoch. Recorded
+    beside it: mepd's commit, the level, the GSM binary's sha256."""
     import shutil
 
     import axtb
@@ -37,18 +37,23 @@ def numerics_epoch() -> dict:
         except Exception:
             return ""
     commit = git("rev-parse", "HEAD").strip()
+    tree = git("rev-parse", "HEAD:mepd").strip()
     diff = git("diff", "HEAD", "--", "mepd")
     stamp = REPO / "CODE_VERSION.json"          # a code snapshot without git (cluster runs): written at push
     if not commit and stamp.exists():
         v = json.loads(stamp.read_text())
-        commit, diff = v["commit"], v.get("mepd_diff", "")
+        commit, diff, tree = v["commit"], v.get("mepd_diff", ""), v.get("mepd_tree", "")
     gsm = shutil.which(os.environ.get("GSM_EXECUTABLE") or "gsm")
     gsm_sha = hashlib.sha256(Path(gsm).read_bytes()).hexdigest()[:16] if gsm else None
-    tag = commit[:10] + (f"+{sha(diff)[:8]}" if diff else "")
-    return {"epoch": f"{tag}/axtb-{getattr(axtb, '__version__', '?')}/{LEVEL['axtb_conventions']}",
-            "mepd_commit": commit, "mepd_diff_sha": sha(diff)[:16] if diff else None, "mepd_file": mepd.__file__,
+    return {"epoch": epoch_tag(tree, sha(diff)[:16] if diff else None, getattr(axtb, "__version__", None)),
+            "mepd_tree": tree, "mepd_commit": commit, "mepd_diff_sha": sha(diff)[:16] if diff else None, "mepd_file": mepd.__file__,
             "axtb_version": getattr(axtb, "__version__", None), "level": dict(LEVEL), "gsm_binary": gsm,
             "gsm_sha256": gsm_sha, "image": os.environ.get("AFH_IMAGE")}
+
+
+def epoch_tag(mepd_tree: str, mepd_diff_sha: str | None, axtb_version: str | None) -> str:
+    return f"mepd-{(mepd_tree or '?')[:10]}" + (f"+{mepd_diff_sha[:8]}" if mepd_diff_sha else "") + \
+        f"/axtb-{axtb_version or '?'}/{LEVEL['axtb_conventions']}"
 
 
 def make_engine():

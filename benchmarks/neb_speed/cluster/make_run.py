@@ -64,6 +64,7 @@ def main():
     git = lambda *x: subprocess.run(["git", *x], cwd=REPO, capture_output=True, text=True).stdout
     (code / "CODE_VERSION.json").write_text(json.dumps({"commit": git("rev-parse", "HEAD").strip(),
                                                         "mepd_diff": git("diff", "HEAD", "--", "mepd"),
+                                                        "mepd_tree": git("rev-parse", "HEAD:mepd").strip(),
                                                         "benchmark_diff": git("diff", "HEAD", "--", "benchmarks/neb_speed"),
                                                         "status": git("status", "--porcelain")}) + "\n")
     for f in ("recorded.py", "manifest.py"):
