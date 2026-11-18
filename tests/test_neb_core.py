@@ -62,7 +62,7 @@ def test_forces_match_mepd_chainhelpers(climb):
     X, E, G = _molecular_band()
     chain, syms = _mepd_chain(X, E, G, climb=climb)
     masses = np.array([get_mass(s) for s in syms])
-    f = nc.neb_forces(X, E, G, 0.1, 0.09, climb=climb, masses=masses)
+    f = nc.neb_forces(X, E, G, 0.1, 0.09, climb=climb, masses=masses, rigid_tangent=True)   # develop 9eda03d
     np.testing.assert_allclose(f.gneb, np.asarray(ch.compute_NEB_gradient(chain)), atol=1e-12)
     np.testing.assert_allclose(f.gperp, np.asarray(ch.get_g_perps(chain)), atol=1e-12)
     np.testing.assert_allclose(f.gspring[1:-1], np.asarray(chain.springgradients), atol=1e-12)
@@ -73,7 +73,7 @@ def test_metrics_match_mepd_convergence():
 
     X, E, G = _molecular_band()
     chain, _ = _mepd_chain(X, E, G)
-    m = nc.band_metrics(E, G, nc.neb_forces(X, E, G, 0.1, 0.09))
+    m = nc.band_metrics(E, G, nc.neb_forces(X, E, G, 0.1, 0.09, rigid_tangent=True))   # develop 9eda03d
     _, rms = _check_rms_grad_converged(chain.gradients, 1.0)
     assert m["max_rms_grad"] == pytest.approx(max(rms))
     assert m["mean_rms_grad"] == pytest.approx(sum(rms) / len(chain))
@@ -145,7 +145,7 @@ def test_dyneb_threshold_loosens_away_from_the_top():
     assert list(mask) == [True, True, True, False, False, False, True, True, True]
 
 
-@pytest.mark.parametrize("opt", ["cg", "lbfgs", "fire"])
+@pytest.mark.parametrize("opt", ["cg", "fire"])
 @pytest.mark.parametrize("climb", ["after", "during"])
 @pytest.mark.parametrize("freeze", ["fraction", "dyneb"])
 def test_run_finds_the_saddle(opt, climb, freeze):
@@ -177,7 +177,7 @@ def test_step_is_pure():
     X = _band()
     E, G = zip(*[_model(x) for x in X])
     E, G = np.array(E), np.array(G)
-    st = nc.init_state(range(9), nc.NEBSettings(optimizer="lbfgs"))
+    st = nc.init_state(range(9), nc.NEBSettings(optimizer="fire"))
     X1, st1, _ = nc.step(st, X, E, G)
     X1b, st1b, _ = nc.step(st, X, E, G)
     np.testing.assert_array_equal(X1, X1b)

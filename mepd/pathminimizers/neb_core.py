@@ -16,10 +16,9 @@ The NEB itself is mepd's (neb.py / chainhelpers.py), re-expressed on arrays: Hen
 tangent, energy-weighted springs (ORCA scheme: k between k - delta_k and k), spring force
 k+|x+ - x| - k-|x - x-| along the tangent, rigid-body motion projected out of the band force, and
 NEBInputs' convergence tests (including the TS-region stop with its barrier window). Optimizers: mepd's
-Polak-Ribiere+ CG with correlation-adapted step (the control), global L-BFGS with a per-image step cap,
-and FIRE 2.0 (Guenole et al., Comput. Mater. Sci. 175, 109584, 2020). Climbing: after convergence (mepd
-today: insert an image between the two highest, climb it alone) or switched on during the run at a
-force threshold. Freezing: mepd's (0.1 x the thresholds) or DyNEB-style (Lindgren et al., JCTC 15,
+Polak-Ribiere+ CG with correlation-adapted step (the control) and FIRE 2.0 with a per-image step cap
+(Guenole et al., Comput. Mater. Sci. 175, 109584, 2020). Climbing: after convergence (mepd today: insert
+an image between the two highest, climb it alone) or switched on during the run at a force threshold. Freezing: mepd's (0.1 x the thresholds) or DyNEB-style (Lindgren et al., JCTC 15,
 5787, 2019: thresholds loosened with distance from the highest image).
 
 For recursive splitting (MSMEP): `interior_minima(E)` is the pure test "the band holds a minimum
@@ -41,9 +40,10 @@ class NEBSettings:
     # band
     k: float = 0.1                      # largest spring constant, Eh/bohr^2 (ChainInputs.k)
     delta_k: float = 0.09               # energy weighting (ChainInputs.delta_k)
-    optimizer: str = "cg"               # "cg" | "lbfgs" | "fire"
-    rigid_tangent: bool = False         # tangent without rigid motion (mepd: off; its g_perp and spring
-                                        # force then keep rigid parts that only cancel in their sum)
+    optimizer: str = "cg"               # "cg" | "fire"
+    rigid_tangent: bool = False         # tangent without rigid motion (neb.py: on since 9eda03d, same
+                                        # forces to 1e-12; off, g_perp and the spring force keep rigid
+                                        # parts that only cancel in their sum)
     max_steps: int = 2000
     # convergence (NEBInputs defaults)
     rms_grad_thre: float = 0.005
@@ -76,10 +76,8 @@ class NEBSettings:
     cg_corr_increase_thre: float = 0.95
     cg_negative_steps_thre: int = 2
     cg_positive_steps_thre: int = 3
-    # L-BFGS / FIRE
+    # FIRE
     max_step: float = 0.2               # bohr: largest atom displacement per image per step
-    lbfgs_memory: int = 10
-    lbfgs_h0: float = 1.0               # first-step inverse Hessian, bohr^2/Eh; later s.y/y.y
     fire_dt: float = 1.0
     fire_dt_max: float = 5.0
     fire_dt_min: float = 0.02
@@ -350,40 +348,6 @@ def cg_adapt_dt(opt: dict, corr: float, s: NEBSettings) -> dict:
     return {**opt, "dt": dt, "n_low": lo, "n_high": hi, "prev_corr": corr}
 
 
-def lbfgs_step(opt: dict, X: np.ndarray, g: np.ndarray, moving: np.ndarray, s: NEBSettings) -> tuple[np.ndarray, dict]:
-    """Global L-BFGS over the band (Sheppard et al. 2008; ORCA's NEB): two-loop recursion on the NEB
-    gradient, pairs with s.y <= 0 skipped (the NEB force is not a gradient), initial inverse Hessian
-    lbfgs_h0 then s.y/y.y, memory reset when the step is not downhill, per-image step cap."""
-    g = np.where(moving[:, None, None], g, 0.0)
-    x, gf = X.ravel(), g.ravel()
-    S, Y = list(opt.get("S", [])), list(opt.get("Y", []))
-    if opt.get("x") is not None and opt["x"].shape == x.shape:
-        sv, yv = x - opt["x"], gf - opt["g"]
-        if sv @ yv > 1e-12:
-            S.append(sv)
-            Y.append(yv)
-            S, Y = S[-s.lbfgs_memory:], Y[-s.lbfgs_memory:]
-    else:
-        S, Y = [], []
-    q = gf.copy()
-    alphas = []
-    for sv, yv in zip(reversed(S), reversed(Y)):
-        a = (sv @ q) / (yv @ sv)
-        alphas.append(a)
-        q -= a * yv
-    h0 = (S[-1] @ Y[-1]) / (Y[-1] @ Y[-1]) if S else s.lbfgs_h0
-    r = h0 * q
-    for (sv, yv), a in zip(zip(S, Y), reversed(alphas)):
-        r += sv * (a - (yv @ r) / (yv @ sv))
-    d = -r
-    if d @ gf >= 0.0:                          # not downhill: reset
-        S, Y = [], []
-        d = -s.lbfgs_h0 * gf
-    dX = d.reshape(g.shape)
-    dX[~moving] = 0.0
-    return cap_per_image(dX, s.max_step), {**opt, "S": S, "Y": Y, "x": x.copy(), "g": gf.copy()}
-
-
 def fire_step(opt: dict, g: np.ndarray, moving: np.ndarray, s: NEBSettings) -> tuple[np.ndarray, dict]:
     """FIRE 2.0 (Guenole et al. 2020, Algorithm 2) on the whole band, unit masses: power check with
     delayed dt growth, half-step back-off and velocity reset on an uphill step, semi-implicit Euler
@@ -419,7 +383,7 @@ def fire_step(opt: dict, g: np.ndarray, moving: np.ndarray, s: NEBSettings) -> t
 def _new_opt(s: NEBSettings) -> dict:
     if s.optimizer == "cg":
         return {"dt": s.cg_timestep, "n_low": 0, "n_high": 0, "prev_corr": 0.0}
-    if s.optimizer in ("lbfgs", "fire"):
+    if s.optimizer == "fire":
         return {}
     raise ValueError(f"unknown optimizer {s.optimizer!r}")
 
@@ -427,8 +391,6 @@ def _new_opt(s: NEBSettings) -> dict:
 def _optimizer_step(opt, X, g, moving, s):
     if s.optimizer == "cg":
         return cg_step(opt, g, moving, s)
-    if s.optimizer == "lbfgs":
-        return lbfgs_step(opt, X, g, moving, s)
     return fire_step(opt, g, moving, s)
 
 

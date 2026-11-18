@@ -1,5 +1,4 @@
 """run_one's fall-back loop (methods with `fallback`) and the hand-off arm end to end on a small reaction."""
-import json
 import sys
 from pathlib import Path
 
@@ -65,21 +64,20 @@ def test_fallback_after_a_failed_refine(tmp_path, monkeypatch):
     assert "handoff_attempts" not in res2
 
 
-def test_handoff_arm_hands_off_and_reuses_the_mode_check_hessian(tmp_path):
-    res = run_one.run(RXN, "handoff", 0, tmp_path / "ho")
-    assert res["status"] == "verified" and res["band"]["handed_off"]
-    ev = res["band"]["gate_events"]
-    assert ev[-1]["action"] == "check_mode" and ev[-1]["passed"] and ev[-1]["cos"] >= 0.85
-    sites = res["counts"]["by_site"]
-    assert sites["band:HandoffNEB>mode_check"]["hess"] == 1
-    # the refiner's starting Hessian is the gate's (same geometry): a cache hit, not a second Hessian
-    assert sites["ts_refine:find_ts>ts_opt"]["hess"] == 0 and sites["ts_refine:find_ts>ts_opt"]["hess_cached"] == 1
-    json.dumps(res, default=str)
-
-
 def test_core_handoff_hands_off_through_neb_core_hooks(tmp_path):
     res = run_one.run(RXN, "core_handoff", 0, tmp_path / "core")
     assert res["status"] == "verified" and res["band"]["handed_off"] and res["band"]["reason"] == "stopped"
     sites = res["counts"]["by_site"]
     assert sum(v["hess"] for k, v in sites.items() if "mode_check" in k) == 1
     assert sites["ts_refine:find_ts>ts_opt"]["hess"] == 0 and sites["ts_refine:find_ts>ts_opt"]["hess_cached"] == 1
+
+
+def test_core_handoff_n9_starts_from_nine_images(tmp_path):
+    """team42/start's 9-image setting: the same method on a 9-image geodesic start (ends included)."""
+    m = methods.METHODS["core_handoff_n9"]
+    assert m.settings(0)["gi_inputs"]["nimages"] == 9
+    assert methods.METHODS["core_handoff"].settings(0)["gi_inputs"]["nimages"] == 10
+    assert methods.METHODS["split_ho_irc_n9"].settings(0)["gi_inputs"]["nimages"] == 9
+    res = run_one.run(RXN, "core_handoff_n9", 0, tmp_path / "n9")
+    assert res["status"] == "verified" and res["band"]["n_images"] == 9
+    assert res["settings"]["gi_inputs"]["nimages"] == 9

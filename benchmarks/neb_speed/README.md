@@ -39,14 +39,16 @@ that verification `handoff_check` (counted in the method's cost, not in the comm
 fallback once (phase band) and refines and verifies its guess again. Ends R/P + a new minimum are an
 intermediate (scored "step"), not a fall-back.
 
-## The hand-off arm (team42/handoff)
+## The combination (team42/combine)
 
-`handoff_gate.py` (pure functions of coordinates, energies, gradients and a Hessian) and `handoff.py` (mepd's
-NEB wrapped, neb.py unchanged): climbing image on during the run, gated early stop, hand-off to mepd.find_ts
-(qcopt) or Sella, fallback to the band. Methods `handoff`, `handoff_sella`, `handoff_noalign` and the sweep
-grid `ho_c<climb>_s<stop>_a<cos|off>_l<latch>[_sella]`; recommended `handoff_rec`. On team42/core's neb_core:
-`core_handoff` (recommended), `core_handoff_sella`, grid `coreho_s<stop>_a<cos|off>`. Tests:
-tests/test_handoff_gate.py, tests/test_handoff_run.py.
+Kept from the arms (the rest lost on the dev split; their results stay in team42/<arm>/runs/):
+- team42/core: `mepd/pathminimizers/neb_core.py` (FIRE 2.0, CG control, rigid-motion-free tangent, DyNEB,
+  climbing during the run); method `core_fire_rt_dyneb_ci` (and `_rec` inside MSMEP).
+- team42/handoff: `handoff_gate.py` (pure gate) and `handoff.py`: `core_handoff`, the gate on neb_core with a
+  hand-off to mepd.find_ts (qcopt) and a fall-back to the band; `core_handoff_n9` the same from a 9-image
+  geodesic start (team42/start's image count). Tests: tests/test_handoff_gate.py, tests/test_handoff_run.py.
+- team42/split: `split_rules.py`, `splitter.py`: `split_ho_irc` (core_handoff band -> TS -> mepd.irc -> split
+  at a new minimum), `split_ho_irc_n9`. Tests: tests/test_splitter.py, tests/test_identity.py.
 
 ## What a run records
 

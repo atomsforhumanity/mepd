@@ -334,7 +334,7 @@ def mepd_ops(eng, band_method, seed, outdir, p: SplitParams) -> Ops:
     )
 
 
-def split_method(name: str, p: SplitParams = SplitParams(), **core_settings):
+def split_method(name: str, p: SplitParams = SplitParams(), nimages: int | None = None, **core_settings):
     """The splitter on core_handoff (neb_core FIRE 2.0 + rigid-motion-free tangent + DyNEB + climbing during the
     run, the gate's hand-off and fall-back). Multi-step part: run_route gives the leaves, each with its refined
     TS (run_one's ts_refine hands it back unchanged; verify is the common one). Single-step part: the route
@@ -343,7 +343,7 @@ def split_method(name: str, p: SplitParams = SplitParams(), **core_settings):
     from handoff_gate import GateParams
     from methods import Band, Method
 
-    band_method = core_handoff_method(name + "/band", GateParams(), **core_settings)
+    band_method = core_handoff_method(name + "/band", GateParams(), nimages=nimages, **core_settings)
     refined: dict = {}                     # the route's own TSs (one run per process)
 
     def settings(seed):
@@ -379,8 +379,9 @@ def split_method(name: str, p: SplitParams = SplitParams(), **core_settings):
 
 
 def register(methods: dict) -> None:
-    for m in [split_method("split_ho", SplitParams(connect="pseudo")),
-              split_method("split_ho_irc", SplitParams(connect="irc"))]:
+    # split_ho (pseudo-IRC connectivity) lost to split_ho_irc on the dev split (team42/split NOTES): not kept
+    for m in [split_method("split_ho_irc", SplitParams(connect="irc")),
+              split_method("split_ho_irc_n9", SplitParams(connect="irc"), nimages=9)]:
         methods[m.name] = m
 
 

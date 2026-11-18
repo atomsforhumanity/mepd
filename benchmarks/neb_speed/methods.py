@@ -269,19 +269,9 @@ def core_neb_method(name: str, **settings) -> Method:
 
 
 CORE = {
-    "core_cg": dict(optimizer="cg"),                                    # control: neb.py's NEB-CG on arrays
-    "core_lbfgs": dict(optimizer="lbfgs"),                              # global L-BFGS, 0.2 bohr per-image cap
-    "core_fire": dict(optimizer="fire"),                                # FIRE 2.0, 0.2 bohr per-image cap
-    # rigid-motion-free tangent (consistent g_perp / spring metrics)
-    "core_cg_rt": dict(optimizer="cg", rigid_tangent=True),
-    "core_lbfgs_rt": dict(optimizer="lbfgs", rigid_tangent=True),
-    "core_fire_rt": dict(optimizer="fire", rigid_tangent=True),
-    # + DyNEB freezing (fmax 0.005, alpha_s 1)
-    "core_lbfgs_rt_dyneb": dict(optimizer="lbfgs", rigid_tangent=True, freeze="dyneb"),
-    "core_fire_rt_dyneb": dict(optimizer="fire", rigid_tangent=True, freeze="dyneb"),
-    # + climbing image switched on during the run (every image's |g_perp|_inf < 0.02)
-    "core_lbfgs_rt_ci": dict(optimizer="lbfgs", rigid_tangent=True, climb="during"),
-    "core_fire_rt_ci": dict(optimizer="fire", rigid_tangent=True, climb="during"),
+    # team42/core's recommended setting: FIRE 2.0, rigid-motion-free tangent, DyNEB freezing, climbing image
+    # switched on during the run (every image's |g_perp|_inf < 0.02). Its other variants (CG control, L-BFGS,
+    # without the rigid tangent / DyNEB / climbing) lost on the dev split; results in team42/core/runs/.
     "core_fire_rt_dyneb_ci": dict(optimizer="fire", rigid_tangent=True, freeze="dyneb", climb="during"),
 }
 
