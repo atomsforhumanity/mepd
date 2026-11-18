@@ -73,7 +73,7 @@ def main():
              for rid, m, s in tasks(a.methods, a.reactions, a.split, a.seeds)]
     (run / "tasks.jsonl").write_text("\n".join(lines) + "\n")
     (run / "run.yaml").write_text(
-        f"description: {a.description}\n"
+        f"description: {json.dumps(a.description)}\n"
         f"image: {a.image}\n"
         "command: bash $RUN_DIR/task.sh\n"
         "threads_per_task: 1\n"
