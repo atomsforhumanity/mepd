@@ -13,6 +13,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 SET_DIR = HERE / "set"
+MS_SET_DIR = HERE / "set_ms"          # the multi-step part (ms_prepare.py)
 REPO = HERE.parents[1]
 
 # The level every run uses (recorded in every result as `level`).
@@ -59,7 +60,11 @@ def make_engine():
 
 
 def load_set() -> list[dict]:
-    return json.loads((SET_DIR / "set.json").read_text())["reactions"]
+    """The single-step reactions (part "single"), then the multi-step part (part "multi") if built."""
+    out = [{"part": "single", **r} for r in json.loads((SET_DIR / "set.json").read_text())["reactions"]]
+    if (MS_SET_DIR / "set.json").exists():
+        out += [{"part": "multi", **r} for r in json.loads((MS_SET_DIR / "set.json").read_text())["reactions"]]
+    return out
 
 
 def reaction(rid: str) -> dict:
@@ -74,7 +79,8 @@ def load_end(rid: str, which: str):
     import mepd
 
     meta = reaction(rid)
-    return mepd.load(SET_DIR / rid / f"{which}.xyz", charge=meta["charge"], multiplicity=meta["multiplicity"])
+    d = MS_SET_DIR if meta["part"] == "multi" else SET_DIR
+    return mepd.load(d / rid / f"{which}.xyz", charge=meta["charge"], multiplicity=meta["multiplicity"])
 
 
 def bonds(node) -> frozenset:
