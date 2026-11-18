@@ -126,11 +126,11 @@ def test_freezing_rules():
     s = nc.NEBSettings(freeze="dyneb", dyneb_fmax=1e-3)
     mask = nc.frozen_mask(E, G, f, s)
     assert mask[[0, -1]].all() and not mask[4]            # ends always, the highest never
-    assert mask[[1, 2, 3, 5, 6, 7]].all()
-    assert not nc.frozen_mask(E, G, f, s, climb=6)[6]     # nor the climbing image
+    assert mask[[1, 2, 6, 7]].all() and not mask[[3, 5]].any()    # DyNEB keeps the TS triplet live
+    assert not nc.frozen_mask(E, G, f, s, climb=7)[7]     # nor the climbing image
     E2 = np.array([0, 1, 3, 1, 0.5, 1, 4, 1, 0], float) * 0.01   # a minimum at 4 between maxima
     m2 = nc.frozen_mask(E2, G, nc.neb_forces(X, E2, G, 0.1, 0.0), s)
-    assert not m2[[3, 4, 5]].any()                        # a region the splitter may cut stays live
+    assert not m2[[3, 4, 5]].any() and m2[[1, 2]].all()   # a region the splitter may cut stays live
     assert not nc.frozen_mask(E, G, f, nc.NEBSettings(freeze="none"))[1:-1].any()
 
 
@@ -204,3 +204,44 @@ def test_minimum_stop_for_the_splitter():
     res = nc.run(_band(11), range(11), two_wells, nc.NEBSettings(minimum_stop_steps=5, climb="after"))
     assert res.reason == "minimum" and res.climb_id is None
     assert nc.interior_minima(res.E) == [5]
+
+
+def test_failed_evaluation_retreats_then_raises():
+    calls = []
+    ev = _evaluate(calls)
+    n_fail = {"left": 2}
+
+    def flaky(X_list, ids):
+        if len(calls) == 3 and n_fail["left"]:
+            n_fail["left"] -= 1
+            raise RuntimeError("SCF")
+        return ev(X_list, ids)
+    res = nc.run(_band(), range(9), flaky, nc.NEBSettings(optimizer="fire"), retry_on=(RuntimeError,))
+    assert res.evaluations["retreats"] == 2 and res.reason in ("converged", "ts_region")
+
+    def broken(X_list, ids):
+        if calls:
+            raise RuntimeError("SCF")
+        return ev(X_list, ids)
+    calls.clear()
+    with pytest.raises(RuntimeError):
+        nc.run(_band(), range(9), broken, nc.NEBSettings(), retry_on=(RuntimeError,), max_retries=3)
+    with pytest.raises(RuntimeError):                      # not retried unless asked
+        nc.run(_band(), range(9), broken, nc.NEBSettings())
+
+
+def test_plateau():
+    flat = [(0.03, 0.01, 0.02, 0.02, 0.02)] * 4
+    assert nc.plateaued(flat, 3, 0.01) and not nc.plateaued(flat, 4, 0.01) and not nc.plateaued(flat, 0, 0.01)
+    better = flat[:3] + [(0.03, 0.01, 0.019, 0.02, 0.02)]     # one metric 5 % better: still moving
+    assert not nc.plateaued(better, 3, 0.01)
+
+
+def test_rigid_tangent_parts_carry_no_rigid_motion():
+    X, E, G = _molecular_band()
+    f = nc.neb_forces(X, E, G, 0.1, 0.09, rigid_tangent=True)
+    ones = np.ones(X.shape[1])
+    for i in range(1, len(X) - 1):
+        np.testing.assert_allclose(np.linalg.norm(f.tangent[i]), 1)
+        np.testing.assert_allclose(nc.project_rigid(X[i], f.tangent[i], ones), f.tangent[i], atol=1e-12)
+        np.testing.assert_allclose(nc.project_rigid(X[i], f.gspring[i], ones), f.gspring[i], atol=1e-12)
