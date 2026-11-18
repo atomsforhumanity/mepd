@@ -32,13 +32,17 @@ TOL_KCAL = 0.5
 
 
 def load_results(roots: list[Path]) -> list[dict]:
-    out = []
+    """Every result.json under the roots, one per (epoch, method, reaction, seed) (a cluster task keeps a
+    copy beside its run folder)."""
+    out = {}
     for root in roots:
         for fp in sorted(Path(root).rglob("result.json")):
             r = json.loads(fp.read_text())
             r["_path"] = str(fp.parent)
-            out.append(r)
-    return out
+            key = (epoch_of(r), r["method"], r["reaction"], r["seed"])
+            if key not in out or (fp.parent / "irc_ends.xyz").exists():
+                out[key] = r
+    return list(out.values())
 
 
 def epoch_of(r: dict) -> str:
@@ -107,7 +111,7 @@ def site_group(site: str) -> str:
                       ("irc", "IRC"), ("freq", "frequency check")):
         if key in s:
             return name
-    return "band/string iterations"
+    return "band/string iterations" if phase == "band" else "energies of the TS and ends"
 
 
 def summarize_methods(results: list[dict], refs: dict, ratios: dict) -> dict:
@@ -143,6 +147,7 @@ def summarize_methods(results: list[dict], refs: dict, ratios: dict) -> dict:
             "median_hess_success": _q([c["hess"] for c in ok], 50),
             "median_cost_ge_all": _q([c["cost_ge"] for c in costs], 50), "p90_cost_ge_all": _q([c["cost_ge"] for c in costs], 90),
             "median_wall_s_success": _q([r["wall_s"] for r, k in zip(rs, cls) if k == "success"], 50),
+            "median_eval_share_of_wall": _q([r["counts"]["eval_wall_s"] / r["wall_s"] for r in rs if r["wall_s"] > 0], 50),
             "core_hours": sum(r["wall_s"] * r.get("cores", 1) for r in rs) / 3600.0,
             "phase_share": {p: v / tot for p, v in sorted(phase.items())},
             "where": {k: v / tot for k, v in where.most_common(8)},
@@ -165,7 +170,8 @@ def markdown(table: dict, title: str) -> str:
     for m, t in table.items():
         ph = ", ".join(f"{p} {100 * v:.0f}%" for p, v in t["phase_share"].items())
         wh = "; ".join(f"{k} {100 * v:.0f}%" for k, v in t["where"].items())
-        lines.append(f"- **{m}**: {ph}. Top: {wh}. Fails: {t['fail_reasons'] or '-'}")
+        lines.append(f"- **{m}**: {ph}. Top: {wh}. Time inside the engine: {100 * t['median_eval_share_of_wall']:.0f}% of wall "
+                     f"(median). Fails: {t['fail_reasons'] or '-'}")
     return "\n".join(lines) + "\n"
 
 
