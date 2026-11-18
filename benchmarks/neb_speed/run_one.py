@@ -23,6 +23,8 @@ import os
 import signal
 import sys
 import time
+
+T_PROCESS = time.perf_counter()     # this module's import: the cold clock starts here (BRIEF wall-time rule)
 import traceback
 from pathlib import Path
 
@@ -37,6 +39,22 @@ from methods import METHODS  # noqa: E402
 
 IMAG_CUTOFF_CM = 10.0
 PSEUDO_IRC_BOHR = 0.3
+
+
+def _warm(R, P) -> None:
+    """Load what a path search loads on first use, before the warm clock starts (BRIEF wall-time rule: imports
+    and numba caches are a fresh process's cost, not a method's): mepd's path modules, ASE/Sella, and one
+    geodesic interpolation of the reaction (numba-compiled), discarded. No engine call."""
+    import ase.mep  # noqa: F401
+    import mepd.msmep  # noqa: F401
+    import sella  # noqa: F401
+    from mepd.pathminimizers import fneb, fsm_ts, geometric_neb, gsm, neb_core  # noqa: F401
+
+    from methods import _initial_chain, _run_inputs
+    from mepd.msmep import MSMEP
+
+    ri = _run_inputs("NEB", 0)
+    MSMEP(inputs=ri)._create_interpolation(_initial_chain(R, P, ri))
 
 
 class Timeout(BaseException):
@@ -125,6 +143,8 @@ def run_route(rid: str, method: str, seed: int, outdir: Path, timeout_s: float =
     res["e_reactant"] = e_r
     signal.signal(signal.SIGALRM, _alarm)
     signal.alarm(int(timeout_s))
+    _warm(R, P)
+    res["cold_s"] = time.perf_counter() - T_PROCESS     # imports, engine set-up, warm-up: once per process
     t_all = time.perf_counter()
     try:
         t0 = time.perf_counter()
@@ -208,6 +228,8 @@ def run(rid: str, method: str, seed: int, outdir: Path, timeout_s: float = 3600.
     res["e_reactant"] = e_r
     signal.signal(signal.SIGALRM, _alarm)
     signal.alarm(int(timeout_s))
+    _warm(R, P)
+    res["cold_s"] = time.perf_counter() - T_PROCESS     # imports, engine set-up, warm-up: once per process
     t_all = time.perf_counter()
     phase = "band"
     ts = None

@@ -156,6 +156,7 @@ def summarize(results, refs, ratios_file) -> dict:
             "intermediates_extra": sum(x.get("extra", 0) for x in rows),
             "spurious_splits": sum(x["spurious_splits"] for x in rows), "missed_splits": sum(x["missed_splits"] for x in rows),
             "median_wall_s_success": _q([x["r"]["wall_s"] for x in ok], 50),
+            "median_cold_s": _q([x["r"]["cold_s"] for x in rows if x["r"].get("cold_s") is not None], 50),
             "core_hours": sum(x["r"]["wall_s"] for x in rows) / 3600.0,
             "fail_reasons": dict(Counter(x["why"] for x in rows if x["cls"] == "fail").most_common()),
             "where": {k: v / (tot or 1) for k, v in where.most_common(8)},
