@@ -334,20 +334,60 @@ def mepd_ops(eng, band_method, seed, outdir, p: SplitParams) -> Ops:
     )
 
 
-def split_method(name: str, p: SplitParams = SplitParams(), nimages: int | None = None, **core_settings):
+def fsm_ts_band(name: str, path_min_inputs: dict | None = None):
+    """team42/control: mepd's FSM-TS (the `fsm_ts` method: mepd defaults, the seeded geodesic start) as the
+    splitter's band. The guess is fsm_ts's own (FSM-TS's TS when its pseudo-IRC called the pair elementary,
+    else the highest image of the path it ended on). The splitter's band-minimum check reads FSM-TS's own
+    string (the FSM path the TS came from, not FSM-TS's [R, TS, P] summary of it). Fall-back (the splitter's
+    one retry): FSM-TS's own fall-back, GSM on the pair (NEB if GSM fails), when the band is still FSM's
+    path; a band that already is GSM / NEB has none (as core_handoff has none for a band it did not stop)."""
+    from methods import Band, Method, mepd_method
+
+    base = mepd_method(name, "FSM-TS", path_min_inputs)
+
+    def _band(n, guess, info):
+        traj = list(getattr(n, "chain_trajectory", None) or [])
+        string = traj[-2] if n.ts_node is not None and len(traj) >= 2 else (n.optimized or (traj[-1] if traj else None))
+        return Band(chain=string, guess=guess, info=info, resume=n if n.path_method_used == "FSM" else None)
+
+    def run_band(A, B, eng, seed, outdir):
+        band = base.run_band(A, B, eng, seed, outdir)
+        return _band(band.resume, band.guess, band.info)
+
+    def fallback(band, eng, outdir):
+        n = band.resume
+        if n is None:
+            return None
+        n._fallback("splitter: the TS's IRC ends do not join this piece")
+        chain = n.optimized or (n.chain_trajectory[-1] if n.chain_trajectory else None)
+        guess = chain.get_ts_node() if chain is not None and len(chain) > 2 else None
+        if guess is not None and guess._cached_energy is None:
+            eng.compute_energies([guess])
+        info = {**band.info, "fallback": {"path_method_used": n.path_method_used, "reason": n.fallback_reason,
+                                          "n_images": len(chain) if chain is not None else None}}
+        return Band(chain=chain, guess=guess, info=info, resume=None)
+
+    return Method(name=name, run_band=run_band, settings=base.settings, fallback=fallback)
+
+
+def split_method(name: str, p: SplitParams = SplitParams(), nimages: int | None = None, band_method=None,
+                 **core_settings):
     """The splitter on core_handoff (neb_core FIRE 2.0 + rigid-motion-free tangent + DyNEB + climbing during the
-    run, the gate's hand-off and fall-back). Multi-step part: run_route gives the leaves, each with its refined
+    run, the gate's hand-off and fall-back), or on `band_method` (a Method with run_band and, optionally,
+    fallback; team42/control: fsm_ts_band). Multi-step part: run_route gives the leaves, each with its refined
     TS (run_one's ts_refine hands it back unchanged; verify is the common one). Single-step part: the route
     too, and the run's TS is its highest step's (a route that split reads as "step" or a failure there)."""
     from handoff import core_handoff_method
     from handoff_gate import GateParams
     from methods import Band, Method
 
-    band_method = core_handoff_method(name + "/band", GateParams(), nimages=nimages, **core_settings)
+    kind = "split(neb_core+handoff)" if band_method is None else f"split({band_method.name})"
+    if band_method is None:
+        band_method = core_handoff_method(name + "/band", GateParams(), nimages=nimages, **core_settings)
     refined: dict = {}                     # the route's own TSs (one run per process)
 
     def settings(seed):
-        return {**band_method.settings(seed), "kind": "split(neb_core+handoff)", "split": asdict(p),
+        return {**band_method.settings(seed), "kind": kind, "split": asdict(p),
                 "driver": "splitter.split_route (IRC-driven; split_rules.py)",
                 "refine_in_driver": "mepd.find_ts, TSInputs().find_ts_keywords (mepd ts defaults)"}
 
@@ -381,8 +421,13 @@ def split_method(name: str, p: SplitParams = SplitParams(), nimages: int | None 
 def register(methods: dict) -> None:
     # split_ho (pseudo-IRC connectivity) lost to split_ho_irc on the dev split (team42/split NOTES): not kept
     for m in [split_method("split_ho_irc", SplitParams(connect="irc")),
-              split_method("split_ho_irc_n9", SplitParams(connect="irc"), nimages=9)]:
+              split_method("split_ho_irc_n9", SplitParams(connect="irc"), nimages=9),
+              # team42/control: the same splitter and split settings on FSM-TS (mepd defaults) instead of
+              # core_handoff; _nopirc: FSM-TS without its own TS search + pseudo-IRC (do_elem_step_checks off)
+              split_method("split_fsm_irc", SplitParams(connect="irc"), band_method=fsm_ts_band("split_fsm_irc/band")),
+              split_method("split_fsm_irc_nopirc", SplitParams(connect="irc"),
+                           band_method=fsm_ts_band("split_fsm_irc_nopirc/band", {"do_elem_step_checks": False}))]:
         methods[m.name] = m
 
 
-__all__ = ["Ops", "split_route", "split_method", "register", "HARTREE_TO_KCAL"]
+__all__ = ["Ops", "split_route", "split_method", "fsm_ts_band", "register", "HARTREE_TO_KCAL"]

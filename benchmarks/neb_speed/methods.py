@@ -100,7 +100,7 @@ def mepd_method(name: str, path_method: str, path_min_inputs: dict | None = None
                 "pseudo_irc": _plain(getattr(n, "pseudo_irc", None)), "n_images": len(chain) if chain is not None else None,
                 "self_reported_grad_calls": int(getattr(n, "grad_calls_made", 0) or 0) + int(getattr(n, "geom_grad_calls_made", 0) or 0),
                 "steps": {"chain_trajectory": len(getattr(n, "chain_trajectory", []) or [])}}
-        return Band(chain=chain, guess=guess, info=info)
+        return Band(chain=chain, guess=guess, info=info, resume=n)   # resume: the path minimizer (not recorded)
 
     return Method(name=name, run_band=run_band, settings=settings)
 
