@@ -750,6 +750,10 @@ class MSMEP:
         if attempted_pairs_payload is not None:
             self._set_attempted_pairs_payload(attempted_pairs_payload)
         if tree_depth == 0 and parent_index is None:
+            from mepd import splitter
+
+            if splitter.enabled(self.inputs):   # step_verdict = "irc": the IRC-driven search builds the tree
+                return splitter.run_tree(self.inputs, input_chain, tree_node_index)
             self._na_sequential = True
             self._na_state = None
         max_depth = self._resolve_recursive_split_max_depth(max_depth)
@@ -1171,6 +1175,10 @@ class MSMEP:
         attempted_pairs_payload: list[dict[str, Any]] | None = None,
     ) -> TreeNode:
         """Recursively autosplit NEBs, evaluating split branches in parallel."""
+        from mepd import splitter
+
+        if splitter.enabled(self.inputs):   # step_verdict = "irc": its pieces run one after another
+            return splitter.run_tree(self.inputs, input_chain, tree_node_index)
         self._na_sequential = False
         if attempted_pairs_payload is not None:
             self._set_attempted_pairs_payload(attempted_pairs_payload)
