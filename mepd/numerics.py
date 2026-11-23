@@ -59,6 +59,9 @@ EPOCHS: dict[str, int] = {
     # states are channels; a numbering handed in that is not one of the mapper's mechanisms is searched
     # with its hydrogens placed among its symmetry variants, like any mechanism.
     "channels": 3,
+    # The IRC-driven path search's step (mepd.irc_step; [path_min_inputs] step_verdict = "irc"): a string, the
+    # transition state from it, its IRC and the minimized ends. Named by callers when it is on (not part of msmep's).
+    "irc_step": 1,
 }
 
 # A method's numbers also depend on the methods it uses (its fallbacks included).
@@ -76,6 +79,7 @@ DEPENDS: dict[str, tuple[str, ...]] = {
     # pools (minimized), the pair mapping (interpolated paths scored with energies). Not a dependency of
     # msmep: a path search does not change with how channels sorts its results.
     "channels": ("msmep", "ts_search", "irc", "minimize", "frequencies", "interpolation", "energies"),
+    "irc_step": ("fneb", "ts_search", "irc", "minimize", "frequencies", "interpolation"),
 }
 
 # Programs whose versions set numbers mepd reports, by the method that calls them (until the stack's store

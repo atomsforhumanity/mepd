@@ -1,0 +1,341 @@
+"""One step of the IRC-driven path search (`[path_min_inputs] step_verdict = "irc"`): for a pair of
+structures, grow a string, optimize the transition state from its highest image, follow the IRC from it, minimize
+both IRC ends, and say what the two ends are.
+
+    result = run_step(start, end, engine, settings_from(run_inputs), band_split=False)
+
+The result depends on the inputs only (the two structures, the engine, the settings, `band_split`): no route
+state, no files, no threads of its own, no decision by wall time. It is plain data (`StepResult.to_dict()` goes
+through JSON and back), so a store can keep it by content. The driver (mepd/splitter.py) owns everything about
+the route: which pieces to search, shortcuts, limits, budgets and the tree folder.
+
+Stages, each through mepd's public functions:
+  path   geodesic interpolation of the pair (`mepd.interpolation.initial_chain`) and the freezing string method
+         (`FreezingNEB`, the string stage of FSM-TS, its own step check off). No check of FSM-TS's own, no
+         pseudo-IRC, no second path method.
+  band   only with `band_split`: interior minima of the string (split_rules.interior_minima) are minimized
+         (`mepd.minimize`, frequency check on). Those that are neither end's molecule are returned, verdict
+         "band_minima", and no transition state is searched.
+  ts     `mepd.find_ts` from the string's highest image at `mepd ts`'s standard (TSInputs.find_ts_keywords: one
+         imaginary mode below its cutoff, checked by the engine's Hessian).
+  irc    `mepd.irc(ts, engine, minimize_ends=False)`.
+  ends   `mepd.minimize` of each IRC end (frequency check on). The stored IRC path is [minimum, IRC, minimum],
+         the chain `mepd.irc(ts, engine)` returns, so a follow-up that would run that call can take it instead.
+
+Each minimized end is labelled against this pair alone, by `mepd.compare.same_molecule` (bond graph and
+stereochemistry, conformers alike): "A" (the start's molecule), "B" (the end's) or "new". Verdict:
+  elementary    one end A, the other B
+  split         A + new, B + new, or two new ends that are different molecules
+  unconnected   both ends A, both B, or two new ends of one molecule (for a pair whose start and end are one
+                molecule both ends read "A": an identity reaction is not told apart here)
+  band_minima   see above
+  failed        a stage raised, with `stage` (path, ts, irc, ends) and `reason`. An end whose minimization or
+                frequency check fails is "ends", whatever its label, as `mepd.irc` fails today; what was
+                computed up to there (the transition state, the IRC, both ends as far as they got, their
+                labels) stays on the result.
+"""
+from __future__ import annotations
+
+import dataclasses
+import functools
+import time
+from dataclasses import dataclass, field
+from types import SimpleNamespace
+from typing import Any, Optional
+
+import numpy as np
+
+from mepd.split_rules import band_split_points, interior_minima
+
+VERDICTS = ("elementary", "split", "band_minima", "unconnected", "failed")
+STAGES = ("path", "band", "ts", "irc", "ends")
+_PATH_KEYS = ("max_min_iter", "max_grow_iter", "verbosity", "grad_tol", "barrier_thre", "tangent", "tangent_alpha",
+              "use_xtb_grow", "distance_metric", "min_images", "todd_way", "dist_err", "phi", "drstep")
+
+
+@dataclass(frozen=True)
+class StepResult:
+    """What one step found. Structures are {"symbols", "geometry" (bohr), "charge", "multiplicity"} in the atom
+    order given; energies are Hartree; frequencies cm^-1.
+
+    path         {"structures", "energies"}: the final string
+    ts           {"structure", "energy", "converged", "n_imaginary" (below find_ts's cutoff), "imaginary_cm",
+                 "lowest_cm"}; with a failed "ts" stage, what the optimization ended on when it converged to
+                 something that is not a transition state
+    irc          {"path": {"structures", "energies"} (the IRC alone, one end to the other), "converged",
+                 "ts_index", "ends": [{"structure", "energy", "minimized", "frequency_check" (True, False or
+                 None when not reached), "lowest_cm", "label", "problem"} x 2], "ends_same_molecule"}
+    band_minima  [{"image", "structure", "energy"}] in path order
+    counts       per stage {"gradients", "hessians", "hessians_cached"}: the axtb engine's own tally of its calls in
+                 this process (calls in forked children are not seen; the step minimizes one structure per
+                 call, so it has none), read before and after each stage; a Hessian by finite differences shows
+                 as its gradients; optimizer iterations are not recorded. `wall_s` per stage is a record only
+    """
+    verdict: str
+    stage: Optional[str] = None
+    reason: Optional[str] = None
+    path: Optional[dict] = None
+    ts: Optional[dict] = None
+    irc: Optional[dict] = None
+    band_minima: Optional[list] = None
+    counts: Optional[dict] = None
+    wall_s: dict = field(default_factory=dict)
+    band_split: bool = False
+    settings: dict = field(default_factory=dict)
+    numerics_epoch: str = ""
+
+    def to_dict(self) -> dict:
+        return dataclasses.asdict(self)
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "StepResult":
+        return cls(**{f.name: data[f.name] for f in dataclasses.fields(cls) if f.name in data})
+
+    @property
+    def labels(self) -> Optional[tuple]:
+        return tuple(e.get("label") for e in self.irc["ends"]) if self.irc and self.irc.get("ends") else None
+
+
+# ---------------------------------------------------------------- plain data
+def plain_structure(node) -> dict:
+    s = node.structure
+    return {"symbols": [str(x) for x in s.symbols], "geometry": np.asarray(s.geometry, dtype=float).tolist(),
+            "charge": int(s.charge), "multiplicity": int(s.multiplicity)}
+
+
+def structure_node(data: dict):
+    """A StructureNode of a plain structure (no energy on it)."""
+    from qcdata import Structure
+
+    from mepd.nodes.node import StructureNode
+
+    return StructureNode(structure=Structure(symbols=list(data["symbols"]), geometry=np.asarray(data["geometry"], dtype=float),
+                                             charge=int(data["charge"]), multiplicity=int(data["multiplicity"])))
+
+
+def settings_from(run_inputs) -> dict:
+    """The step's settings, as plain data, from a profile (RunInputs)."""
+    pmi = run_inputs.path_min_inputs
+    return {
+        "path": {k: getattr(pmi, k) for k in _PATH_KEYS if hasattr(pmi, k)},
+        "chain": dataclasses.asdict(run_inputs.chain_inputs),
+        "gi": dataclasses.asdict(run_inputs.gi_inputs),
+        "optimizer": dict(run_inputs.optimizer_kwds or {}),
+        "ts": dataclasses.asdict(run_inputs.ts_inputs),
+        "band_min_drop_kcal": float(getattr(pmi, "band_min_drop_kcal", 0.5)),
+    }
+
+
+@functools.lru_cache(maxsize=1)
+def _epoch() -> str:
+    from mepd.numerics import numerics_epoch
+
+    return numerics_epoch("irc_step")
+
+
+def _err(exc: BaseException) -> str:
+    cause = exc.__cause__ or exc
+    return f"{type(cause).__name__}: {cause}"[:500]
+
+
+def _tally() -> Optional[dict]:
+    """The engine's own count of its calls in this process, when it keeps one (None otherwise)."""
+    try:
+        from mepd.engines import axtb_backend
+    except Exception:
+        return None
+    counts = getattr(axtb_backend, "call_counts", None)
+    return counts() if callable(counts) else None
+
+
+class _Stages:
+    """Counts and wall seconds per stage (a record; nothing is decided by them)."""
+
+    def __init__(self):
+        self.counts: Optional[dict] = {} if _tally() is not None else None
+        self.wall: dict = {}
+
+    def run(self, stage: str, fn):
+        before, t0 = _tally(), time.time()
+        try:
+            return fn()
+        finally:
+            self.wall[stage] = round(self.wall.get(stage, 0.0) + time.time() - t0, 3)
+            after = _tally()
+            if self.counts is not None and before is not None and after is not None:
+                got = self.counts.setdefault(stage, {})
+                for k in after:
+                    got[k] = got.get(k, 0) + after[k] - before.get(k, 0)
+
+
+def _frequency_summary(freqs, cutoff_cm: float) -> dict:
+    if freqs is None:
+        return {"n_imaginary": None, "imaginary_cm": None, "lowest_cm": None}
+    return {"n_imaginary": int(freqs.n_imaginary(cutoff_cm)), "imaginary_cm": [float(x) for x in freqs.imaginary(cutoff_cm)],
+            "lowest_cm": freqs.lowest(3)}
+
+
+# ---------------------------------------------------------------- the step
+def run_step(start, end, engine, settings: dict, *, band_split: bool = False) -> StepResult:
+    """One step for the pair (`start`, `end`: StructureNodes in the same atom order). See the module docstring."""
+    from mepd.chain import Chain
+    from mepd.compare import same_molecule
+    from mepd.compute import IMAGINARY_CUTOFF_CM, energies, find_ts, irc, minimize
+    from mepd.errors import WrongStationaryPointError
+    from mepd.inputs import ChainInputs, GIInputs, TSInputs
+    from mepd.interpolation import initial_chain
+    from mepd.msmep import MSMEP
+    from mepd.pathminimizers.fneb import FreezingNEB
+
+    stages = _Stages()
+    out: dict[str, Any] = {"band_split": bool(band_split), "settings": settings}
+
+    def done(verdict, stage=None, reason=None) -> StepResult:
+        return StepResult(verdict=verdict, stage=stage, reason=reason, counts=stages.counts, wall_s=stages.wall,
+                          numerics_epoch=_epoch(), **out)
+
+    def energy(node) -> float:
+        return float(energies(node, engine)[0])
+
+    def label(node) -> str:
+        return "A" if same_molecule(node, start) else "B" if same_molecule(node, end) else "new"
+
+    # ---- path
+    def grow():
+        chain_inputs, gi_inputs = ChainInputs(**settings["chain"]), GIInputs(**settings["gi"])
+        seed = Chain.model_validate({"nodes": [start.copy(), end.copy()], "parameters": chain_inputs})
+        optimizer = MSMEP._build_neb_optimizer(SimpleNamespace(inputs=SimpleNamespace(optimizer_kwds=settings["optimizer"])))
+        fsm = FreezingNEB(initial_chain=initial_chain(seed, chain_inputs, gi_inputs), engine=engine, optimizer=optimizer,
+                          parameters=SimpleNamespace(**{**settings["path"], "do_elem_step_checks": False}),
+                          gi_inputs=gi_inputs)
+        fsm.optimize_chain()
+        string = getattr(fsm, "optimized", None) or (fsm.chain_trajectory[-1] if fsm.chain_trajectory else None)
+        if string is None:
+            raise RuntimeError("the string method returned no path")
+        return string, [float(x) for x in energies(list(string.nodes), engine)]
+
+    try:
+        string, e_string = stages.run("path", grow)
+    except Exception as exc:
+        return done("failed", "path", _err(exc))
+    out["path"] = {"structures": [plain_structure(n) for n in string.nodes], "energies": e_string}
+    if len(string) <= 2:
+        return done("failed", "path", "the string has no image between the ends (no barrier found)")
+
+    # ---- band minima (only when the driver may split there)
+    if band_split:
+        def band():
+            found = []
+            for i in interior_minima(e_string, float(settings.get("band_min_drop_kcal", 0.5))):
+                try:
+                    m = minimize(string[i], engine)
+                    found.append((i, m, label(m), energy(m)))
+                except Exception:
+                    found.append((i, None, None, None))
+            keys = [None if m is None else _Key(m, same_molecule) for _, m, _, _ in found]
+            news = band_split_points(keys, _Key(start, same_molecule), _Key(end, same_molecule))
+            return [{"image": int(found[k][0]), "structure": plain_structure(found[k][1]), "energy": found[k][3]}
+                    for k in news]
+
+        minima = stages.run("band", band)
+        if minima:
+            out["band_minima"] = minima
+            return done("band_minima")
+
+    # ---- transition state
+    ts_keywords = TSInputs(**settings["ts"]).find_ts_keywords(engine)
+    cutoff = float(ts_keywords.get("imaginary_cutoff_cm", IMAGINARY_CUTOFF_CM))
+    try:
+        ts = stages.run("ts", lambda: find_ts(string.get_ts_node(), engine, **ts_keywords))
+        e_ts = stages.run("ts", lambda: energy(ts))
+    except WrongStationaryPointError as exc:
+        if getattr(exc, "structure", None) is not None:
+            out["ts"] = {"structure": plain_structure(exc.structure), "energy": None, "converged": True,
+                         **_frequency_summary(getattr(exc, "frequencies", None), cutoff)}
+        return done("failed", "ts", _err(exc))
+    except Exception as exc:
+        return done("failed", "ts", _err(exc))
+    out["ts"] = {"structure": plain_structure(ts), "energy": e_ts, "converged": True,
+                 **_frequency_summary(getattr(ts, "frequencies", None), cutoff)}
+
+    # ---- IRC
+    try:
+        irc_nodes = list(stages.run("irc", lambda: irc(ts, engine, minimize_ends=False)).path.nodes)
+        e_irc = stages.run("irc", lambda: [float(x) for x in energies(irc_nodes, engine)])
+    except Exception as exc:
+        return done("failed", "irc", _err(exc))
+    out["irc"] = {"path": {"structures": [plain_structure(n) for n in irc_nodes], "energies": e_irc},
+                  "converged": True, "ts_index": int(np.argmax(e_irc)), "ends": [], "ends_same_molecule": None}
+
+    # ---- ends
+    def end_of(raw) -> tuple[dict, Any]:
+        rec = {"structure": plain_structure(raw), "energy": None, "minimized": False, "frequency_check": None,
+               "lowest_cm": None, "label": None, "problem": None}
+        node = freqs = None
+        try:
+            node = minimize(raw, engine)
+            freqs = getattr(node, "frequencies", None)
+            rec.update(minimized=True, frequency_check=True)
+        except WrongStationaryPointError as exc:
+            node, freqs = getattr(exc, "structure", None), getattr(exc, "frequencies", None)
+            rec.update(minimized=node is not None, frequency_check=False, problem=_err(exc))
+        except Exception as exc:
+            rec["problem"] = _err(exc)
+        if node is not None:
+            rec["structure"] = plain_structure(node)
+            if freqs is not None:
+                rec["lowest_cm"] = freqs.lowest(3)
+            try:
+                rec["energy"], rec["label"] = energy(node), label(node)
+            except Exception as exc:
+                rec["problem"] = rec["problem"] or _err(exc)
+        return rec, node
+
+    ends = [stages.run("ends", lambda raw=raw: end_of(raw)) for raw in (irc_nodes[0], irc_nodes[-1])]
+    out["irc"]["ends"] = [rec for rec, _ in ends]
+    if all(node is not None for _, node in ends):
+        try:
+            out["irc"]["ends_same_molecule"] = bool(same_molecule(ends[0][1], ends[1][1]))
+        except Exception:
+            pass
+    bad = [f"the IRC's {side} end: {rec['problem'] or 'no label'}" for side, (rec, _) in zip(("first", "last"), ends)
+           if not (rec["minimized"] and rec["frequency_check"] and rec["label"])]
+    if bad:
+        return done("failed", "ends", "; ".join(bad)[:500])
+    labels = sorted(rec["label"] for rec, _ in ends)
+    if labels == ["A", "B"]:
+        return done("elementary")
+    if labels in (["A", "new"], ["B", "new"]) or (labels == ["new", "new"] and not out["irc"]["ends_same_molecule"]):
+        return done("split")
+    return done("unconnected", reason="the transition state's IRC ends are " + " and ".join(
+        {"A": "the start's molecule", "B": "the end's molecule", "new": "one new molecule"}[x] for x in labels))
+
+
+class _Key:
+    """A species key for split_rules: equal when `same` says the two structures are one molecule."""
+
+    __slots__ = ("node", "same")
+
+    def __init__(self, node, same):
+        self.node, self.same = node, same
+
+    def __eq__(self, other):
+        return isinstance(other, _Key) and (self.node is other.node or bool(self.same(self.node, other.node)))
+
+    __hash__ = None
+
+
+def verdict_if_ends_accepted(result: StepResult) -> Optional[str]:
+    """For a step that failed at "ends": the verdict it would have had if every end that was minimized and
+    labelled had been accepted without its frequency check (None when an end has no label). A count for
+    measurements; no decision uses it."""
+    if result.verdict != "failed" or result.stage != "ends" or not result.irc:
+        return None
+    labels = sorted(str(e.get("label")) for e in result.irc["ends"])
+    if "None" in labels:
+        return None
+    if labels == ["A", "B"]:
+        return "elementary"
+    if labels in (["A", "new"], ["B", "new"]) or (labels == ["new", "new"] and result.irc.get("ends_same_molecule") is False):
+        return "split"
+    return "unconnected"

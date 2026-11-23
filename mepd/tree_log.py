@@ -52,11 +52,27 @@ _LEAF = {
     "electronic_structure_error": ("failed", "The electronic-structure calculation failed."),
     "path_minimization_error": ("failed", "The path search raised an error."),
     "worker_failure": ("failed", "The worker process running this branch failed."),
+    # step_verdict = "irc" (mepd/splitter.py)
+    "unconnected": ("unresolved", "A transition state was found, but its IRC does not join this piece's two ends; "
+                                  "the transition state and its IRC are kept with the node."),
+    "irc_failed": ("failed", "A transition state was found, but its IRC or the check of an IRC end failed; the "
+                             "transition state is kept with the node."),
+    "path_failed": ("failed", "Growing the path between the two ends failed."),
+    "ts_failed": ("failed", "The transition-state optimization from the path's highest image failed."),
+    "depth_limit_reached": ("unresolved", "The split limit (recursive depth) was reached, so this piece was not "
+                                          "searched."),
+    "leaf_limit_reached": ("unresolved", "The route already holds as many steps as allowed, so this piece was "
+                                         "not searched."),
+    "minimum_rejected": ("unresolved", "The new minimum this piece starts or ends at was not accepted (not below "
+                                       "its transition state, or too far above the route's lowest end), so the "
+                                       "piece was not searched."),
 }
 
 _SPLIT = {
     "minima": "An intermediate minimum was found along the path; the path was split at it.",
     "maxima": "The path has more than one energy maximum; it was split between them.",
+    "irc": "The transition state's IRC ends at a minimum that is neither end of this piece; the step it makes "
+           "is kept and the rest is searched.",
 }
 
 
@@ -87,7 +103,8 @@ def node_record(node, n_children: int | None = None) -> dict:
         "n_rejected_pieces": len(getattr(node, "rejected_chains", None) or []),
     }
     # FSM-TS: which method made this node's path, why it fell back to GSM/NEB, what the pseudo-IRC found.
-    for key in ("path_method_used", "fallback_reason", "pseudo_irc"):
+    # step_verdict = "irc": the step's verdict, its IRC end labels and what the driver made of them.
+    for key in ("path_method_used", "fallback_reason", "pseudo_irc", "irc_step"):
         value = getattr(data, key, None) if data is not None else None
         if value is not None:
             rec[key] = value

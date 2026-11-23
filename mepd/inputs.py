@@ -771,6 +771,7 @@ class RunInputs:
                 "verbosity": 1,
             }
 
+        given_path_keys = tuple(self.path_min_inputs or ())   # for splitter.check_profile below
         if self.path_min_inputs is None:
             self.path_min_inputs = SimpleNamespace(**default_kwds)
 
@@ -999,6 +1000,9 @@ class RunInputs:
         eng = self._embed_and_freeze(eng)
         setattr(eng, "disable_molecular_graphs", disable_molecular_graphs)
         self.engine = eng
+        from mepd import splitter
+
+        splitter.check_profile(self, given_path_keys)   # [path_min_inputs] step_verdict = "band" (default) | "irc"
         optimizer_kwds = dict(self.optimizer_kwds)
         optimizer_name = optimizer_kwds.pop("name").lower()
         optimizer_map = {
