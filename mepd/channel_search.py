@@ -800,12 +800,35 @@ def _ts_and_irc_once(node, label: str, ts_dir: Path, run_inputs: RunInputs, char
     return result
 
 
+def _barrier_zero(start_conformers: list, start_irc_ends: list) -> dict:
+    """What a run's barriers are measured from: the lowest reactant-side structure the run itself found,
+    i.e. the lowest of the sampled start conformers and of the IRC ends that are the start species
+    (`start_irc_ends`: `(energy, label, "first" | "last")` from `_discover_channels`). Electronic energies.
+    Returns its energy and where it is from, for stats.json; a start conformer wins a tie."""
+    lowest = {"energy_hartree": None, "source": None}
+    for index, node in enumerate(start_conformers):
+        try:
+            energy = float(node.energy)
+        except Exception:
+            continue   # no energy for this conformer (e.g. not minimized by this run)
+        if lowest["energy_hartree"] is None or energy < lowest["energy_hartree"]:
+            lowest = {"energy_hartree": energy, "source": "start_conformer", "start_conformer": index}
+    lowest["lowest_start_conformer_hartree"] = lowest["energy_hartree"]
+    for energy, label, which in start_irc_ends:
+        if lowest["energy_hartree"] is None or energy < lowest["energy_hartree"]:
+            lowest = {"energy_hartree": energy, "source": "irc_end", "label": label, "irc_end": which,
+                      "irc": f"ts/{label}_irc.xyz",
+                      "lowest_start_conformer_hartree": lowest["lowest_start_conformer_hartree"]}
+    return lowest
+
+
 class _SearchTable:
     """<output>/searches.json: every path search of a run in the order it is queued, and what each has found
     so far, rewritten (atomically) whenever a search or a transition state's IRC finishes, so a reader can
     poll it and a stopped run leaves it. Per search: its conformer pair, the mechanism it was started for,
     the molecules of the start that mechanism changes bonds in, and its status; per transition state found:
-    its files, its energy above the lowest start conformer (electronic), whether its IRC joins the start
+    its files, its energy above the barrier zero (electronic; the lowest start conformer while the run goes,
+    the run's barrier zero of `_barrier_zero` once it has classified), whether its IRC joins the start
     and the end, the bonds that differ between its IRC ends (atom indices of the start), the molecules
     those bonds touch and whether each is returned, and whether that is the mechanism searched for."""
 
@@ -817,6 +840,7 @@ class _SearchTable:
             self.floor = min(float(n.energy) for n in structures[:n_start] if n.energy is not None)
         except Exception:
             pass
+        self.lowest_start, self.reference = self.floor, "lowest start conformer, electronic energy"
         mechanisms = {}
         if (output / "pair_mechanisms.json").exists():
             mechanisms = {r["pair"]: r["mechanism"] for r in json.loads((output / "pair_mechanisms.json").read_text())
@@ -849,6 +873,14 @@ class _SearchTable:
                          if (output / "pairs" / row["pair"] / "tree" / "adj_matrix.txt").exists()}
         self.complete = {fp.name[:-len("_irc.xyz")] for fp in (output / "ts").glob("*_irc.xyz")} \
             if (output / "ts").is_dir() else set()
+
+    def set_barrier_zero(self, zero: dict) -> None:
+        """The run's barrier zero (`_barrier_zero`), once it has classified: every `barrier_kcal`, also of
+        entries written earlier in the run, is measured from it at the next write."""
+        if zero.get("energy_hartree") is not None:
+            self.floor = zero["energy_hartree"]
+            self.reference = ("lowest reactant-side structure found (start conformers and IRC ends that are the "
+                              "start species), electronic energy")
 
     def done(self, kind: str, item) -> None:
         """A pair's search or a follow-up (TS optimization and IRC) finished: its files are whole."""
@@ -921,12 +953,15 @@ class _SearchTable:
                         self.final[label] = entry
                 else:
                     entry = self.final[label]
+                if "barrier_kcal" in entry:   # written earlier in the run: on the zero as it is now
+                    entry["barrier_kcal"] = round((entry["ts_energy_hartree"] - self.floor) * 627.5094740631, 2)
                 steps.append({**entry, **({"channel": groups[label]} if label in groups else {})})
             status = "searched" if done else ("failed" if finished else "running") if pair_dir.exists() else \
                 ("not_run" if finished else "queued")
             searches.append({**row, "status": status, "transition_states": steps})
-        doc = {"finished": finished, "barrier_reference": "lowest start conformer, electronic energy",
-               "lowest_start_conformer_hartree": self.floor, "start_molecules": self.molecules, "searches": searches}
+        doc = {"finished": finished, "barrier_reference": self.reference,
+               "lowest_start_conformer_hartree": self.lowest_start, "barrier_zero_hartree": self.floor,
+               "start_molecules": self.molecules, "searches": searches}
         tmp = self.output / "searches.json.tmp"
         tmp.write_text(json.dumps(doc, indent=1) + "\n")
         tmp.replace(self.output / "searches.json")
@@ -940,6 +975,7 @@ def _discover_channels(
     charge: Optional[int],
     multiplicity: Optional[int],
     workers: int = 1,
+    start_irc_ends: Optional[list] = None,
 ) -> None:
     """TS-opt + IRC every leaf across every completed pair tree in `output`,
     then classify by walking the reaction graph those IRCs span.
@@ -964,6 +1000,10 @@ def _discover_channels(
     Within a bucket, candidates are further deduplicated into distinct TS
     classes -- this is what turns e.g. 4 conformer-pair runs into "2
     channels" when 2 of those runs converged to essentially the same TS.
+
+    `start_irc_ends`, when given, gets one `(energy, label, "first" | "last")`
+    per IRC end that is the --start species (the class the classification
+    itself puts it in), for the run's barrier zero (`_barrier_zero`).
     """
     import itertools
 
@@ -1027,6 +1067,13 @@ def _discover_channels(
         irc_first, irc_last = result.irc_chain[0], result.irc_chain[-1]
         i = _register_route_class(species, irc_first)
         j = _register_route_class(species, irc_last)
+        if start_irc_ends is not None:
+            for cls, node, which in ((i, irc_first, "first"), (j, irc_last, "last")):
+                try:
+                    if cls == start_cls and node.energy is not None:
+                        start_irc_ends.append((float(node.energy), label, which))
+                except Exception:
+                    pass   # an end without an energy cannot be the zero
         if i == j:
             # IRC collapsed to the same minimum on both sides -- not a
             # genuine two-minima step.
@@ -1890,9 +1937,14 @@ def run_channels(
 
     t0 = time.perf_counter()
     # What is left (pairs searched before this run, a follow-up that failed): as wide.
+    start_irc_ends: list = []
     mismatch_warnings = _discover_channels(
-        output, start_node, end_node, run_inputs, q, m, workers=analysis_width,
+        output, start_node, end_node, run_inputs, q, m, workers=analysis_width, start_irc_ends=start_irc_ends,
     )
+    # Report only: the searches above never see it.
+    stats["barrier_zero"] = _barrier_zero(structures[:n_start], start_irc_ends)
+    if table is not None:
+        table.set_barrier_zero(stats["barrier_zero"])
     if mismatch_warnings:
         stats["endpoint_mismatch_warnings"] = mismatch_warnings
     stats["ts_discovery_seconds"] = round(time.perf_counter() - t0, 3)

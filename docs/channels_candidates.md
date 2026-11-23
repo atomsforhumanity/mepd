@@ -389,7 +389,9 @@ paths*) when a missed channel would matter.
   - per search, `transition_states`: each TS with its `status`
     (`ts_pending`, `ts_failed`, `irc_pending`, `irc_failed`, `verified`,
     `not_a_reaction`), its files (`ts`, `irc`, under `ts/`), `barrier_kcal`
-    (electronic, above the lowest start conformer), `joins_start_and_end`,
+    (electronic; above the lowest start conformer while the run goes, and
+    above the run's barrier zero of section 10, `barrier_zero_hartree`,
+    once it has classified: entries written earlier are corrected then), `joins_start_and_end`,
     `irc_ends` (SMILES), `bonds_broken` and `bonds_formed` between the IRC
     ends (atom indices), the `molecules` those bonds touch with `returned`,
     `mechanism_found` (the step-6 key of the IRC ends) and
@@ -461,7 +463,15 @@ of the picture.
 ## 10. Barriers
 
 Every barrier is measured from **the lowest reactant-side structure found
-anywhere**: sampled conformers, IRC endpoints, and separated fragments. When
+anywhere**: sampled conformers, IRC endpoints, and separated fragments. A run
+reports the part of that it holds itself, its **barrier zero**: the lowest of
+its sampled start conformers and of the IRC ends that are the start species
+(the ends the classification puts in the start's class; electronic
+energies). It is in `stats.json` under `barrier_zero`: `energy_hartree`,
+`source` (`start_conformer` with its index in `conformers/start.xyz`, or
+`irc_end` with the transition state's `label`, which end of the IRC, `first`
+or `last`, and the IRC file), and `lowest_start_conformer_hartree` beside
+it. The barrier zero is only reported; no search reads it. When
 comparing runs (for example different backends), use the lowest over all of
 them. A barrier measured from the conformer a search happened to start from
 can be made to look small by starting from a strained conformer.

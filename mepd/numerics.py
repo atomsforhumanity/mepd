@@ -48,7 +48,9 @@ EPOCHS: dict[str, int] = {
     # 1: transition states of one step are the same within 0.1 kcal/mol and 0.2 A
     # (mepd.compare.same_transition_state), no longer within chain_inputs.node_ene_thre / node_rms_thre; classes
     # are numbered lowest first.
-    "channels": 1,
+    # 2: searches.json's barriers are measured from the run's barrier zero (the lowest of the start conformers
+    # and of the IRC ends that are the start species), not from the lowest start conformer.
+    "channels": 2,
 }
 
 # A method's numbers also depend on the methods it uses (its fallbacks included).
