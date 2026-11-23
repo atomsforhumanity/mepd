@@ -1118,6 +1118,10 @@ def _discover_channels(
     # pair workers as each search finished), `workers` at a time. Each leaf
     # writes only its own <label>*.xyz, and the classification loop below
     # reads everything back from disk, so it is identical either way.
+    from mepd import splitter
+
+    for pair_dir in sorted((output / "pairs").glob("*/")):   # step_verdict = "irc": leaves come with TS and IRC
+        splitter.export_leaf_files(pair_dir / "tree", ts_dir, f"ts_{pair_dir.name}_")
     pending = [
         (label, node) for label, node in tasks
         if (_load_ts_and_irc_from_disk(ts_dir, label, tree_charge, tree_multiplicity) is None
@@ -1969,10 +1973,16 @@ def run_channels(
     write_table()
     search_procs = workers * (parallel_workers if parallel else 1) * max(1, int(stats.get("engine_parallel") or 1))
     analysis_width = max(workers, min(search_procs, cpu_count))
+    def follow_up_tasks(pair_dir):
+        from mepd import splitter
+
+        # step_verdict = "irc": a leaf's stored TS and IRC are put where the filter below finds them
+        splitter.export_leaf_files(pair_dir / "tree", ts_dir, f"ts_{pair_dir.name}_")
+        return [t for t in _pair_ts_guess_tasks(pair_dir, q, m)
+                if _load_ts_and_irc_from_disk(ts_dir, t[0], q, m) is None and not _ts_opt_failed(ts_dir, t[0])]
+
     follow_up = PairFollowUp(
-        tasks=lambda pair_dir: [t for t in _pair_ts_guess_tasks(pair_dir, q, m)
-                                if _load_ts_and_irc_from_disk(ts_dir, t[0], q, m) is None
-                                and not _ts_opt_failed(ts_dir, t[0])],
+        tasks=follow_up_tasks,
         run=lambda task: _ts_and_irc_once(task[1], task[0], ts_dir, run_inputs, q, m) and None,
         during=workers, after=analysis_width, done=write_table if table is not None else None,
         share_lanes=table is not None,
