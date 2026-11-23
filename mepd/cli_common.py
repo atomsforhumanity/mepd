@@ -1359,6 +1359,7 @@ def _optimize_ts_and_irc(
     label: str = "ts",
     direction=None,
     already_optimized: bool = False,
+    irc_chain: Optional[Chain] = None,
 ) -> Optional["TsIrcResult"]:
     """Optimize a TS-guess node with the engine and, if requested, follow up
     with an IRC -- writes <label>.xyz (and <label>_irc.xyz) into `output`.
@@ -1373,7 +1374,11 @@ def _optimize_ts_and_irc(
 
     `already_optimized`: the node is a TS converged and checked elsewhere
     (FSM-TS's): it is written and followed by the IRC without a new search.
+    `irc_chain`: the IRC already run from that same TS (only with
+    `already_optimized`): it is written and checked like one computed here.
     """
+    if irc_chain is not None and not already_optimized:
+        raise ValueError("irc_chain is the IRC of a TS that is already optimized: pass already_optimized=True.")
     from mepd.compute import find_ts, irc
     from mepd.engines.frozen import FrozenAtomsEngine
     from mepd.inputs import ChainInputs
@@ -1432,7 +1437,6 @@ def _optimize_ts_and_irc(
     if not run_irc:
         return _report(TsIrcResult(ts_node=ts_node))
 
-    _say(f"Computing IRC ({label})...")
     # Beside the TS: why its IRC failed, so a result can say so (rather
     # than "no IRC was run").
     failed_fp = output / ("irc_failed.txt" if label == "ts" else f"{label}_irc_failed.txt")
@@ -1442,9 +1446,14 @@ def _optimize_ts_and_irc(
 
     ends_fp = irc_ends_path(output, label)
     try:
-        irc_result = (irc(ts_node, engine, echo=typer.echo, minimize_ends=False) if frozen
-                      else irc(ts_node, engine))
-        irc_chain = irc_result.path
+        if irc_chain is not None:
+            _say(f"Using the IRC the path search already ran ({label}).")
+            irc_result = None                  # its ends were checked by the path search (node_<k>_step.json)
+        else:
+            _say(f"Computing IRC ({label})...")
+            irc_result = (irc(ts_node, engine, echo=typer.echo, minimize_ends=False) if frozen
+                          else irc(ts_node, engine))
+            irc_chain = irc_result.path
     except Exception as exc:
         cause = exc.__cause__ or exc
         _warn(f"IRC computation failed ({label}; {type(cause).__name__}: {cause}); TS structure was still written.")
