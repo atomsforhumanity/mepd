@@ -778,6 +778,18 @@ def _irc_owed(ts_dir: Path, label: str) -> bool:
     return not _irc_failure_is_current(ts_dir / f"{label}_irc_failed.txt")
 
 
+def _irc_failure_reason(ts_dir: Path, label: str) -> str:
+    """Why a leaf's IRC failed, from the note beside its transition state (`<label>_irc_failed.txt`), with
+    the numbers taken out so that the same kind of failure reads the same for every leaf."""
+    import re
+
+    fp = ts_dir / f"{label}_irc_failed.txt"
+    if not fp.exists():
+        return "no IRC and no failure note"
+    lines = fp.read_text().splitlines()
+    return re.sub(r"-?\d+(\.\d+)?([eE][-+]?\d+)?", "#", lines[0] if lines else "")[:120] or "empty failure note"
+
+
 def _ts_and_irc_once(node, label: str, ts_dir: Path, run_inputs: RunInputs, charge: int, multiplicity: int):
     """A leaf's TS and IRC: from disk if done before, else computed (and
     written). A TS optimization that failed is recorded, so a rerun into the
@@ -976,6 +988,7 @@ def _discover_channels(
     multiplicity: Optional[int],
     workers: int = 1,
     start_irc_ends: Optional[list] = None,
+    stage_yield: Optional[dict] = None,
 ) -> None:
     """TS-opt + IRC every leaf across every completed pair tree in `output`,
     then classify by walking the reaction graph those IRCs span.
@@ -1004,6 +1017,9 @@ def _discover_channels(
     `start_irc_ends`, when given, gets one `(energy, label, "first" | "last")`
     per IRC end that is the --start species (the class the classification
     itself puts it in), for the run's barrier zero (`_barrier_zero`).
+    `stage_yield`, when given, is filled with how many leaves reached each
+    stage (leaves, transition states optimized and failed, IRCs done, failed (with
+    the reasons) and ending in one species, steps, distinct transition states); `run_channels` writes it to stats.json.
     """
     import itertools
 
@@ -1015,6 +1031,8 @@ def _discover_channels(
     tasks = _collect_ts_guess_tasks(output, charge, multiplicity)
     if not tasks:
         _log("No TS guesses found across completed pairs; no channels to classify.")
+        if stage_yield is not None:
+            stage_yield["n_leaves"] = 0
         return
 
     ts_dir = output / "ts"
@@ -1035,7 +1053,8 @@ def _discover_channels(
         )
 
     edge_candidates: dict = {}
-    n_failed = 0
+    n_ts_failed = n_irc_failed = n_one_species = 0
+    irc_failed_reasons: dict = {}
 
     # TS-opt + IRC every leaf not already on disk (most were done in the
     # pair workers as each search finished), `workers` at a time. Each leaf
@@ -1060,8 +1079,13 @@ def _discover_channels(
 
     for label, guess_node in tasks:
         result = _ts_and_irc_once(guess_node, label, ts_dir, run_inputs, tree_charge, tree_multiplicity)
-        if result is None or result.irc_chain is None or len(result.irc_chain) < 2:
-            n_failed += 1
+        if result is None:
+            n_ts_failed += 1
+            continue
+        if result.irc_chain is None or len(result.irc_chain) < 2:
+            n_irc_failed += 1
+            reason = _irc_failure_reason(ts_dir, label)
+            irc_failed_reasons[reason] = irc_failed_reasons.get(reason, 0) + 1
             continue
 
         irc_first, irc_last = result.irc_chain[0], result.irc_chain[-1]
@@ -1077,7 +1101,7 @@ def _discover_channels(
         if i == j:
             # IRC collapsed to the same minimum on both sides -- not a
             # genuine two-minima step.
-            n_failed += 1
+            n_one_species += 1
             continue
         edge_candidates.setdefault(frozenset((i, j)), []).append(
             (result.ts_node, result.irc_chain, label)
@@ -1183,8 +1207,23 @@ def _discover_channels(
         f"{len(channel_clusters)} channel(s) found for the requested pair "
         f"({n_contributing} contributing run(s)), "
         f"{len(multistep_routes)} alternate channel(s), "
-        f"{n_offtarget} off-target exit channel(s), {n_failed} failed."
+        f"{n_offtarget} off-target exit channel(s), {n_ts_failed + n_irc_failed} failed "
+        f"({n_ts_failed} transition-state optimization(s), {n_irc_failed} IRC(s)), "
+        f"{n_one_species} IRC(s) ending in one species (no reaction)."
     )
+    for reason, n in sorted(irc_failed_reasons.items(), key=lambda kv: -kv[1]):
+        _log(f"  {n} IRC(s) failed: {reason}")
+    if stage_yield is not None:
+        n_steps = sum(len(c) for c in edge_candidates.values())
+        stage_yield.update(
+            n_leaves=len(tasks),
+            n_ts_optimized=len(tasks) - n_ts_failed, n_ts_failed=n_ts_failed,
+            n_irc_done=n_steps + n_one_species, n_irc_failed=n_irc_failed, irc_failed_reasons=irc_failed_reasons,
+            n_irc_one_species=n_one_species, n_steps=n_steps,
+            n_steps_joining_start_and_end=n_contributing,
+            n_distinct_ts=sum(len(clusters) for clusters in edge_steps.values()),
+            n_distinct_ts_joining_start_and_end=len(channel_clusters),
+        )
     return mismatch_warnings
 
 
@@ -1559,12 +1598,19 @@ def run_channels(
             # minimum; every duplicate left in would multiply the pair count
             # with runs that repeat each other, so dedup again at the level
             # the paths will actually be computed at.
-            pools[label] = _subselect_conformers(pools[label], n_max=None, rmsd_cutoff=rmsd_cutoff)
-            dropped = side["n_minimized"] - len(pools[label])
+            dedup: dict = {}
+            pools[label] = _subselect_conformers(pools[label], n_max=None, rmsd_cutoff=rmsd_cutoff, stats=dedup)
+            other_molecule = side["n_minimized_other_molecule"] = int(dedup.get("n_rejected_not_isomorphic", 0))
+            dropped = side["n_minimized"] - len(pools[label]) - other_molecule
             if dropped:
                 _log(
                     f"  Dropped {dropped}: relaxed into the same minimum as a kept one "
                     f"(RMSD < {rmsd_cutoff} bohr)."
+                )
+            if other_molecule:
+                _log(
+                    f"  Dropped {other_molecule}: no longer the same molecule as the first kept conformer after "
+                    f"minimization (their bonds differ)."
                 )
             # A loosely bound complex's conformers differ mostly in how far
             # apart the molecules sit; compare molecule by molecule instead.
@@ -1937,10 +1983,17 @@ def run_channels(
 
     t0 = time.perf_counter()
     # What is left (pairs searched before this run, a follow-up that failed): as wide.
+    # How many reached each stage, for the whole folder (searches of earlier runs into it included).
+    stage_yield: dict = {
+        "n_pairs": stats["n_pairs"], "n_path_searches": stats["n_path_searches"],
+        "n_path_searches_run": sum(1 for p in pairs_dir.iterdir() if (p / "tree" / "adj_matrix.txt").exists()),
+    }
     start_irc_ends: list = []
     mismatch_warnings = _discover_channels(
         output, start_node, end_node, run_inputs, q, m, workers=analysis_width, start_irc_ends=start_irc_ends,
+        stage_yield=stage_yield,
     )
+    stats["yield"] = stage_yield
     # Report only: the searches above never see it.
     stats["barrier_zero"] = _barrier_zero(structures[:n_start], start_irc_ends)
     if table is not None:

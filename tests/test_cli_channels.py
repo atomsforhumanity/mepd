@@ -342,6 +342,38 @@ def test_channels_maps_every_pair_once_per_mechanism(tmp_path, monkeypatch):
     assert len({row["mechanism"] for row in table}) == 2
 
 
+def test_a_conformer_that_became_another_molecule_is_not_logged_as_the_same_minimum(tmp_path, monkeypatch, caplog):
+    """After the engine minimization, a conformer whose bonds no longer match the kept ones is rejected as
+    another molecule: counted and logged as that, not as "relaxed into the same minimum"."""
+    import json
+    import logging
+
+    import mepd.conformers as conformers_module
+
+    _install_fake_gxtb_with_coordinate_dependent_energy(monkeypatch)
+    inputs_fp = tmp_path / "inputs.toml"
+    _run_inputs_for_test().save(inputs_fp)
+    real = conformers_module._subselect_conformers
+
+    def one_is_another_molecule(conformers, n_max, rmsd_cutoff, stats=None):
+        kept = real(conformers, n_max, rmsd_cutoff, stats)
+        if len(kept) > 1 and stats is not None:
+            stats["n_rejected_not_isomorphic"] = stats.get("n_rejected_not_isomorphic", 0) + 1
+            return kept[:-1]
+        return kept
+
+    monkeypatch.setattr(conformers_module, "_subselect_conformers", one_is_another_molecule)
+    with caplog.at_level(logging.INFO, logger="mepd.channel_search"):
+        _call_channels(start="CCCCCC", end="CC(C)CCC", inputs=inputs_fp, n_conformers=4, n_embed=30,
+                       conformers_only=True, minimize_ends=True, output=tmp_path / "out")
+    side = json.loads((tmp_path / "out" / "stats.json").read_text())["conformers"]["start"]
+    assert side["n_minimized_other_molecule"] == 1
+    assert "Dropped 1: no longer the same molecule" in caplog.text
+    same_minimum = side["n_minimized"] - 1 - (side["n_final"] + side["n_mirror_images_merged"]
+                                              + side["n_complex_degenerate_merged"])
+    assert (f"Dropped {same_minimum}: relaxed into the same minimum" in caplog.text) == (same_minimum > 0)
+
+
 def test_channels_rejects_negative_pairs_per_mechanism(tmp_path):
     with pytest.raises(typer.BadParameter):
         _call_channels(start="CCCC", end="CC(C)C", pairs_per_mechanism=-1, output=tmp_path / "out")

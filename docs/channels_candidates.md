@@ -101,7 +101,10 @@ The input geometry is always the first conformer.
    engine's energies): of two conformers that relaxed into one minimum, the
    one earlier in the pool is kept. The result depends on that order: with
    three conformers in a row, each within the cutoff of the next, either
-   two or one survive.
+   two or one survive. A conformer whose
+   bonds no longer match the kept ones after minimization is dropped as
+   another molecule, logged as that and counted in
+   `n_minimized_other_molecule`.
 
 3. **Complexes only, compared molecule by molecule** (`--complex-energy-tol`,
    default 0.5 kcal/mol; 0 turns it off). Two conformers of a multi-molecule
@@ -423,6 +426,17 @@ paths*) when a missed channel would matter.
   - `alternate-channels/`: multistep routes;
   - `offtarget-exit-channels/`: steps from which the product is never
     reached.
+- **What became of every leaf** is in `stats.json` under `yield`, for the
+  whole output folder: `n_pairs`, `n_path_searches` (queued by this run),
+  `n_path_searches_run` (pair folders with a finished search), `n_leaves`
+  (transition-state guesses), `n_ts_optimized` / `n_ts_failed`,
+  `n_irc_done` / `n_irc_failed` with `irc_failed_reasons` (each reason from
+  the `<label>_irc_failed.txt` notes, numbers taken out, with its count),
+  `n_irc_one_species` (both IRC ends are one species: no reaction),
+  `n_steps` (IRCs joining two species), `n_steps_joining_start_and_end`,
+  `n_distinct_ts` and `n_distinct_ts_joining_start_and_end`. The log's last
+  line gives the same three kinds of loss apart: failed optimizations,
+  failed IRCs, IRCs ending in one species.
 - **The same TS found more than once** is merged
   (`mepd.compare.same_transition_state`): two TSs of one step are the same
   when their energies agree within 0.1 kcal/mol and every interatomic
