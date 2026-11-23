@@ -448,8 +448,9 @@ def channels(
     apply_options(run_inputs, options)
     _echo_run_inputs_summary(run_inputs)
 
+    atom_maps_given = False
     if reaction is not None:
-        start_structure, end_structure = _reaction_endpoints(reaction, charge, multiplicity)
+        start_structure, end_structure, atom_maps_given = _reaction_endpoints(reaction, charge, multiplicity)
         guesses = True
     else:
         guesses = not Path(start).exists() or not Path(end).exists()
@@ -460,7 +461,8 @@ def channels(
 
     print_log_on_stdout()
     try:
-        run_channels(start_node, end_node, run_inputs, options, output, endpoints_are_guesses=guesses)
+        run_channels(start_node, end_node, run_inputs, options, output, endpoints_are_guesses=guesses,
+                     numbering_from_atom_maps=atom_maps_given)
     except InputsError as exc:
         raise typer.BadParameter(str(exc))
     except ChannelSearchError as exc:

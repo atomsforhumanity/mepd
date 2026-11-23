@@ -5,7 +5,9 @@
 conformation. `connects` applies it to both ends of an IRC (or any two
 structures), in either direction. `same_transition_state` is the one answer
 to "is this the transition state already found": energies and interatomic
-distances, whatever the atom numbering, orientation or handedness.
+distances, whatever the atom numbering, orientation or handedness. `same_atoms_bonded`
+tells an identity reaction (the same species at both ends, other atoms
+bonded) from no reaction.
 
 Metal-ligand contacts. By default every bond counts, metal-ligand contacts
 included, so a ligand that binds, comes off, or binds through another atom
@@ -34,7 +36,7 @@ import numpy as np
 from mepd.nodes.node import StructureNode
 
 __all__ = ["same_molecule", "compare_structures", "Comparison", "connects", "Match",
-           "same_transition_state", "transition_state_fingerprint", "TransitionStateFingerprint"]
+           "same_atoms_bonded", "same_transition_state", "transition_state_fingerprint", "TransitionStateFingerprint"]
 
 # Unit conversions and the thresholds of `same_transition_state`, in one place.
 KCAL_MOL_PER_HARTREE = 627.5094740631
@@ -360,3 +362,25 @@ def same_transition_state(a, b, *, kcal_mol: float = SAME_TS_KCAL_MOL, angstrom:
     if fa.distances.size == 0:
         return True
     return float(np.abs(fa.distances - fb.distances).max()) < angstrom * BOHR_PER_ANGSTROM
+
+
+def same_atoms_bonded(a: StructureNode, b: StructureNode) -> bool:
+    """Whether the same pairs of atoms are bonded in two structures that
+    share one atom order (two ends of one path or IRC): atom i of `a` is atom
+    i of `b`. `same_molecule` ignores which atom is which, so it cannot tell
+    an identity reaction from no reaction: in Cl- + CH3Cl -> ClCH3 + Cl-, or a
+    degenerate rearrangement, both ends are one species but other atoms are
+    bonded, and this is False; for two conformers of one species it is True.
+
+    Raises ValueError when the two do not list the same elements in the same
+    order, or when either has no bond graph: the caller decides what that
+    means.
+
+    >>> identity_reaction = mepd.same_molecule(a, b) and not mepd.compare.same_atoms_bonded(a, b)
+    """
+    if list(a.structure.symbols) != list(b.structure.symbols):
+        raise ValueError("the two structures do not list the same elements in the same order")
+    graphs = [getattr(n, "graph", None) for n in (a, b)]
+    if graphs[0] is None or graphs[1] is None:
+        raise ValueError("a structure has no bond graph")
+    return {frozenset(e) for e in graphs[0].edges} == {frozenset(e) for e in graphs[1].edges}

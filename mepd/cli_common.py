@@ -190,9 +190,10 @@ def _check_endpoint_options(start: Optional[str], end: Optional[str], reaction: 
 
 def _reaction_endpoints(
     reaction: str, charge: Optional[int], multiplicity: Optional[int]
-) -> tuple[Structure, Structure]:
+) -> tuple[Structure, Structure, bool]:
     """Both endpoints of a --reaction SMILES, embedded with one shared atom
-    order (see mepd/reaction_smiles.py)."""
+    order (see mepd/reaction_smiles.py), and whether that order is from
+    atom-map numbers given in the SMILES."""
     from mepd.reaction_smiles import ReactionSmilesError, reaction_structures
 
     try:
@@ -207,7 +208,7 @@ def _reaction_endpoints(
                    f"endpoint RMSD, {pair.rmsd:.2f} A): {pair.mapped_smiles}")
     for note in pair.notes:
         _say(f"  {note}")
-    return start_structure, end_structure
+    return start_structure, end_structure, pair.source == "given"
 
 
 def _load_structure_from_smiles_or_xyz(
@@ -465,6 +466,18 @@ def _map_and_build_pair(start_structure: Structure, end_structure: Structure, pa
     return result.start, result.end
 
 
+def _is_identity_reaction(start_structure: Structure, end_structure: Structure) -> bool:
+    """Whether two structures in one atom order are the same species with other atoms bonded."""
+    from mepd.compare import same_atoms_bonded, same_molecule
+    from mepd.nodes.node import StructureNode
+
+    try:
+        a, b = StructureNode(structure=start_structure), StructureNode(structure=end_structure)
+        return bool(same_molecule(a, b)) and not same_atoms_bonded(a, b)
+    except Exception:   # not comparable (other elements or order, no bond graph): not known to be one
+        return False
+
+
 def _check_endpoint_atom_mapping(
     start_structure: Structure,
     end_structure: Structure,
@@ -473,6 +486,7 @@ def _check_endpoint_atom_mapping(
     *,
     debug_dump: bool = False,
     output: Optional[Path] = None,
+    numbering_from_atom_maps: bool = False,
 ) -> Structure:
     """Sanity-check --start/--end's atom correspondence via SLAPMapper's
     Weisfeiler-Lehman-like/sequential-LAP atom-to-atom mapping (Koda,
@@ -489,7 +503,19 @@ def _check_endpoint_atom_mapping(
     When `debug_dump` is set (and output is given), every candidate is
     additionally scored under all three selection metrics and dumped to
     `<output>/realign_debug/` -- see `_dump_atom_mapping_candidates`.
+
+    `numbering_from_atom_maps`: the caller took the shared numbering from
+    the atom-map numbers of a reaction SMILES. If it then describes an
+    identity reaction (both ends one species, other atoms bonded), it is
+    kept: SLAPMapper's cheapest mapping of such a pair maps the reactant
+    onto itself, which is no reaction. Not for --start/--end files: two
+    files of one molecule in different atom orders look the same, and there
+    the numbering is to be fixed.
     """
+    if numbering_from_atom_maps and _is_identity_reaction(start_structure, end_structure):
+        _say("Atom mapping: the reaction SMILES' atom-map numbers describe an identity reaction (the same "
+             "species on both sides, other atoms bonded); its numbering is kept.")
+        return end_structure
     if len(start_structure.symbols) != len(end_structure.symbols):
         _say(
             "Note: skipping the --start/--end atom-mapping sanity check "
@@ -1441,15 +1467,14 @@ def _irc_ends_same_species(irc_chain: Chain, engine) -> bool:
     False when they differ or cannot be compared. An identity reaction
     (Cl- + CH3Cl -> ClCH3 + Cl-, a degenerate rearrangement) has the same
     species at both ends but other atoms bonded: a reaction, so False."""
+    from mepd.compare import same_atoms_bonded
     from mepd.elementarystep import _comparison_preparer, _prepare_node_for_comparison
     from mepd.nodes.nodehelpers import _is_connectivity_identical
 
     try:
         prepare = _comparison_preparer(engine)
         a, b = (_prepare_node_for_comparison(n, prepare) for n in (irc_chain[0], irc_chain[-1]))
-        if getattr(a, "graph", None) is None or getattr(b, "graph", None) is None:
-            return False
-        if {frozenset(e) for e in a.graph.edges} != {frozenset(e) for e in b.graph.edges}:
+        if not same_atoms_bonded(a, b):   # raises without a bond graph: cannot be compared
             return False
         return bool(_is_connectivity_identical(a, b, verbose=False, collect_comparison=False))
     except Exception:

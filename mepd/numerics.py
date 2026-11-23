@@ -42,7 +42,9 @@ EPOCHS: dict[str, int] = {
     # mlp_model) whose model and package version are added to the string.
     "mlpgi": 1,
     "fsm_ts": 1,
-    "msmep": 1,
+    # 2: a piece whose two ends are one species with other atoms bonded (an identity reaction, a degenerate
+    # rearrangement) is searched; it was skipped as "identical endpoints".
+    "msmep": 2,
     # What `mepd channels` reports from its searches: which steps are channels, which transition states are
     # distinct, and the barriers it writes.
     # 1: transition states of one step are the same within 0.1 kcal/mol and 0.2 A
@@ -50,7 +52,9 @@ EPOCHS: dict[str, int] = {
     # are numbered lowest first.
     # 2: searches.json's barriers are measured from the run's barrier zero (the lowest of the start conformers
     # and of the IRC ends that are the start species), not from the lowest start conformer.
-    "channels": 2,
+    # 3: an identity reaction (start and end one species, other atoms bonded) is searched and its transition
+    # states are channels.
+    "channels": 3,
 }
 
 # A method's numbers also depend on the methods it uses (its fallbacks included).

@@ -21,6 +21,7 @@ import mepd.chainhelpers as ch
 from mepd.elementarystep import ElemStepResults
 from mepd.neb import NEB, NoneConvergedException
 from mepd.nodes.nodehelpers import is_identical
+from mepd.compare import same_atoms_bonded
 
 from mepd.TreeNode import TreeNode
 from mepd import search_control, tree_log
@@ -968,6 +969,9 @@ class MSMEP:
             return _empty_leaf(tree_node_index, status="attempted_elsewhere"), []
 
         identical_msg = "Endpoints are identical. Returning nothing"
+        # One species at both ends with other atoms bonded (an identity reaction, a degenerate
+        # rearrangement) is a reaction to search, not identical endpoints: both checks below also ask
+        # that the same atoms are bonded. Two conformers of one species have, and are skipped as before.
         if getattr(self.inputs.path_min_inputs, "skip_identical_graphs", True) and input_chain[0].has_molecular_graph:
             if not _get_verbose(self.inputs):
                 update_status(self._endpoint_connectivity_status(input_chain))
@@ -976,7 +980,7 @@ class MSMEP:
                 input_chain[-1],
                 verbose=_get_verbose(self.inputs),
                 disregard_stereochem=_disregard_stereochem(self.inputs),
-            ):
+            ) and same_atoms_bonded(input_chain[0], input_chain[-1]):
                 self._say(identical_msg)
                 return _empty_leaf(tree_node_index, status="identical_endpoints"), []
 
@@ -1013,6 +1017,8 @@ class MSMEP:
                 set_monitor_verdict("unresolved")
                 return leaf, []
 
+        # Without bond graphs (switched off, or a toy surface) geometry and energy alone decide, as before.
+        with_graphs = input_chain[0].has_molecular_graph and input_chain[-1].has_molecular_graph
         if is_identical(
             self=input_chain[0],
             other=input_chain[-1],
@@ -1020,7 +1026,7 @@ class MSMEP:
             kcal_mol_cutoff=self.inputs.chain_inputs.node_ene_thre,
             verbose=False,
             disregard_stereochem=_disregard_stereochem(self.inputs),
-        ):
+        ) and (not with_graphs or same_atoms_bonded(input_chain[0], input_chain[-1])):
             self._say(identical_msg)
             return _empty_leaf(tree_node_index, status="identical_endpoints"), []
 

@@ -561,6 +561,23 @@ def _minimize_conformer_pool(nodes: list, label: str, run_inputs: RunInputs) -> 
     return optimized
 
 
+_IDENTITY_REACTION_HOW_TO = (
+    "To search an identity reaction (the same species with other atoms bonded), give a --reaction with "
+    "atom-map numbers, or both ends in one atom order with --no-atom-mapping."
+)
+
+
+def _same_atoms_bonded(a, b) -> bool:
+    """`mepd.compare.same_atoms_bonded` for the classification: two structures that cannot be compared atom
+    by atom (other elements or order, no bond graph) are not known to differ, so True (no identity reaction)."""
+    from mepd.compare import same_atoms_bonded
+
+    try:
+        return same_atoms_bonded(a, b)
+    except ValueError:
+        return True
+
+
 def _register_route_class(known: list, node) -> int:
     """Greedily assign `node` to an existing connectivity class in `known`
     (a list of representative nodes so far), registering a new class if none
@@ -1045,11 +1062,20 @@ def _discover_channels(
     start_cls = _register_route_class(species, start_node)
     end_cls = _register_route_class(species, end_node)
     degenerate_pair = start_cls == end_cls
-    if degenerate_pair:
+    # An identity reaction: one species at both ends, other atoms bonded (Cl- + CH3Cl -> ClCH3 + Cl-).
+    # Its channels are the steps whose IRC ends are that species with other atoms bonded.
+    identity_pair = degenerate_pair and not _same_atoms_bonded(start_node, end_node)
+    if identity_pair:
+        _log(
+            "--start and --end are one species with other atoms bonded (an identity reaction): a step whose "
+            "IRC ends are that species with other atoms bonded is a channel; a step to another species is an "
+            "off-target exit channel."
+        )
+    elif degenerate_pair:
         _warn(
             "WARNING: --start and --end have identical connectivity; no "
             "channel can be defined for this pair, so every discovered step "
-            "is reported as an off-target exit channel."
+            "is reported as an off-target exit channel. " + _IDENTITY_REACTION_HOW_TO
         )
 
     edge_candidates: dict = {}
@@ -1098,9 +1124,11 @@ def _discover_channels(
                         start_irc_ends.append((float(node.energy), label, which))
                 except Exception:
                     pass   # an end without an energy cannot be the zero
-        if i == j:
+        if i == j and not (identity_pair and i == start_cls and not _same_atoms_bonded(irc_first, irc_last)):
             # IRC collapsed to the same minimum on both sides -- not a
-            # genuine two-minima step.
+            # genuine two-minima step. (A step of an identity reaction is
+            # kept: the same species, other atoms bonded. Its key below is
+            # the one-species set, which is the direct key of such a pair.)
             n_one_species += 1
             continue
         edge_candidates.setdefault(frozenset((i, j)), []).append(
@@ -1133,7 +1161,7 @@ def _discover_channels(
 
     graph = nx.Graph()
     graph.add_nodes_from(range(len(species)))
-    graph.add_edges_from(tuple(sorted(key)) for key in edge_steps)
+    graph.add_edges_from(tuple(sorted(key)) for key in edge_steps if len(key) == 2)
 
     # Every simple --start -> --end path; a 1-edge path is a direct channel,
     # anything longer is an alternate (multistep) channel.
@@ -1165,7 +1193,9 @@ def _discover_channels(
         shutil.rmtree(output / name, ignore_errors=True)
 
     direct_key = frozenset((start_cls, end_cls))
-    channel_clusters = [] if degenerate_pair else edge_steps.get(direct_key, [])
+    if identity_pair:
+        on_route_edges.add(direct_key)   # its steps are the channels, not off-target exits
+    channel_clusters = [] if degenerate_pair and not identity_pair else edge_steps.get(direct_key, [])
     for k, cluster in enumerate(channel_clusters):
         _write_classified_group(cluster, output / "channels", "channel", k)
 
@@ -1380,11 +1410,15 @@ def run_channels(
     output: Path,
     *,
     endpoints_are_guesses: bool = False,
+    numbering_from_atom_maps: bool = False,
 ) -> None:
     """Run a channel search between `start_node` and `end_node` (same atoms;
     their charge and multiplicity are the search's) with `run_inputs`, in the
     folder `output`. `endpoints_are_guesses`: they were embedded from SMILES,
     so (with `minimize_ends`) they are minimized before anything else.
+    `numbering_from_atom_maps`: their shared atom order is from the atom-map
+    numbers of a reaction SMILES, so an identity reaction it describes is
+    searched as given (`_check_endpoint_atom_mapping`).
     Raises InputsError for settings that cannot work and ChannelSearchError
     when the search cannot run to the end. `read_channels(output)` reads what
     it found. With `conformers_only`, returns the conformers and the pairs a
@@ -1492,7 +1526,7 @@ def run_channels(
     if region is None and not (atom_mapping and pair_from != "both"):
         realigned_end_structure = _check_endpoint_atom_mapping(
             start_node.structure, end_node.structure, atom_mapping, run_inputs,
-            debug_dump=debug_dump, output=output,
+            debug_dump=debug_dump, output=output, numbering_from_atom_maps=numbering_from_atom_maps,
         )
         if realigned_end_structure is not end_node.structure:
             end_node = StructureNode(structure=realigned_end_structure)
@@ -1960,7 +1994,14 @@ def run_channels(
             _log("No channel: every pair's legs run between species other than the start and end, and "
                        "--direct-only does not run those. Rerun without it to characterize them.")
             return
-        raise ChannelSearchError("No pairs completed successfully; nothing to build a network from.")
+        same_species = False
+        try:
+            same_species = bool(_connectivity_matches(start_node, end_node))
+        except Exception:
+            pass
+        raise ChannelSearchError(
+            "No pairs completed successfully; nothing to build a network from."
+            + (f" --start and --end are one species. {_IDENTITY_REACTION_HOW_TO}" if same_species else ""))
 
     # network.json is a by-product: TS optimization and classification read
     # the pair trees themselves, so a network that can't be built (e.g. no

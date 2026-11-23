@@ -654,7 +654,7 @@ def run(
     both_smiles_pair = reaction is None and start_is_smiles and end_is_smiles
 
     if reaction is not None:
-        start_structure, end_structure = _reaction_endpoints(reaction, charge, multiplicity)
+        start_structure, end_structure, _ = _reaction_endpoints(reaction, charge, multiplicity)
     elif both_smiles_pair:
         typer.echo(
             "--start/--end are both SMILES strings; computing a SLAPMapper "

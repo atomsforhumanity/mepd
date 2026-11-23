@@ -19,6 +19,19 @@ every heavy atom has one; otherwise SLAPMapper maps it, and hydrogens (and
 ties between mappings) go to the smallest endpoint RMSD. `--atom-mapping`
 still weighs the alternatives, as for any other input.
 
+**Identity reactions.** A pair whose start and end are the same species with
+other atoms bonded (Cl⁻ + CH₃Cl → ClCH₃ + Cl⁻, a degenerate rearrangement) is
+a reaction, and its transition states are reported in `channels/`. Which
+atoms change must be given, because no mapper can know it (the cheapest
+mapping of such a pair maps the reactant onto itself): either a `--reaction`
+whose atoms all carry map numbers, e.g.
+`--reaction "[Cl-:1].[CH3:2][Cl:3]>>[Cl:1][CH3:2].[Cl-:3]" --charge -1`, or
+`--start`/`--end` files in one atom order with `--no-atom-mapping`. For files
+with atom mapping on, the numbering is weighed against the mapper's as for
+any other pair: two files of one molecule in different atom orders are
+renumbered and end as identical endpoints with nothing to search, and the
+run then names the two forms above.
+
 The defaults are: `--atom-mapping` on, `--backend rdkit`, `--n-conformers 50`
 (at most 50 conformers per endpoint; 0 = no cap), `--n-embed 0` (automatic),
 `--max-pairs 0` (no cap), `--pairs-per-mechanism 3`, `--rmsd-cutoff 0.1` bohr.
@@ -426,6 +439,10 @@ paths*) when a missed channel would matter.
   - `alternate-channels/`: multistep routes;
   - `offtarget-exit-channels/`: steps from which the product is never
     reached.
+  An IRC whose two ends are one species with the same atoms bonded (a
+  conformer change) is no step. With other atoms bonded it is a step of an
+  identity reaction (`mepd.compare.same_atoms_bonded`): a channel when the
+  pair itself is that identity reaction, and not reported otherwise.
 - **What became of every leaf** is in `stats.json` under `yield`, for the
   whole output folder: `n_pairs`, `n_path_searches` (queued by this run),
   `n_path_searches_run` (pair folders with a finished search), `n_leaves`
