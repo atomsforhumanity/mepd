@@ -132,3 +132,13 @@ def test_cpu_pins_name_the_string_only_when_set(monkeypatch):
 def test_cpu_pins_of_an_environment():
     assert N.cpu_pins({}) == []
     assert N.cpu_pins({"MKL_CBWR": "COMPATIBLE", "OPENBLAS_CORETYPE": " "}) == ["env.MKL_CBWR=COMPATIBLE"]
+
+
+def test_channels_has_its_own_epoch_over_everything_it_runs():
+    """`mepd channels`: its searches, TS optimizations, IRCs, conformer minimizations and mapping; a path search
+    does not depend on how channels sorts its results."""
+    used = N.methods_of("channels")
+    assert {"channels", "msmep", "fsm_ts", "ts_search", "irc", "minimize", "frequencies", "interpolation",
+            "energies"} <= set(used)
+    assert "channels" not in N.methods_of("msmep")
+    assert f"channels={N.EPOCHS['channels']}" in N.numerics_epoch("channels", code=CLEAN)

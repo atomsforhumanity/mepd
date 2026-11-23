@@ -3,7 +3,9 @@
 `same_molecule` is mepd's one answer to "same species": the bond graph
 (heavy atoms, ignoring atom order) and, by default, stereochemistry, ignoring
 conformation. `connects` applies it to both ends of an IRC (or any two
-structures), in either direction.
+structures), in either direction. `same_transition_state` is the one answer
+to "is this the transition state already found": energies and interatomic
+distances, whatever the atom numbering, orientation or handedness.
 
 Metal-ligand contacts. By default every bond counts, metal-ligand contacts
 included, so a ligand that binds, comes off, or binds through another atom
@@ -25,11 +27,22 @@ elementary step.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
-from typing import Sequence
+from typing import Optional, Sequence
+
+import numpy as np
 
 from mepd.nodes.node import StructureNode
 
-__all__ = ["same_molecule", "compare_structures", "Comparison", "connects", "Match"]
+__all__ = ["same_molecule", "compare_structures", "Comparison", "connects", "Match",
+           "same_transition_state", "transition_state_fingerprint", "TransitionStateFingerprint"]
+
+# Unit conversions and the thresholds of `same_transition_state`, in one place.
+KCAL_MOL_PER_HARTREE = 627.5094740631
+BOHR_PER_ANGSTROM = 1.0 / 0.529177210903
+#: Two transition states are the same when their energies differ by less than this (kcal/mol) ...
+SAME_TS_KCAL_MOL = 0.1
+#: ... and every interatomic distance, sorted within its element pair, by less than this (Angstrom).
+SAME_TS_ANGSTROM = 0.2
 
 
 @dataclass(frozen=True)
@@ -291,3 +304,59 @@ def connects(path, start: StructureNode, end: StructureNode, *, stereo: bool = T
     if score(rev) > score(fwd):
         return Match(side(rev[0]), side(rev[1]), True, rev)
     return Match(side(fwd[0]), side(fwd[1]), False, fwd)
+
+
+@dataclass(frozen=True, eq=False)
+class TransitionStateFingerprint:
+    """What `same_transition_state` compares, computed once per structure
+    (`transition_state_fingerprint`)."""
+    #: the elements, sorted: two structures of other compositions are never the same
+    symbols: tuple
+    #: every interatomic distance (bohr), sorted within its element pair (all C-C, then all C-H, ...)
+    distances: np.ndarray
+    #: electronic energy (hartree); None when the structure carries none
+    energy: Optional[float]
+
+
+def transition_state_fingerprint(node) -> TransitionStateFingerprint:
+    """The fingerprint of a structure for `same_transition_state`: its energy
+    and its interatomic distances sorted within each element pair. The list
+    does not change when the structure is rotated, reflected or has atoms of
+    one element renumbered. Geometry in bohr, as everywhere in mepd."""
+    symbols = [str(s) for s in node.structure.symbols]
+    geometry = np.asarray(node.structure.geometry, dtype=float).reshape(len(symbols), 3)
+    i, j = np.triu_indices(len(symbols), 1)
+    distances = np.linalg.norm(geometry[i] - geometry[j], axis=1)
+    _, element = np.unique(symbols, return_inverse=True)
+    pair = np.minimum(element[i], element[j]) * (int(element.max(initial=0)) + 1) + np.maximum(element[i], element[j])
+    try:
+        energy = node.energy
+        energy = None if energy is None else float(energy)
+    except Exception:   # no energy computed for it
+        energy = None
+    return TransitionStateFingerprint(symbols=tuple(sorted(symbols)), distances=distances[np.lexsort((distances, pair))],
+                                      energy=energy)
+
+
+def same_transition_state(a, b, *, kcal_mol: float = SAME_TS_KCAL_MOL, angstrom: float = SAME_TS_ANGSTROM) -> bool:
+    """Whether two optimized transition states are the same saddle point: the
+    same elements, energies within `kcal_mol` of each other, and every
+    interatomic distance within `angstrom`, the distances sorted within each
+    element pair (`transition_state_fingerprint`). Atom numbering,
+    orientation and handedness do not matter, so the same transition state
+    reached with equivalent atoms relabelled, or as its mirror image, is the
+    same. `a` and `b` are structures (nodes) or their fingerprints, which a
+    caller comparing many computes once. When one of the two carries no
+    energy, only the distances are compared.
+
+    >>> mepd.compare.same_transition_state(ts_a, ts_b)
+    """
+    fa, fb = (x if isinstance(x, TransitionStateFingerprint) else transition_state_fingerprint(x) for x in (a, b))
+    if fa.symbols != fb.symbols:
+        return False
+    if fa.energy is not None and fb.energy is not None \
+            and abs(fa.energy - fb.energy) * KCAL_MOL_PER_HARTREE >= kcal_mol:
+        return False
+    if fa.distances.size == 0:
+        return True
+    return float(np.abs(fa.distances - fb.distances).max()) < angstrom * BOHR_PER_ANGSTROM

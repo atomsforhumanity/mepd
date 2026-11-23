@@ -43,6 +43,12 @@ EPOCHS: dict[str, int] = {
     "mlpgi": 1,
     "fsm_ts": 1,
     "msmep": 1,
+    # What `mepd channels` reports from its searches: which steps are channels, which transition states are
+    # distinct, and the barriers it writes.
+    # 1: transition states of one step are the same within 0.1 kcal/mol and 0.2 A
+    # (mepd.compare.same_transition_state), no longer within chain_inputs.node_ene_thre / node_rms_thre; classes
+    # are numbered lowest first.
+    "channels": 1,
 }
 
 # A method's numbers also depend on the methods it uses (its fallbacks included).
@@ -56,6 +62,10 @@ DEPENDS: dict[str, tuple[str, ...]] = {
     "mlpgi": ("energies", "interpolation", "minimize"), # the engine's surface or the final path on it; step check minimizes
     "fsm_ts": ("fneb", "ts_search", "minimize", "frequencies", "gsm", "neb"),   # GSM, then NEB, as fallbacks
     "msmep": ("neb", "fneb", "fsm_ts", "gsm", "minimize", "frequencies"),
+    # the path searches (msmep, whatever the path method), each leaf's TS optimization and IRC, the conformer
+    # pools (minimized), the pair mapping (interpolated paths scored with energies). Not a dependency of
+    # msmep: a path search does not change with how channels sorts its results.
+    "channels": ("msmep", "ts_search", "irc", "minimize", "frequencies", "interpolation", "energies"),
 }
 
 # Programs whose versions set numbers mepd reports, by the method that calls them (until the stack's store

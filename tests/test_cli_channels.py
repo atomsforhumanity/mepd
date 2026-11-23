@@ -518,13 +518,12 @@ def test_connectivity_matches_ignores_conformer_but_not_molecule():
 def test_cluster_by_ts_identity_separates_distinct_ts_geometries():
     import mepd.channel_search as cli_module
 
-    run_inputs = RunInputs()
     ts_a = _molecule_node("CCCC", seed=1)
     ts_a_again = ts_a.copy()  # identical structure and energy
     ts_b = _molecule_node("CC(C)C", seed=1)  # different graph -> different TS
 
     candidates = [(ts_a, None, "one"), (ts_a_again, None, "two"), (ts_b, None, "three")]
-    clusters = cli_module._cluster_by_ts_identity(candidates, run_inputs)
+    clusters = cli_module._cluster_by_ts_identity(candidates)
 
     assert len(clusters) == 2
     labels_by_cluster = [sorted(label for _, _, label in cluster) for cluster in clusters]
@@ -540,7 +539,6 @@ def test_cluster_by_ts_identity_merges_relabeled_and_mirrored_copies():
     import mepd.channel_search as cli_module
     from mepd.conformers import mirror_image
 
-    run_inputs = RunInputs()
     ts = _molecule_node("CCCC", seed=1)
     symbols = list(ts.structure.symbols)
     h = [i for i, sym in enumerate(symbols) if sym == "H"]
@@ -561,7 +559,6 @@ def test_cluster_by_ts_identity_merges_relabeled_and_mirrored_copies():
     clusters = cli_module._cluster_by_ts_identity(
         [(ts, None, "ts"), (relabeled, None, "relabeled"), (mirrored, None, "mirrored"),
          (higher, None, "higher")],
-        run_inputs,
     )
     labels = [sorted(label for _, _, label in cluster) for cluster in clusters]
     assert ["mirrored", "relabeled", "ts"] in labels
@@ -969,15 +966,16 @@ Cl 0.120904670208 -0.210012021501 2.341013186158
 def test_one_sn2_ts_found_twice_counts_once():
     """Cl- + CH3Br: the same TS from two pairs, turned over. Its two
     half-formed bonds confuse snap-RMSD's bond perception (5.2 bohr between
-    the copies), so two identical channels were reported."""
-    from mepd.cli_channels import _same_ts
+    the copies), so two identical channels were reported; interatomic
+    distances do not need the bonds."""
+    from mepd.compare import same_transition_state
 
     a, b = (StructureNode(structure=Structure.from_xyz(x, charge=-1)) for x in _SN2_TS)
     a._cached_energy, b._cached_energy = -3074.26051172718, -3074.26050793283
-    assert _same_ts(a, b, rmsd_cutoff=1.0, kcal_mol_cutoff=1.0)
+    assert same_transition_state(a, b)
     stretched = b.update_coords(np.asarray(b.coords) * np.array([1.0, 1.0, 1.15]))
     stretched._cached_energy = b._cached_energy
-    assert not _same_ts(a, stretched, rmsd_cutoff=1.0, kcal_mol_cutoff=1.0)
+    assert not same_transition_state(a, stretched)
 
 
 def test_a_smiles_embeds_to_the_same_geometry_whatever_ran_before():

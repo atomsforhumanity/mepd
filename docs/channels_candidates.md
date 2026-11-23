@@ -421,11 +421,19 @@ paths*) when a missed channel would matter.
   - `alternate-channels/`: multistep routes;
   - `offtarget-exit-channels/`: steps from which the product is never
     reached.
-- **The same TS found more than once** is merged when its energy agrees
-  within `node_ene_thre` (1 kcal/mol) and its snap-RMSD is below
-  `node_rms_thre` (1 bohr), also checked against its mirror image. If
-  snap-RMSD can't perceive the TS's half-formed bonds, the fallback is the
-  sorted interatomic-distance list (within 0.1 bohr).
+- **The same TS found more than once** is merged
+  (`mepd.compare.same_transition_state`): two TSs of one step are the same
+  when their energies agree within 0.1 kcal/mol and every interatomic
+  distance agrees within 0.2 Å, the distances sorted within each element
+  pair (all C–C, all C–H, ...). That list does not change with the atom
+  numbering, the orientation or the handedness, so a relabelled copy and a
+  mirror image are the same TS, and no bond perception is needed at the
+  half-formed bonds. A class is every TS joined to another of the class by
+  such a match, so the classes do not depend on the order of the searches.
+  Each class is written as its lowest member, and classes are numbered
+  lowest first: `channel_0` is the lowest TS of the pair, `step_<n>/ts.xyz`
+  the lowest of its step. The two numbers are fixed; `chain_inputs.node_ene_thre`
+  and `node_rms_thre` (for minima and path splitting) play no part.
 - Species are compared by **connectivity and stereochemistry**
   (`_connectivity_matches`), so cis/trans and E/Z isomers are different
   species. A TS from cis-3,4-dimethylcyclobutene to the (E,Z) diene is a

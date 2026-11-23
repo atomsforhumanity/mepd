@@ -828,16 +828,14 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
 
 
 def _merge_same_ts(items: list[dict]) -> list[dict]:
-    """One entry per TS: runs written before `_same_ts` saw through a
-    half-formed bond's ambiguous perception can hold one TS as two channels."""
-    from mepd.channel_search import _same_ts
-    from mepd.inputs import ChainInputs
+    """One entry per TS (`mepd.compare.same_transition_state`): runs written
+    before channels saw through a half-formed bond's ambiguous perception can
+    hold one TS as two channels."""
+    from mepd.compare import same_transition_state
 
-    cutoffs = ChainInputs()
     kept: list[dict] = []
     for item in items:
-        same = next((k for k in kept if _same_ts(item["ts"], k["ts"], cutoffs.node_rms_thre,
-                                                 cutoffs.node_ene_thre)), None)
+        same = next((k for k in kept if same_transition_state(item["ts"], k["ts"])), None)
         if same is None:
             kept.append(item)
             continue
@@ -853,8 +851,7 @@ def collect_ts_extended(ts_out: Path, channels_out: Path, charge: int, multiplic
     search's TSs among its channels (or noted on the channel it also found)
     and its path, all on one barrier floor (the lowest reactant energy
     either found)."""
-    from mepd.channel_search import _same_ts
-    from mepd.inputs import ChainInputs
+    from mepd.compare import same_transition_state
 
     def read(hint=None):
         ts_x, ch_x = {}, {}
@@ -884,15 +881,13 @@ def collect_ts_extended(ts_out: Path, channels_out: Path, charge: int, multiplic
             ch["groups"].insert(len(ch["groups"]) if at is None else at, groups[kind])
         groups[kind]["entries"] += entries
 
-    cutoffs = ChainInputs()
     channel_nodes = list(zip(groups.get("channel", {}).get("entries", []), ch_x.get("channels", [])))
     route = ts_x.get("route") or {"items": [], "n_steps": 0}
     on_route = [i for i in route["items"] if i["on_route"]]
     direct, steps, other = [], [], []
     for info in route["items"]:
         label = info["label"]
-        same = next((e for e, c in channel_nodes if _same_ts(info["ts"], c["ts"], cutoffs.node_rms_thre,
-                                                              cutoffs.node_ene_thre)), None)
+        same = next((e for e, c in channel_nodes if same_transition_state(info["ts"], c["ts"])), None)
         if info["on_route"] and same is not None:
             same["note"] += f"{' · ' if same['note'] else ''}also the first search's TS"
             continue

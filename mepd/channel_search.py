@@ -572,71 +572,52 @@ def _register_route_class(known: list, node) -> int:
     return len(known) - 1
 
 
-_TS_FINGERPRINT_TOL_BOHR = 0.1
+def _cluster_by_ts_identity(candidates: list[tuple]) -> list[list[tuple]]:
+    """Sort `(ts_node, irc_chain, label)` candidates into classes of the same
+    transition state: the connected groups under
+    `mepd.compare.same_transition_state` (two candidates are in one class
+    when a chain of same-transition-state pairs joins them), so the classes
+    do not depend on the order of the candidates. Classes come lowest
+    energy first; within a class the candidates keep their order."""
+    from mepd.compare import (
+        KCAL_MOL_PER_HARTREE, SAME_TS_KCAL_MOL, same_transition_state, transition_state_fingerprint,
+    )
 
+    prints = [transition_state_fingerprint(candidate[0]) for candidate in candidates]
+    parent = list(range(len(candidates)))
 
-def _same_ts(a, b, rmsd_cutoff: float, kcal_mol_cutoff: float) -> bool:
-    """Whether two optimized TSs are the same saddle point.
+    def find(k: int) -> int:
+        while parent[k] != k:
+            parent[k] = parent[parent[k]]
+            k = parent[k]
+        return k
 
-    Unlike `is_identical` (index-wise Kabsch fit, plus a perceived-graph
-    check), this must see through atom relabeling: every conformer pair gets
-    its own --atom-mapping reindexing, so the same TS reached from two pairs
-    routinely comes back with equivalent atoms (e.g. a methylene's two H)
-    swapped, and mirror-image pairs return its mirror image. So: energies
-    within `kcal_mol_cutoff`, then snap-RMSD (permutation-aware) to b or its
-    mirror image under `rmsd_cutoff`. snap-RMSD perceives connectivity from
-    geometry, which is ambiguous at a saddle point's half-formed bonds (it
-    can fail, or align badly: an SN2 TS against its own copy came back at
-    5.2 bohr), so the sorted interatomic-distance list, itself invariant to
-    permutation, rotation and reflection, is checked first: matching
-    distances are the same TS whatever snap-RMSD says."""
-    import numpy as np
+    def join(i: int, j: int) -> None:
+        if find(i) != find(j) and same_transition_state(prints[i], prints[j]):
+            parent[find(j)] = find(i)
 
-    from mepd._qcinf_compat import snap_rmsd
-    from mepd.conformers import mirror_image
-
-    try:
-        if abs(a.energy - b.energy) * 627.5 >= kcal_mol_cutoff:
-            return False
-    except Exception:
-        pass
-
-    def _fingerprint(node):
-        g = np.asarray(node.structure.geometry, dtype=float)
-        d = np.linalg.norm(g[:, None, :] - g[None, :, :], axis=-1)
-        return np.sort(d[np.triu_indices(len(g), 1)])
-
-    if sorted(a.structure.symbols) == sorted(b.structure.symbols) and \
-            float(np.abs(_fingerprint(a) - _fingerprint(b)).max()) < _TS_FINGERPRINT_TOL_BOHR:
-        return True
-    try:
-        return min(
-            snap_rmsd(a.structure, b.structure),
-            snap_rmsd(a.structure, mirror_image(b.structure)),
-        ) < rmsd_cutoff
-    except Exception:
-        return False
-
-
-def _cluster_by_ts_identity(candidates: list[tuple], run_inputs: RunInputs) -> list[list[tuple]]:
-    """Greedily cluster `(ts_node, irc_chain, label)` candidates into classes
-    of the same TS (`_same_ts`, with the cutoffs `NetworkBuilder` uses for
-    "are these the same structure": node_rms_thre bohr, node_ene_thre
-    kcal/mol)."""
-    clusters: list[list[tuple]] = []
-    for candidate in candidates:
-        ts_node = candidate[0]
-        for cluster in clusters:
-            if _same_ts(
-                ts_node, cluster[0][0],
-                rmsd_cutoff=run_inputs.chain_inputs.node_rms_thre,
-                kcal_mol_cutoff=run_inputs.chain_inputs.node_ene_thre,
-            ):
-                cluster.append(candidate)
-                break
-        else:
-            clusters.append([candidate])
-    return clusters
+    # By energy, so that a candidate is only compared with those within the energy threshold above it.
+    order = sorted((k for k in range(len(candidates)) if prints[k].energy is not None), key=lambda k: prints[k].energy)
+    for a, i in enumerate(order):
+        for j in order[a + 1:]:
+            if (prints[j].energy - prints[i].energy) * KCAL_MOL_PER_HARTREE >= SAME_TS_KCAL_MOL:
+                break   # every later one is further up still
+            join(i, j)
+    # A candidate without an energy is compared with every other, by distances only.
+    bare = [k for k in range(len(candidates)) if prints[k].energy is None]
+    n_without_energy = 0
+    for a, i in enumerate(bare):
+        for j in order + bare[a + 1:]:
+            n_without_energy += 1
+            join(j, i)
+    order += bare
+    if n_without_energy:
+        _warn(f"{n_without_energy} comparison(s) of transition states ran without an energy for one of the two "
+              "(by interatomic distances only).")
+    classes: dict = {}
+    for k in order:   # lowest first, so classes are ranked by their lowest member
+        classes.setdefault(find(k), []).append(k)
+    return [[candidates[k] for k in sorted(members)] for members in classes.values()]
 
 
 def _load_ts_and_irc_from_disk(
@@ -721,11 +702,15 @@ def _species_label(node) -> str:
 
 
 def _cluster_ts_energy(cluster: list) -> float:
-    """Energy of a TS class, for ranking distinct classes of the same step."""
-    try:
-        return cluster[0][0].energy
-    except Exception:
-        return float("inf")
+    """Energy of a TS class, for ranking distinct classes of the same step:
+    that of its lowest member, the one `_write_classified_group` writes."""
+    energies = []
+    for candidate in cluster:
+        try:
+            energies.append(float(candidate[0].energy))
+        except Exception:
+            pass
+    return min(energies, default=float("inf"))
 
 
 def _write_multistep_group(
@@ -1054,7 +1039,7 @@ def _discover_channels(
     # One graph edge per pair of species; each edge carries the distinct TS
     # classes found for that step.
     edge_steps: dict = {
-        key: _cluster_by_ts_identity(cands, run_inputs)
+        key: _cluster_by_ts_identity(cands)
         for key, cands in edge_candidates.items()
     }
     species_labels = [_species_label(node) for node in species]
