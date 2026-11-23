@@ -16,12 +16,15 @@ class WrongStationaryPointError(ConvergenceError):
     """An optimization converged, but its frequencies say it is not the kind
     of stationary point asked for: a TS search that did not end with exactly
     one imaginary mode, or a minimization that ended on a saddle. The
-    frequencies (`mepd.Frequencies`) are on the exception and on `structure`."""
+    frequencies (`mepd.Frequencies`) are on the exception and on `structure`;
+    `saddle_escapes`: how many displacements along the imaginary mode a
+    minimization tried before it gave up (None: not a minimization)."""
 
-    def __init__(self, message: str, *, structure=None, frequencies=None):
+    def __init__(self, message: str, *, structure=None, frequencies=None, saddle_escapes: int | None = None):
         super().__init__(message)
         self.structure = structure
         self.frequencies = frequencies
+        self.saddle_escapes = saddle_escapes
 
 
 class InputsError(ValueError):

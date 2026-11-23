@@ -653,10 +653,13 @@ def _load_ts_and_irc_from_disk(
     ts_node = ts_chain[0]
 
     irc_path = ts_dir / ("irc.xyz" if label == "ts" else f"{label}_irc.xyz")
-    irc_chain = None
+    irc_chain, end_checks = None, None
     if irc_path.exists():
+        from mepd.cli_common import read_irc_end_checks
+
         irc_chain = Chain.from_xyz(irc_path, ChainInputs(), charge=charge, spinmult=multiplicity)
-    return TsIrcResult(ts_node=ts_node, irc_chain=irc_chain)
+        end_checks = read_irc_end_checks(ts_dir, label)
+    return TsIrcResult(ts_node=ts_node, irc_chain=irc_chain, irc_end_checks=end_checks)
 
 
 def _write_classified_group(
@@ -665,6 +668,7 @@ def _write_classified_group(
     prefix: str,
     index: int,
     extra_info: Optional[str] = None,
+    ts_dir: Optional[Path] = None,
 ) -> None:
     from mepd.inputs import ChainInputs
 
@@ -677,11 +681,20 @@ def _write_classified_group(
         except Exception:
             return float("inf")
 
-    ts_node, irc_chain, _ = min(candidates, key=_ts_energy)
+    ts_node, irc_chain, written_label = min(candidates, key=_ts_energy)
     Chain.model_validate(
         {"nodes": [ts_node], "parameters": ChainInputs()}
     ).write_to_disk(group_dir / "ts.xyz")
     irc_chain.write_to_disk(group_dir / "irc.xyz")
+    # The frequency check of this IRC's ends, as written beside it in ts/ (`Step.irc_end_soft` reads it):
+    # a step whose IRC was kept with a marked end says so here too.
+    import shutil
+
+    from mepd.cli_common import irc_ends_path
+
+    (group_dir / "irc_ends.json").unlink(missing_ok=True)
+    if ts_dir is not None and irc_ends_path(ts_dir, written_label).exists():
+        shutil.copyfile(irc_ends_path(ts_dir, written_label), group_dir / "irc_ends.json")
 
     lines = [extra_info] if extra_info else []
     lines.extend(label for _, _, label in candidates)
@@ -737,6 +750,7 @@ def _write_multistep_group(
     species_path: list,
     step_clusters: list,
     species_labels: list,
+    ts_dir: Optional[Path] = None,
 ) -> None:
     """Write one multistep route -- an *alternate channel* -- as a `path.txt`
     naming the species it walks through plus one `step_<n>/` folder per
@@ -762,7 +776,7 @@ def _write_multistep_group(
             f"connects: {species_labels[species_path[n]]} "
             f"<-> {species_labels[species_path[n + 1]]}"
         )
-        _write_classified_group(ranked[0], group_dir, "step", n, extra_info=extra_info)
+        _write_classified_group(ranked[0], group_dir, "step", n, extra_info=extra_info, ts_dir=ts_dir)
         if len(ranked) > 1:
             lines.append(
                 f"  step_{n}: {len(ranked) - 1} further distinct TS class(es) "
@@ -771,9 +785,22 @@ def _write_multistep_group(
         for m, alternate in enumerate(ranked[1:]):
             _write_classified_group(
                 alternate, group_dir / f"step_{n}", "alternate_ts", m,
-                extra_info=extra_info,
+                extra_info=extra_info, ts_dir=ts_dir,
             )
     (group_dir / "path.txt").write_text("\n".join(lines) + "\n")
+
+
+def _count_irc_soft_ends(ts_dir: Path) -> int:
+    """IRCs in `ts_dir` that were kept with at least one end marked "soft_mode" (<label>_irc_ends.json)."""
+    from mepd.cli_common import read_irc_end_checks
+    from mepd.irc_ends import any_soft
+
+    n = 0
+    for fp in sorted(Path(ts_dir).glob("*_irc_ends.json")):
+        label = fp.name[: -len("_irc_ends.json")]
+        if (fp.parent / f"{label}_irc.xyz").exists() and any_soft(read_irc_end_checks(fp.parent, label)):
+            n += 1
+    return n
 
 
 def _ts_opt_failed_path(ts_dir: Path, label: str) -> Path:
@@ -932,6 +959,11 @@ class _SearchTable:
             return {**entry, "status": "irc_failed" if failed else "irc_pending", "ts": f"ts/{label}.xyz"}
         result = _load_ts_and_irc_from_disk(ts_dir, label, self.q, self.m)
         entry.update(status="verified", ts=f"ts/{label}.xyz", irc=f"ts/{label}_irc.xyz")
+        if result.irc_end_checks:
+            # the frequency check of the IRC file's first and last structure ("soft_mode": kept with a small
+            # leftover imaginary mode, not a verified minimum)
+            entry["irc_end_checks"] = {side: {"status": c.status, "lowest_frequency_cm1": c.lowest_frequency_cm1}
+                                       for side, c in zip(("first", "last"), result.irc_end_checks)}
         try:
             entry["ts_energy_hartree"] = float(result.ts_node.energy)
             if self.floor is not None:
@@ -1197,13 +1229,13 @@ def _discover_channels(
         on_route_edges.add(direct_key)   # its steps are the channels, not off-target exits
     channel_clusters = [] if degenerate_pair and not identity_pair else edge_steps.get(direct_key, [])
     for k, cluster in enumerate(channel_clusters):
-        _write_classified_group(cluster, output / "channels", "channel", k)
+        _write_classified_group(cluster, output / "channels", "channel", k, ts_dir=ts_dir)
 
     alt_dir = output / "alternate-channels"
     for k, (path, keys) in enumerate(multistep_routes):
         _write_multistep_group(
             alt_dir, "alternate_channel", k, path,
-            [edge_steps[key] for key in keys], species_labels,
+            [edge_steps[key] for key in keys], species_labels, ts_dir=ts_dir,
         )
 
     offtarget_dir = output / "offtarget-exit-channels"
@@ -1215,7 +1247,7 @@ def _discover_channels(
         for cluster in edge_steps[key]:
             _write_classified_group(
                 cluster, offtarget_dir, "offtarget_exit_channel", n_offtarget,
-                extra_info=f"connects: {species_labels[i]} <-> {species_labels[j]}",
+                extra_info=f"connects: {species_labels[i]} <-> {species_labels[j]}", ts_dir=ts_dir,
             )
             n_offtarget += 1
 
@@ -2042,6 +2074,7 @@ def run_channels(
     if mismatch_warnings:
         stats["endpoint_mismatch_warnings"] = mismatch_warnings
     stats["ts_discovery_seconds"] = round(time.perf_counter() - t0, 3)
+    stats["n_irc_soft_ends"] = _count_irc_soft_ends(output / "ts")
     write_table(finished=True)
     _write_stats()
 
@@ -2058,6 +2091,9 @@ class Step:
     folder: Path
     connects: str = ""
     alternatives: list = field(default_factory=list)
+    #: True when the step's IRC was kept with an end that has a small leftover imaginary mode (not a verified
+    #: minimum; `irc.end_checks` has both ends), False when both ends passed, None for a run without the record.
+    irc_end_soft: Optional[bool] = None
 
 
 @dataclass
@@ -2124,14 +2160,19 @@ def _read_xyz_chain(fp: Path, charge: int, multiplicity: int):
 def _read_step(folder: Path, charge: int, multiplicity: int) -> Step:
     from mepd.compute import IRCResult
 
+    from mepd.cli_common import read_irc_end_checks
+    from mepd.irc_ends import any_soft
+
     ts = _read_xyz_chain(folder / "ts.xyz", charge, multiplicity)[0]
     irc_fp = folder / "irc.xyz"
-    irc = IRCResult(path=_read_xyz_chain(irc_fp, charge, multiplicity)) if irc_fp.exists() else None
+    checks = read_irc_end_checks(folder, "ts") if irc_fp.exists() else None    # <folder>/irc_ends.json
+    irc = IRCResult(path=_read_xyz_chain(irc_fp, charge, multiplicity), end_checks=checks) if irc_fp.exists() else None
     members = (folder / "members.txt").read_text().splitlines() if (folder / "members.txt").exists() else []
     connects = members[0].removeprefix("connects: ") if members and members[0].startswith("connects: ") else ""
     alternatives = [_read_step(d, charge, multiplicity)
                     for d in sorted(folder.glob("alternate_ts_*"), key=lambda d: int(d.name.rsplit("_", 1)[1]))]
-    return Step(ts=ts, irc=irc, folder=folder, connects=connects, alternatives=alternatives)
+    return Step(ts=ts, irc=irc, folder=folder, connects=connects, alternatives=alternatives,
+                irc_end_soft=any_soft(checks))
 
 
 def _numbered(folder: Path, prefix: str) -> list[Path]:

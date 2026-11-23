@@ -199,7 +199,7 @@ def minimize(structure: StructureNode, engine, *, check_frequencies: bool = True
         f"Minimization ended on a saddle point ({freqs.n_imaginary(imaginary_cutoff_cm)} imaginary modes below "
         f"-{imaginary_cutoff_cm:g} cm^-1; lowest {', '.join(f'{x:.0f}' for x in freqs.lowest())} cm^-1), "
         f"also after {escape_saddles} displacement(s) along the imaginary mode.", structure=current,
-        frequencies=freqs)
+        frequencies=freqs, saddle_escapes=attempt)
 
 
 def find_ts(guess: StructureNode, engine, *, check_frequencies: bool = True,
@@ -258,9 +258,14 @@ class IRCResult:
     """An intrinsic reaction coordinate: `path` (a Chain from one minimum
     through the TS to the other); `ends` its two end structures. With
     minimized ends (the default of `mepd.irc`), `path` runs from the first
-    minimum, through the IRC, to the second, and `irc_path` is the IRC alone."""
+    minimum, through the IRC, to the second, and `irc_path` is the IRC alone.
+    `end_checks`: what the frequency check of each end found (two
+    `mepd.irc_ends.EndCheck`, for `path`'s first and last structure): an end
+    with status "soft_mode" kept a small imaginary mode and is not a
+    verified minimum."""
     path: Any
     irc_path: Any = None
+    end_checks: Any = None
 
     @property
     def ends(self) -> tuple[StructureNode, StructureNode]:
@@ -283,7 +288,19 @@ def irc(ts: StructureNode, engine, *, minimize_ends: bool = True, end_keywords: 
     another species. Raises ConvergenceError if the IRC fails or an end cannot
     be minimized. `mepd.connects(result, reactant, product)` checks where it
     leads.
+
+    An end that, after the minimization's displacements, still has a small
+    imaginary mode (between -10 and -35 cm^-1: `mepd.irc_ends`; noise of the
+    Hessian along a very soft motion of a loose complex, in every case
+    looked at) does not fail the IRC: the structure the minimization stopped
+    on is the end, and `result.end_checks` marks it ("soft_mode", with its
+    lowest frequency). An end with a larger imaginary mode, or whose
+    minimization did not converge, raises ConvergenceError as before; the
+    exception carries both ends' checks (`.end_checks`).
     """
+    from mepd.errors import WrongStationaryPointError
+    from mepd.irc_ends import classify_irc_end
+
     fn = getattr(engine, "compute_irc_chain", None)
     try:
         if callable(fn):
@@ -299,17 +316,36 @@ def irc(ts: StructureNode, engine, *, minimize_ends: bool = True, end_keywords: 
     if chain is None or len(chain.nodes) < 2:
         raise ConvergenceError("IRC returned no path.")
     if not minimize_ends:
-        return IRCResult(path=chain, irc_path=chain)
-    ends = []
-    for side, end in (("first", chain.nodes[0]), ("last", chain.nodes[-1])):
+        return IRCResult(path=chain, irc_path=chain, end_checks=(classify_irc_end(None), classify_irc_end(None)))
+    keywords_ = dict(end_keywords or {})
+    cutoff = float(keywords_.get("imaginary_cutoff_cm", IMAGINARY_CUTOFF_CM))
+    ends, checks, failure = [], [], None
+    for side, end in (("first", chain.nodes[0]), ("last", chain.nodes[-1])):   # both, so a failure reports both
         try:
-            ends.append(minimize(end, engine, **(end_keywords or {})))
+            node = minimize(end, engine, **keywords_)
+            freqs = getattr(node, "frequencies", None)   # None: the check was switched off
+            check = classify_irc_end(None if freqs is None else freqs.wavenumbers_cm, cutoff=cutoff,
+                                     escapes_tried=getattr(node, "saddle_escapes", None))
+        except WrongStationaryPointError as exc:
+            node, freqs = exc.structure, exc.frequencies
+            check = classify_irc_end(None if freqs is None else freqs.wavenumbers_cm, cutoff=cutoff,
+                                     escapes_tried=exc.saddle_escapes)
+            if node is None or check.status != "soft_mode":
+                failure = failure or (side, exc)
         except ConvergenceError as exc:
-            raise ConvergenceError(f"IRC done, but its {side} end could not be minimized: {exc}") from exc
+            node, check = None, classify_irc_end(None, minimized=False, cutoff=cutoff)
+            failure = failure or (side, exc)
+        ends.append(node)
+        checks.append(check)
+    if failure is not None:
+        side, exc = failure
+        error = ConvergenceError(f"IRC done, but its {side} end could not be minimized: {exc}")
+        error.end_checks = tuple(checks)
+        raise error from exc
     from mepd.chain import Chain
 
     path = Chain.model_validate({"nodes": [ends[0], *chain.nodes, ends[1]], "parameters": chain.parameters})
-    return IRCResult(path=path, irc_path=chain)
+    return IRCResult(path=path, irc_path=chain, end_checks=tuple(checks))
 
 
 def interpolate(start: StructureNode, end: StructureNode, *, nimages: int = 15, **options: Any):

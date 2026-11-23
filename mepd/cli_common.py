@@ -1328,6 +1328,26 @@ class TsIrcResult:
     # Why the TS may not be this reaction's (its mode, its IRC ends); also in
     # <label>_check_failed.txt beside it.
     problems: list = field(default_factory=list)
+    # What the frequency check of the IRC's two ends found (mepd.irc_ends.EndCheck, first and last of
+    # irc_chain); also in <label>_irc_ends.json beside the IRC. None: no record (a run from before it).
+    irc_end_checks: Optional[tuple] = None
+
+
+def irc_ends_path(output: Path, label: str) -> Path:
+    """<label>_irc_ends.json beside <label>_irc.xyz (irc_ends.json for the label "ts")."""
+    return Path(output) / ("irc_ends.json" if label == "ts" else f"{label}_irc_ends.json")
+
+
+def read_irc_end_checks(output: Path, label: str) -> Optional[tuple]:
+    """The two EndChecks written beside an IRC, or None (no file, or unreadable)."""
+    import json
+
+    from mepd.irc_ends import end_checks_from_dict
+
+    try:
+        return end_checks_from_dict(json.loads(irc_ends_path(output, label).read_text()))
+    except Exception:
+        return None
 
 
 def _optimize_ts_and_irc(
@@ -1416,24 +1436,44 @@ def _optimize_ts_and_irc(
     # Beside the TS: why its IRC failed, so a result can say so (rather
     # than "no IRC was run").
     failed_fp = output / ("irc_failed.txt" if label == "ts" else f"{label}_irc_failed.txt")
+    import json
+
+    from mepd.irc_ends import end_checks_to_dict
+
+    ends_fp = irc_ends_path(output, label)
     try:
-        irc_chain = (irc(ts_node, engine, echo=typer.echo, minimize_ends=False) if frozen
-                     else irc(ts_node, engine)).path
+        irc_result = (irc(ts_node, engine, echo=typer.echo, minimize_ends=False) if frozen
+                      else irc(ts_node, engine))
+        irc_chain = irc_result.path
     except Exception as exc:
         cause = exc.__cause__ or exc
         _warn(f"IRC computation failed ({label}; {type(cause).__name__}: {cause}); TS structure was still written.")
-        failed_fp.write_text(f"{type(cause).__name__}: {cause}\n{IRC_FAILED_EPOCH_PREFIX}{_irc_epoch()}\n")
+        failed_checks = getattr(exc, "end_checks", None)   # the ends were the reason: what each one's check found
+        failed_fp.write_text(f"{type(cause).__name__}: {cause}\n{IRC_FAILED_EPOCH_PREFIX}{_irc_epoch()}\n" + (
+            f"irc ends: {json.dumps(end_checks_to_dict(failed_checks))}\n" if failed_checks else ""))
+        ends_fp.unlink(missing_ok=True)
         return _report(TsIrcResult(ts_node=ts_node))
 
     failed_fp.unlink(missing_ok=True)
     irc_path = output / ("irc.xyz" if label == "ts" else f"{label}_irc.xyz")
     irc_chain.write_to_disk(irc_path)
     _say(f"Wrote IRC path to {irc_path}")
+    # Beside the IRC, for clean ends too: a reader can tell "both ends are minima" from "a run from before this record".
+    checks = getattr(irc_result, "end_checks", None)
+    if checks:
+        ends_fp.write_text(json.dumps(end_checks_to_dict(checks), indent=1) + "\n")
+        for side, check in zip(("first", "last"), checks):
+            if check.status == "soft_mode":
+                _warn(f"{label}: the IRC's {side} end keeps a small imaginary mode "
+                      f"({check.lowest_frequency_cm1:.0f} cm^-1) after minimization; the IRC is kept and "
+                      f"that end is marked in {ends_fp.name}.")
+    else:
+        ends_fp.unlink(missing_ok=True)
     same = _irc_ends_same_species(irc_chain, engine)
     if same:
         problems.append("both IRC ends are the same species, so this TS joins no two species: a saddle of "
                         "another motion (a conformer change, a side chain or the environment), not a reaction")
-    return _report(TsIrcResult(ts_node=ts_node, irc_chain=irc_chain))
+    return _report(TsIrcResult(ts_node=ts_node, irc_chain=irc_chain, irc_end_checks=checks or None))
 
 
 #: Second line of <label>_irc_failed.txt: the numerics the IRC failed under (first line: why).

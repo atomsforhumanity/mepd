@@ -413,7 +413,8 @@ paths*) when a missed channel would matter.
     (electronic; above the lowest start conformer while the run goes, and
     above the run's barrier zero of section 10, `barrier_zero_hartree`,
     once it has classified: entries written earlier are corrected then), `joins_start_and_end`,
-    `irc_ends` (SMILES), `bonds_broken` and `bonds_formed` between the IRC
+    `irc_ends` (SMILES), `irc_end_checks` (`first` and `last` of the IRC file: `status` and
+    `lowest_frequency_cm1`, see *IRC ends* below), `bonds_broken` and `bonds_formed` between the IRC
     ends (atom indices), the `molecules` those bonds touch with `returned`,
     `mechanism_found` (the step-6 key of the IRC ends) and
     `is_searched_mechanism`; once the run has classified, `channel` (its
@@ -437,6 +438,27 @@ paths*) when a missed channel would matter.
   shared machine, start it under `taskset -c` (or in a container limited to
   k CPUs).
 - A pair whose root NEB fails is skipped instead of stopping the run.
+- **IRC ends.** Each end of an IRC is minimized and its frequencies are checked; an end with an imaginary
+  mode is displaced along it and minimized again, up to three times (`mepd.minimize`). What the check found
+  is recorded per end (`mepd.irc_ends.EndCheck`: `status`, `lowest_frequency_cm1`, `n_imaginary`, the two
+  limits, `escapes_tried`):
+  - `minimum`: no mode below -10 cm⁻¹.
+  - `soft_mode`: the lowest mode is still between -10 and -35 cm⁻¹. The IRC is **kept** and that end is
+    marked: it is the structure the minimization stopped on, not a verified minimum. In the 314 recorded
+    cases these were loose complexes of 2-4 molecules whose Hessian is noisy along the molecules' relative
+    motion; 267 of the 268 recomputed with an analytic Hessian were clean minima. Before, such an IRC was
+    thrown away and its TS counted as failed.
+  - `not_minimum` (a mode below -35 cm⁻¹) and `unminimized` (the minimization did not converge): the IRC
+    fails as before; `ts/<label>_irc_failed.txt` gives the reason and, on a further line (`irc ends: ...`),
+    both ends' checks.
+  - `not_checked`: the ends were not minimized (QM/MM).
+
+  Where to read it: `ts/<label>_irc_ends.json` beside `ts/<label>_irc.xyz` (`first` and `last`, the IRC
+  file's first and last structure; written for clean ends too, so a missing file means a run from before the
+  record); `irc_ends.json` in each classified step's folder (`channel_<k>/`, `step_<n>/`, ...), which
+  `mepd.read_channels` gives as `step.irc_end_soft` (true, false, or None without the record) and
+  `step.irc.end_checks`; `irc_end_checks` per transition state in `searches.json`; and `n_irc_soft_ends` in
+  `stats.json` (IRCs kept with a marked end). In Python, `mepd.irc(...).end_checks`.
 - Every leaf is TS-optimized and followed by an IRC, also in parallel. A
   TS's classification comes from the **connectivity of its IRC endpoints,
   not from the mapping that seeded it**:

@@ -33,7 +33,9 @@ EPOCHS: dict[str, int] = {
     "interpolation": 1,
     "minimize": 1,
     "ts_search": 1,
-    "irc": 1,
+    # 2: an IRC whose minimized end keeps a small imaginary mode (down to -35 cm^-1, mepd.irc_ends) is returned
+    #    with that end marked instead of failing: more IRCs succeed.
+    "irc": 2,
     # 2: 9eda03d, tangent without rigid motion; axtb's SCF failures caught.
     "neb": 2,
     "fneb": 1,
