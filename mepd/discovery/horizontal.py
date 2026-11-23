@@ -284,9 +284,15 @@ class HorizontalConnector:
         return ts, label, self._ts_correction(ts, label, (a, b))
 
     def _piece(self, chain, index: int, depth: int, cut=None):
+        from mepd import splitter
         from mepd.msmep import _parallel_recursive_step_worker
 
         inputs = self.job_inputs
+        if splitter.enabled(inputs):
+            from mepd.errors import InputsError
+
+            raise InputsError('The explorer does not run step_verdict = "irc" yet (its pieces are searched one by '
+                              'one, outside the recursive path search); use step_verdict = "band" in its profile.')
         floor = getattr(inputs.path_min_inputs, "network_floor_hartree", None)
         if cut is not None and floor is not None:
             # a subsystem's piece: the floor on its energy scale (a whole energy is the subsystem's + env)

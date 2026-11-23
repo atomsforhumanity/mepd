@@ -1,0 +1,80 @@
+# The IRC-driven path search (`step_verdict = "irc"`)
+
+An option of the recursive path search (`mepd run --recursive`, `mepd channels`). It is off by default.
+
+```toml
+path_min_method = "FSM-TS"
+
+[path_min_inputs]
+step_verdict = "irc"      # "band" (the default): the path method's own check decides, as before
+```
+
+## What it does
+
+A recursive search works piece by piece: a pair of structures is searched, and if the path between them is not
+one elementary step it is split and the pieces are searched in turn. With `step_verdict = "band"` the path
+method decides whether a piece is one step (FSM-TS: its transition state and a pseudo-IRC, then GSM when that
+fails). With `"irc"` every piece is one *step* (`mepd.irc_step.run_step`):
+
+1. a string is grown between the piece's two ends (the freezing string of FSM-TS, nothing else of it);
+2. the transition state is optimized from the string's highest image, at `mepd ts`'s standard (`[ts_inputs]`:
+   one imaginary mode by the engine's Hessian);
+3. the IRC is run from it and both IRC ends are minimized and frequency-checked;
+4. the two ends say what the piece is:
+
+| the IRC's ends are | the piece |
+|---|---|
+| the piece's two ends | one elementary step: a leaf with its transition state and IRC |
+| one end of the piece and a new minimum | that step is kept as a leaf; the rest (new minimum to the other end) is searched |
+| two new minima | the step between them is kept; the pieces either side are searched |
+| one end of the piece and a minimum further along the route | a shortcut, kept as a leaf between its own ends |
+| anything else (both ends one molecule, or minima that do not help this piece) | `unconnected`: the piece ends there; its transition state and IRC are stored with it |
+
+A transition state that converged with one imaginary mode is never dropped. If the transition-state optimization,
+the IRC, or the check of an IRC end fails, the piece ends as failed, with the stage and the reason in the tree
+(`tree.json`, `node_<k>_failed.txt` or `node_<k>_irc_failed.txt`). There is no second attempt with another path
+method.
+
+Where the string itself shows a minimum between two maxima (and the route may still split), the minimum is
+minimized and, if it is a new molecule, the pieces either side of it are searched instead.
+
+Molecules are compared by `mepd.same_molecule`: bond graph and stereochemistry, conformers alike. A piece whose
+two ends are one molecule is skipped (so an identity reaction is not searched, as before).
+
+## Limits and budgets
+
+- A route holds at most 8 steps, is split at most 5 levels deep (`recursive_split_max_depth` lowers this), and a
+  new minimum is searched from only if it lies below its transition state and at most 150 kcal/mol above the
+  lower of the route's two ends.
+- `--max-path-searches`, `--search-budget` and Stop & analyze are asked before every step. Each step counts as
+  one path search. A step that is running is finished; the pieces not yet searched become leaves that say why.
+  A string split that the limits refuse costs a second step for the same piece, so that piece counts twice.
+- `--direct-only`: a remaining piece neither of whose ends is the search's start or end molecule is not run.
+- Pieces are searched one after another, also with `--parallel`.
+
+## What the tree folder holds
+
+The usual files, plus for each node `node_<k>_step.json` (the step's record: verdict, path, transition state,
+IRC with both ends and their labels, calculation counts per stage, settings, numerics) and for each leaf
+`node_<k>_ts.xyz` and `node_<k>_irc.xyz`. `tree.json` has an `irc_step` entry per node, and `converged` is true
+only for a node whose transition state converged and whose IRC and end checks finished.
+
+`mepd channels` and `mepd run --recursive --use-tsopt --irc` take each leaf's transition state and IRC from
+there and do not compute them again.
+
+## Settings it uses
+
+Of `[path_min_inputs]`: `step_verdict`, the string's settings (`min_images`, `max_min_iter`, `max_grow_iter`,
+`grad_tol`, `barrier_thre`, `tangent`, `tangent_alpha`, `use_xtb_grow`, `distance_metric`, `todd_way`,
+`dist_err`, `phi`, `drstep`, `verbosity`), `band_min_drop_kcal` (0.5), `skip_identical_graphs`, `direct_only`,
+`recursive_split_max_depth`. Also `[gi_inputs]`, `[chain_inputs]`, `[optimizer_kwds]` and `[ts_inputs]`.
+FSM-TS's other keys (`fallback`, `ts_fmax`, `pseudo_irc_*`, `do_elem_step_checks`, ...) are not used; a profile
+that sets one gets a line in the log naming it.
+
+## Where it does not run
+
+The profile is refused with any path method but FSM-TS, with QM/MM or frozen atoms, with a barrier cutoff
+(network-aware search) and with `defer_split_pieces`. `mepd run` without `--recursive` and the explorer
+(`mepd discovery expand`) refuse it too.
+
+Numerics: `numerics_epoch("irc_step")`.

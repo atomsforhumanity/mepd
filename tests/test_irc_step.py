@@ -1,0 +1,167 @@
+"""The IRC-driven path search (`[path_min_inputs] step_verdict = "irc"`) on g-xTB: one step on a single-step and
+on a two-step reaction (seconds each), the tree a recursive search writes, and what a follow-up takes from it."""
+import json
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+pytest.importorskip("axtb")
+
+import mepd  # noqa: E402
+from mepd import splitter  # noqa: E402
+from mepd.inputs import RunInputs  # noqa: E402
+from mepd.irc_step import StepResult, run_step, settings_from, structure_node  # noqa: E402
+
+DATA = Path(__file__).parent / "data" / "irc_step"
+
+
+def _pair(name, charge):
+    return [mepd.load(DATA / f"{name}_{end}.xyz", charge=charge, multiplicity=1) for end in ("start", "end")]
+
+
+@pytest.fixture(scope="module")
+def ri():
+    return RunInputs(path_min_inputs={"step_verdict": "irc"})
+
+
+@pytest.fixture(scope="module")
+def one_step(ri):
+    a, b = _pair("one_step", -1)
+    return a, b, run_step(a, b, ri.engine, settings_from(ri))
+
+
+@pytest.fixture(scope="module")
+def two_step_tree(ri):
+    from mepd.msmep import MSMEP
+
+    return MSMEP(inputs=ri).run_recursive_minimize(_pair("two_step", 0))
+
+
+def test_one_step_reaction_is_elementary_with_its_ts_and_irc(one_step, ri):
+    a, b, res = one_step
+    assert res.verdict == "elementary" and sorted(res.labels) == ["A", "B"]
+    assert res.ts["n_imaginary"] == 1 and res.ts["converged"] and len(res.ts["imaginary_cm"]) == 1
+    assert all(e["minimized"] and e["frequency_check"] for e in res.irc["ends"])
+    assert res.ts["energy"] > max(e["energy"] for e in res.irc["ends"])
+    assert res.path["structures"][0]["symbols"] == list(a.structure.symbols)          # atom order kept
+    assert set(res.counts) == {"path", "ts", "irc", "ends"} and res.counts["ts"]["hessians"] >= 1
+    assert all(res.counts[s]["gradients"] > 0 for s in res.counts)
+    assert "irc_step=1" in res.numerics_epoch and res.settings == settings_from(ri)
+    assert StepResult.from_dict(json.loads(json.dumps(res.to_dict()))) == res
+
+
+def test_the_step_is_the_follow_ups_own_calculation(one_step, ri):
+    """The stored transition state and IRC are what `mepd.find_ts` and `mepd.irc` give for the same guess: a
+    follow-up that takes them computes nothing else."""
+    a, b, res = one_step
+    path = [structure_node(s) for s in res.path["structures"]]
+    e = mepd.energies(path, ri.engine)
+    ts = mepd.find_ts(path[1 + int(np.argmax(e[1:-1]))], ri.engine, **ri.ts_inputs.find_ts_keywords(ri.engine))
+    assert np.allclose(np.asarray(ts.coords), np.asarray(res.ts["structure"]["geometry"]), atol=1e-8)
+    irc = mepd.irc(ts, ri.engine).path
+    assert len(irc) == len(res.irc["path"]["structures"]) + 2
+    for node, end in ((irc[0], res.irc["ends"][0]), (irc[-1], res.irc["ends"][1])):   # (the IRC is not bit-reproducible)
+        assert np.allclose(np.asarray(node.coords), np.asarray(end["structure"]["geometry"]), atol=1e-3)
+        assert abs(node.energy - end["energy"]) < 1e-7
+
+
+def test_the_step_does_not_depend_on_anything_but_its_inputs(one_step, ri):
+    a, b, res = one_step
+    again = run_step(a, b, ri.engine, settings_from(ri))
+    assert again.verdict == res.verdict and again.labels == res.labels
+    assert np.allclose(again.path["energies"], res.path["energies"], atol=1e-10)
+    # (a repeat in one process agrees to the last digits of the string, about 1e-8 bohr after the TS optimization
+    # and the IRC: not bit for bit)
+    assert np.allclose(again.ts["structure"]["geometry"], res.ts["structure"]["geometry"], atol=1e-6)
+    assert abs(again.ts["energy"] - res.ts["energy"]) < 1e-9
+    assert all(abs(x["energy"] - y["energy"]) < 1e-7 for x, y in zip(again.irc["ends"], res.irc["ends"]))
+
+
+def test_two_step_reaction_keeps_the_first_ts_and_searches_the_rest(two_step_tree, tmp_path):
+    tree = two_step_tree
+    assert tree.parallel_failures == [] and tree.data.result.verdict == "split" and len(tree.children) == 2
+    assert tree.irc_split_summary["step_calls"] == 2                  # the root's step, and one for the rest
+    leaves = tree.ordered_leaves
+    assert len(leaves) == 2 and all(lf.data.ts_node is not None and lf.data.irc_chain is not None for lf in leaves)
+    kept = [lf for lf in leaves if lf.data.irc_step.get("kept_from") == 0]
+    assert len(kept) == 1 and kept[0].data.result is tree.data.result
+    for lf in leaves:                                                   # each leaf: [IRC end, TS, IRC end]
+        chain = lf.data.chain_trajectory[-1]
+        assert len(chain) == 3 and chain.get_ts_node() is chain[1] and lf.data.converged is True
+        assert mepd.same_molecule(chain[0], lf.data.irc_chain[0]) or mepd.same_molecule(chain[0], lf.data.irc_chain[-1])
+    a, b = _pair("two_step", 0)
+    route = tree.output_chain
+    assert mepd.same_molecule(route[0], a) and mepd.same_molecule(route[-1], b)
+
+    tree.write_to_disk(tmp_path / "tree")
+    records = {n["index"]: n for n in json.loads((tmp_path / "tree" / "tree.json").read_text())["nodes"]}
+    assert records[0]["outcome"] == "split" and records[0]["split_criterion"] == "irc"
+    assert all(records[lf.index]["converged"] is True and records[lf.index]["irc_step"]["verdict"] in ("split", "elementary")
+               for lf in leaves)
+    for lf in leaves:
+        for suffix in (".xyz", "_ts.xyz", "_irc.xyz", "_step.json"):
+            assert (tmp_path / "tree" / f"node_{lf.index}{suffix}").exists()
+    step = json.loads((tmp_path / "tree" / f"node_{leaves[0].index}_step.json").read_text())
+    assert StepResult.from_dict(step).verdict in ("split", "elementary")
+
+    # what any reader of a tree folder gets back: the same leaves, each guess the stored transition state
+    from mepd.cli_common import _ts_guess_tasks_from_tree
+    from mepd.TreeNode import TreeNode
+
+    back = TreeNode.read_from_disk(tmp_path / "tree", ends_only=True)
+    tasks = _ts_guess_tasks_from_tree(back, "ts_")
+    assert [t[0] for t in tasks] == [f"ts_leaf_{lf.index}" for lf in leaves]
+    for (_, guess), lf in zip(tasks, leaves):
+        assert np.allclose(np.asarray(guess.coords), np.asarray(lf.data.ts_node.coords), atol=1e-6)
+
+    # the follow-up's files, under the follow-up's own labels; a second export changes nothing
+    ts_dir = tmp_path / "ts"
+    assert splitter.export_leaf_files(tmp_path / "tree", ts_dir, "ts_pair_0_1_") == [f"ts_pair_0_1_leaf_{lf.index}" for lf in leaves]
+    before = {p.name: p.stat().st_mtime_ns for p in ts_dir.iterdir()}
+    assert splitter.export_leaf_files(tmp_path / "tree", ts_dir, "ts_pair_0_1_") == []
+    assert before == {p.name: p.stat().st_mtime_ns for p in ts_dir.iterdir()} and not list(ts_dir.glob(".*"))
+    from mepd.channel_search import _load_ts_and_irc_from_disk
+
+    for lf in leaves:
+        got = _load_ts_and_irc_from_disk(ts_dir, f"ts_pair_0_1_leaf_{lf.index}", 0, 1)
+        assert got is not None and len(got.irc_chain) == len(lf.data.irc_chain)
+        assert abs(got.ts_node.energy - lf.data.ts_node.energy) < 1e-9
+
+
+def test_parallel_entry_runs_the_same_search(ri, two_step_tree):
+    from mepd.msmep import MSMEP
+
+    tree = MSMEP(inputs=ri).run_parallel_recursive_minimize(_pair("two_step", 0), max_workers=2)
+    assert tree.parallel_failures == []
+    assert [n.index for n in tree.depth_first_ordered_nodes] == [n.index for n in two_step_tree.depth_first_ordered_nodes]
+
+
+def test_budget_counts_step_calls_and_stops_the_route(tmp_path):
+    from mepd import search_control
+    from mepd.msmep import MSMEP
+
+    ri = RunInputs(path_min_inputs={"step_verdict": "irc"})
+    search_control.start_path_search_count(ri.path_min_inputs, tmp_path / "count", 1)
+    tree = MSMEP(inputs=ri).run_recursive_minimize(_pair("two_step", 0))
+    assert search_control.path_searches(ri.path_min_inputs) == 1
+    statuses = [getattr(c, "leaf_status", None) for c in tree.children]
+    assert "path_search_budget" in statuses and len(tree.ordered_leaves) == 1          # the kept step stays
+
+
+def test_stop_request_before_the_first_step_searches_nothing(tmp_path, monkeypatch):
+    from mepd.msmep import MSMEP
+
+    (tmp_path / "stop").write_text("")
+    monkeypatch.setenv("MEPD_STOP_FILE", str(tmp_path / "stop"))
+    ri = RunInputs(path_min_inputs={"step_verdict": "irc"})
+    tree = MSMEP(inputs=ri).run_recursive_minimize(_pair("one_step", -1))
+    assert tree.data is None and tree.leaf_status == "stopped"
+
+
+def test_ends_of_one_molecule_are_skipped_as_today(ri):
+    from mepd.msmep import MSMEP
+
+    a, _ = _pair("one_step", -1)
+    tree = MSMEP(inputs=ri).run_recursive_minimize([a, a.copy()])
+    assert tree.data is None and tree.leaf_status == "identical_endpoints"

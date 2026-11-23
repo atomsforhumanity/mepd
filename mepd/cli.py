@@ -835,17 +835,30 @@ def run(
                     guess, direction = verified, None
                 else:
                     guess, direction = _ts_guess(leaf.data.chain_trajectory[-1], run_inputs)
+                label = f"ts_leaf_{leaf.index}"
+                # step_verdict = "irc": the leaf comes with its IRC, or with why its IRC failed (not run again)
+                irc_failed = getattr(leaf.data, "irc_failed", None) if verified is not None else None
+                if irc and irc_failed:
+                    output.mkdir(parents=True, exist_ok=True)
+                    (output / f"{label}_irc_failed.txt").write_text(f"{irc_failed}\n")
                 _optimize_ts_and_irc(
                     guess,
                     run_inputs,
                     output,
-                    run_irc=irc,
-                    label=f"ts_leaf_{leaf.index}",
+                    run_irc=irc and not irc_failed,
+                    label=label,
                     direction=direction,
                     already_optimized=verified is not None,
+                    irc_chain=getattr(leaf.data, "irc_chain", None) if verified is not None else None,
                 )
         return
 
+    from mepd import splitter
+
+    if splitter.enabled(run_inputs):
+        typer.echo('step_verdict = "irc" is a setting of the recursive path search: add --recursive (or set '
+                   'step_verdict = "band").')
+        raise typer.Exit(1)
     minimizer = _build_path_minimizer(initial_chain, run_inputs)
 
     try:
