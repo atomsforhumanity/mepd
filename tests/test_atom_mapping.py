@@ -388,14 +388,19 @@ def test_suggest_mechanism_candidates_keeps_both_claisen_mechanisms_fully_expand
 def test_select_per_mechanism_keeps_a_non_slapmapper_ordering_as_its_own_mechanism():
     """An input ordering that isn't one of SLAPMapper's minimal-cost mappings
     is still what the user handed in, so it is kept as a separate mechanism
-    rather than silently dropped."""
+    rather than silently dropped: its heavy atoms as handed in, its
+    hydrogens placed among its symmetry variants like any mechanism's."""
+    from mepd.atom_mapping import mechanism_key
     from mepd.atom_mapping_selection import select_per_mechanism
     from mepd.inputs import RunInputs
 
     start, end = _claisen()
     choices = select_per_mechanism(start, end, "geodesic-distance", RunInputs())
     assert len(choices) == 3
-    assert sum(1 for c in choices if c.winner.atom_map is None) == 1
+    heavy = [i for i, symbol in enumerate(start.symbols) if symbol != "H"]
+    (given,) = [c for c in choices if c.key == mechanism_key(start, end)]
+    assert given.n_variants > 1 and mechanism_key(start, given.winner.end_structure) == given.key
+    assert given.winner.atom_map is None or all(given.winner.atom_map.mapping[i] == i for i in heavy)
 
 
 def test_select_per_mechanism_returns_one_best_variant_per_mechanism():

@@ -200,7 +200,12 @@ For each conformer pair (`select_per_mechanism`, parallel over `--workers`):
    choose between mechanisms.**
 5. The pair's current ordering is scored as a variant of whichever mechanism
    it implies. If it isn't one of SLAPMapper's mechanisms, it becomes a
-   mechanism of its own.
+   mechanism of its own, with its own symmetry variants scored the same way,
+   but only those that leave every heavy atom where the ordering put it
+   (which of a methyl's hydrogens goes where): an atom-mapped reaction SMILES
+   numbers the heavy atoms, and its hydrogens are numbered by the embedding.
+   For an identity reaction (both ends one species, the ordering changes
+   bonds) SLAPMapper's own mapping, the reactant onto itself, is left out.
 
 *Assumptions and limits:*
 - Only **minimal-cost mappings under adjacency** are proposed.

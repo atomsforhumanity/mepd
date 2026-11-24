@@ -53,7 +53,8 @@ EPOCHS: dict[str, int] = {
     # 2: searches.json's barriers are measured from the run's barrier zero (the lowest of the start conformers
     # and of the IRC ends that are the start species), not from the lowest start conformer.
     # 3: an identity reaction (start and end one species, other atoms bonded) is searched and its transition
-    # states are channels.
+    # states are channels; a numbering handed in that is not one of the mapper's mechanisms is searched
+    # with its hydrogens placed among its symmetry variants, like any mechanism.
     "channels": 3,
 }
 

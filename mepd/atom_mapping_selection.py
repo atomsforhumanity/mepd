@@ -579,6 +579,19 @@ def snap_choice(candidates: list, start_structure: Structure, run_inputs,
                        start_structure, run_inputs, use_path)[:3]
 
 
+NO_BOND_CHANGES = "break none | form none"   # `mechanism_key` of a correspondence that changes no bond
+
+
+def _same_species(start_structure: Structure, end_structure: Structure) -> bool:
+    from mepd.compare import same_molecule
+    from mepd.nodes.node import StructureNode
+
+    try:
+        return bool(same_molecule(StructureNode(structure=start_structure), StructureNode(structure=end_structure)))
+    except Exception:
+        return False
+
+
 def select_per_mechanism(
     start_structure: Structure, end_structure: Structure, metric: str, run_inputs,
     *, max_variants_per_mechanism: int = 200, only_keys: Optional[set] = None,
@@ -591,7 +604,9 @@ def select_per_mechanism(
 
     The current ordering ("identity") is scored as one more variant of
     whichever mechanism it implies, or as a mechanism of its own if it
-    isn't one of SLAPMapper's. Returns [] if there is nothing to map
+    isn't one of SLAPMapper's, then with its own symmetry variants. If the
+    two ends are one species and the current ordering changes bonds (an
+    identity reaction), SLAPMapper's "no bond changes" mapping is left out. Returns [] if there is nothing to map
     (slapmapper missing, atom counts or compositions differ). `only_keys`:
     score only these mechanisms (the others are left out)."""
     from mepd.atom_mapping import (
@@ -627,9 +642,31 @@ def select_per_mechanism(
     if (list(start_structure.symbols) == list(end_structure.symbols)
             and not any(c.atom_map is None for cands in by_key.values() for c in cands)):
         key = mechanism_key(start_structure, end_structure)
-        by_key.setdefault(key, []).append(
-            MappingCandidate(label=f"{key} identity", end_structure=end_structure, atom_map=None)
-        )
+        given = MappingCandidate(label=f"{key} identity", end_structure=end_structure, atom_map=None)
+        if key in by_key:
+            by_key[key].append(given)
+        else:
+            # A mechanism of its own (not one of SLAPMapper's): like theirs, it is offered with its symmetry
+            # variants, the relabelings by the reactant's own symmetries, so that the one that fits this
+            # pair's geometry is searched; but only those that leave every heavy atom where the numbering
+            # put it (which of a methyl's hydrogens goes where), because the heavy-atom correspondence is
+            # what was handed in. Every variant has the bond changes of the given numbering, which comes first.
+            from mepd.atom_mapping import AtomMapping, expand_mapping_fully
+
+            taken = {tuple(c.atom_map.as_order()) for cands in by_key.values() for c in cands}
+            heavy = [i for i, symbol in enumerate(start_structure.symbols) if symbol != "H"]
+            variants = [m for m in expand_mapping_fully(
+                AtomMapping(mapping={i: i for i in identity_order}, cost=0, n_alternatives=1),
+                start_structure, end_structure, max_variants=max_variants_per_mechanism)[1:]
+                if all(m.mapping[i] == i for i in heavy) and tuple(m.as_order()) not in taken]
+            by_key[key] = [given] + [
+                MappingCandidate(label=f"{key} #{n}", atom_map=m,
+                                 end_structure=None if by_snap else realign_end_to_start(m, end_structure))
+                for n, m in enumerate(variants, start=1)]
+            if key != NO_BOND_CHANGES and NO_BOND_CHANGES in by_key and _same_species(start_structure, end_structure):
+                # An identity reaction (one species at both ends, other atoms bonded in the given numbering):
+                # SLAPMapper's cheapest mapping puts the reactant onto itself, which is no reaction to search.
+                del by_key[NO_BOND_CHANGES]
 
     choices = []
     for order, (key, cands) in enumerate(by_key.items()):

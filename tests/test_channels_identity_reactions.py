@@ -283,3 +283,50 @@ def test_reaction_endpoints_say_whether_the_numbering_is_from_atom_maps():
     a, b = StructureNode(structure=start), StructureNode(structure=end)
     assert same_molecule(a, b) and not same_atoms_bonded(a, b)
     assert _reaction_endpoints("CC=O>>C=CO", None, None)[2] is False
+
+
+# --- which hydrogen goes where, for a numbering that was handed in ------------------------------------------------
+
+
+def _end_with_hydrogens_as_embedded() -> StructureNode:
+    """The product of the identity SN2 with two methyl hydrogens exchanged in the atom order: what an atom-mapped
+    reaction SMILES gives, since it numbers the heavy atoms only and both sides are embedded with the same
+    handedness. That numbering is the one of retention (front-side attack)."""
+    return _renumbered(_sn2(3.20, 1.80), 1, 2)
+
+
+@pytest.mark.parametrize("metric", ["endpoint-rmsd", "snap"])   # snap cannot be used on this pair: it falls back
+def test_the_hydrogens_of_a_given_identity_numbering_are_placed_by_the_geometry(metric):
+    """The given numbering's mechanism is offered with the six orders of the methyl hydrogens, as SLAPMapper's
+    mechanisms are, and the order consistent with inversion (every hydrogen stays on its side of the Cl-C-Cl
+    axis) fits the pair best. The heavy atoms stay as given, and the mapper's "reactant onto itself" is not
+    offered for an identity reaction."""
+    from mepd.atom_mapping import mechanism_key
+    from mepd.atom_mapping_selection import NO_BOND_CHANGES, select_per_mechanism
+
+    start, end = _sn2(1.80, 3.20), _end_with_hydrogens_as_embedded()
+    choices = select_per_mechanism(start.structure, end.structure, metric, RunInputs())
+    assert [c.key for c in choices] == [mechanism_key(start.structure, end.structure)] != [NO_BOND_CHANGES]
+    (choice,) = choices
+    assert choice.n_variants == 6
+    assert choice.winner.atom_map.as_order() == [0, 2, 1, 3, 4, 5]   # the two hydrogens back; C and both Cl as given
+    chosen, inversion = np.asarray(choice.winner.end_structure.geometry), np.asarray(_sn2(3.20, 1.80).structure.geometry)
+    assert np.allclose(chosen, inversion)
+    assert np.allclose(chosen[1:4, :2], np.asarray(start.structure.geometry)[1:4, :2])   # each H keeps its side
+
+
+def test_a_given_identity_numbering_that_already_fits_is_kept_as_it_is():
+    from mepd.atom_mapping_selection import select_per_mechanism
+
+    start, end = _sn2(1.80, 3.20), _sn2(3.20, 1.80)
+    (choice,) = select_per_mechanism(start.structure, end.structure, "endpoint-rmsd", RunInputs())
+    assert choice.winner.atom_map is None and choice.n_variants == 6
+
+
+def test_two_conformers_of_one_species_keep_the_mappers_no_bond_change_mechanism():
+    """Not an identity reaction: nothing is dropped and nothing added (the given numbering is the mapper's own)."""
+    from mepd.atom_mapping_selection import NO_BOND_CHANGES, select_per_mechanism
+
+    start, end = _sn2(1.80, 3.20), _sn2(1.85, 3.30)
+    assert [c.key for c in select_per_mechanism(start.structure, end.structure, "endpoint-rmsd", RunInputs())] \
+        == [NO_BOND_CHANGES]
