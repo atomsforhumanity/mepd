@@ -15,8 +15,10 @@ by line -- and runs the LSMR iterations in a numba-compiled kernel that
 performs the same floating-point operations in the same order (same
 sparse mat-vec loops as ``_sparsetools``, BLAS ``ddot`` for the norms, same
 Givens rotations).  Everything outside the LSMR inner loop reuses SciPy's
-own helpers.  The results are therefore the same as SciPy's to round-off
-(in practice bit-for-bit on the benchmark set).
+own helpers.  The results are therefore the same as SciPy's to round-off.
+One deliberate difference: the trust-region step's JS^T JS is np.einsum, not
+np.dot, because OpenBLAS's product gives other last bits on other CPUs; so the
+result is SciPy's to round-off but the same bits on every CPU.
 
 Only the options the geodesic code uses are supported; anything else, or
 a missing numba, falls back to ``scipy.optimize.least_squares``.

@@ -39,7 +39,8 @@ def test_least_squares_matches_scipy_bitwise(loss, x_scale, max_nfev):
                                   x_scale=x_scale, max_nfev=max_nfev,
                                   ftol=None if max_nfev else 1e-8, xtol=None if max_nfev else 1e-8,
                                   gtol=2e-3)
-    assert np.array_equal(ref.x, got.x)
+    # scipy's result to round-off, not its bits: JS^T JS is np.einsum here (the same bits on every CPU), np.dot in scipy
+    np.testing.assert_allclose(got.x, ref.x, rtol=0, atol=1e-6)   # measured <= 2.4e-8; the solver stops at gtol 2e-3
     assert ref.nfev == got.nfev and ref.status == got.status
 
 
