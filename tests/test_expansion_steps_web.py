@@ -2,6 +2,8 @@
 barrier (in the edge's direction), TS and IRC, instead of staying "proposed"."""
 import json
 
+import pytest
+
 from mepd.web import chem
 from mepd.web.jobs import JobManager
 from mepd.web.workspace import Workspace
@@ -304,6 +306,7 @@ def test_a_completed_step_of_a_running_expansion_opens_with_its_energy_profile(c
 def test_orbitals_follow_an_expansions_own_step_on_its_edge(client, tmp_path, monkeypatch):
     """Explore's reaction from a network expansion: Orbitals along this path read that step's own IRC (as the
     player shows it, source -> target), even while the run goes on, and are listed on that reaction."""
+    pytest.importorskip("linus")   # orbitals need linus (DFT); the paper image's main venv has none
     from tests.test_web import _add
     from mepd.web import operations
 
