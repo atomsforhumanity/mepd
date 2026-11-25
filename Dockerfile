@@ -457,6 +457,9 @@ ENV PATH=/opt/mepd/venv/bin:/usr/local/bin:/usr/bin:/bin \
     # primitives differed between an AMD Zen 5 (AFH) and an Intel node; pinned, none of 93 did.
     OPENBLAS_CORETYPE=Haswell \
     NPY_DISABLE_CPU_FEATURES=X86_V4,AVX512_ICL,AVX512_SPR \
+    # MKL (molecularGSM links it, /opt/gsm) on its CPU-independent code path: GSM's final string differed
+    # between the two CPUs with MKL_CBWR=AVX2 and agreed bit for bit with COMPATIBLE.
+    MKL_CBWR=COMPATIBLE \
     TORCHDYNAMO_DISABLE=1 \
     PYTHONUNBUFFERED=1 \
     MEPD_FAIRCHEM_MODELS=${FAIRCHEM_MODELS} \
