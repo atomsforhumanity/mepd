@@ -390,7 +390,11 @@ def _trf_no_bounds_lsmr(fun, jac, x0, f0, J0, ftol, xtol, gtol, max_nfev,
         S = np.vstack((g_h, gn_h)).T
         S, _ = qr(S, mode='economic')
         JS = J_h.dot(S)
-        B_S = np.dot(JS.T, JS)
+        # Two buffers, not JS.T and JS: numpy hands a product of an array with its own transpose to BLAS
+        # syrk, whose result differed in the last bits between an AMD Zen 5 and an Intel node even with
+        # OpenBLAS pinned to one kernel set (gemm agrees there). That one difference grew into a 1e-5 A
+        # different geodesic seed across machines. The value is the same matrix product.
+        B_S = np.dot(np.ascontiguousarray(JS.T), JS)
         g_S = S.T.dot(g_h)
 
         actual_reduction = -1
