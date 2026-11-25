@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import shutil
 import stat
 
 import pytest
@@ -62,6 +63,7 @@ def test_every_dependency_has_an_epoch():
             assert d in N.EPOCHS
 
 
+@pytest.mark.skipif(shutil.which("git") is None, reason="needs the git program (not in the image)")
 def test_an_untracked_module_makes_the_checkout_dirty(tmp_path):
     """git diff ignores new files: a new uncommitted module in mepd/ must still count as uncommitted edits."""
     import hashlib

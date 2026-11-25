@@ -264,7 +264,6 @@ def test_channels_parallel_workers_auto_coordinates_with_workers(tmp_path, monke
     workers, not MSMEP's own context-free min(4, cpu_count), so the two
     layers of parallelism don't compete for the same cores blindly."""
     import json
-    import os
 
     _install_fake_gxtb_with_coordinate_dependent_energy(monkeypatch)
     inputs_fp = tmp_path / "inputs.toml"
@@ -276,8 +275,11 @@ def test_channels_parallel_workers_auto_coordinates_with_workers(tmp_path, monke
         n_conformers=2, n_embed=30, workers=0, parallel=True, output=output_dir,
     )
     stats = json.loads((output_dir / "stats.json").read_text())
-    cpu_count = os.cpu_count() or 1
-    assert stats["parallel_workers"] == max(1, cpu_count // stats["workers"])
+    # The CPUs this process may use (affinity and the container's limit), as channels counts them: in a pod
+    # limited to 4 CPUs on a 128-thread node, os.cpu_count() says 128.
+    from mepd.cpus import available_cpus
+
+    assert stats["parallel_workers"] == max(1, available_cpus() // stats["workers"])
 
 
 def test_channels_parallel_workers_none_when_parallel_off(tmp_path, monkeypatch):
