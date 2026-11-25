@@ -30,7 +30,7 @@ EPOCHS: dict[str, int] = {
     "energies": 2,
     # 2: 44480c3, translations and rotations projected out instead of dropping the six smallest modes.
     "frequencies": 2,
-    # 2: 4428a00c, the geodesic trust-region step's JS^T JS by gemm, not syrk (the same bits on every CPU).
+    # 2: the geodesic trust-region step's JS^T JS by np.einsum, not BLAS (the same bits on every CPU).
     "interpolation": 2,
     "minimize": 1,
     "ts_search": 1,
