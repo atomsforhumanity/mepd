@@ -52,7 +52,7 @@ ARG UV_SHA256=2cf10babba653310606f8b49876cfb679928669e7ddaa1fb41fb00ce73e64f66
 # so a build needs a token of an account with access, as a build secret:
 #   docker build --secret id=hf_token,env=HF_TOKEN -t mepd .
 # `--build-arg FAIRCHEM_MODELS=` builds without them.
-ARG FAIRCHEM_MODELS="uma-s-1p2p1"
+ARG FAIRCHEM_MODELS=""
 # axtb (github.com/atomsforhumanity/axtb, AFH's Rust g-xTB 2.0.1) for
 # [gxtb_engine_kwds] backend = "axtb". AXTB_WHEEL says which axtb the image runs:
 #   lock    (default) the wheel uv.lock pins (axtb 0.1.2 from PyPI), the same file
