@@ -29,6 +29,8 @@
 #             or Zenodo/figshare) and AiZynthFinder's env. Depends only on
 #             pybase, the manifest and mepd/retro/{data,aizynth,stock}.py.
 #   deps      a Python venv with mepd's locked dependencies, not mepd itself
+#   dftenv    a second venv, /opt/dft/venv: linus with qcopt on the final qc*
+#             releases (deploy/dft-env/uv.lock), for DFT steps outside mepd
 #   stock     the retrosynthesis stocks' lookup indexes (ZINC: 80 MB)
 #   models    AIMNet2 and ANI-2x weights; needs the deps to load
 #             the models, but not mepd's code
@@ -289,6 +291,20 @@ COPY pyproject.toml .python-version uv.lock ./
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project
 
+# -------------------------------------------------------------------- dftenv
+# A second venv, /opt/dft/venv: linus (in-process DFT) driven by qcopt (transition states,
+# IRCs, minimizations) through qccompute, on the final qc* releases, from deploy/dft-env/uv.lock.
+# mepd's venv above keeps the qc* versions of before the port (qcdata 0.23), with which no
+# released linus runs; this one is for DFT steps on structures mepd made (the channels paper's
+# re-optimizations and IRCs) until mepd takes the new stack. In this image, so on one glibc:
+# linus gives the same bits on every CPU it runs on (linus docs/usage.md, Reproducibility).
+FROM pybase AS dftenv
+ENV UV_PROJECT_ENVIRONMENT=/opt/dft/venv
+WORKDIR /src/dft-env
+COPY deploy/dft-env/pyproject.toml deploy/dft-env/uv.lock ./
+RUN --mount=type=cache,target=/root/.cache/uv \
+    uv sync --locked --no-install-project --python 3.12
+
 # -------------------------------------------------------------------- models
 FROM deps AS models
 ENV HOME=/home/mepd
@@ -389,6 +405,7 @@ COPY --from=models --chown=mepd:mepd /home/mepd /home/mepd
 COPY --from=uma --chown=mepd:mepd /home/mepd/.cache/fairchem /home/mepd/.cache/fairchem
 COPY --from=reactiont5 --chown=mepd:mepd /home/mepd/.cache/huggingface /home/mepd/.cache/huggingface
 COPY --from=deps /opt/mepd/venv /opt/mepd/venv
+COPY --from=dftenv /opt/dft/venv /opt/dft/venv
 # A source-built axtb over the locked one, with AXTB_WHEEL=source (numpy, its one
 # dependency, is there); otherwise the venv keeps uv.lock's axtb.
 RUN --mount=type=bind,from=axtb,source=/wheels,target=/tmp/axtb \
@@ -421,6 +438,7 @@ ENV PATH=/opt/mepd/venv/bin:/usr/local/bin:/usr/bin:/bin \
     MEPD_FAIRCHEM_MODELS=${FAIRCHEM_MODELS} \
     MEPD_AXTB_COMMIT=${AXTB_COMMIT} \
     MEPD_AXTB_WHEEL=${AXTB_WHEEL} \
+    MEPD_DFT_PYTHON=/opt/dft/venv/bin/python \
     MEPD_LINUS_COMMIT=${LINUS_COMMIT} \
     MEPD_MODE=demo MEPD_PORT=8765 MEPD_MAX_JOBS=4
 

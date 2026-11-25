@@ -1,0 +1,19 @@
+# The image's DFT environment (/opt/dft/venv): linus, AFH's in-process DFT, driven by qcopt
+# (transition states, IRCs, minimizations) through qccompute, on the final qc* releases.
+# mepd's own venv keeps the qc* versions of before the port (qcdata 0.23), with which no released
+# linus runs (every afh-linus needs qcdata >= 0.24). This one is for DFT steps on structures mepd
+# made, such as the channels paper's re-optimizations and IRCs, until mepd itself takes the new
+# stack. Exact versions: results must be the same binary wherever they run. See README.md.
+[project]
+name = "mepd-dft-env"
+version = "0"
+requires-python = "==3.12.*"
+dependencies = [
+    "afh-linus==0.1.2",
+    "qcopt==0.3.0",
+    "qccompute==0.23.0",
+    "qcdata==0.24.0",
+]
+
+[tool.uv]
+package = false

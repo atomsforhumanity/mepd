@@ -1,5 +1,5 @@
 # Only what the Dockerfile copies: pyproject.toml, .python-version, uv.lock,
-# README.md, LICENSE, mepd/ and deploy/docker/.
+# README.md, LICENSE, mepd/, deploy/docker/ and deploy/dft-env's pyproject.toml and uv.lock.
 *
 !pyproject.toml
 !.python-version
@@ -8,5 +8,7 @@
 !LICENSE
 !mepd/
 !deploy/docker/
+!deploy/dft-env/pyproject.toml
+!deploy/dft-env/uv.lock
 **/__pycache__
 **/*.py[cod]

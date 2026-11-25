@@ -109,6 +109,22 @@ print(f'{e:.8f}')" 2>&1)"; then
   else
     ok linus "not in this image (built without LINUS_COMMIT): no linus steering"
   fi
+  # The DFT venv (MEPD_DFT_PYTHON, /opt/dft/venv: linus with qcopt on the final qc* releases):
+  # its versions and one water gradient as the channels paper runs linus.
+  if out="$("${MEPD_DFT_PYTHON:-/opt/dft/venv/bin/python}" -I -c "
+import importlib.metadata as m, linus, qcopt
+from qcdata import ProgramInput, Structure
+xyz = '3\n\nO 0 0 0.117\nH 0 0.757 -0.467\nH 0 -0.757 -0.467\n'
+o = linus.compute(ProgramInput(program='linus', calctype='gradient', structure=Structure.from_xyz(xyz),
+                               model={'method': 'wb97x-d3bj', 'basis': 'def2-svp'},
+                               keywords={'jk': 'df', 'grid': 'orca:2', 'threads': 1, 'memory_gib': 1}))
+e = o.results.energy
+assert -76.38 < e < -76.36, e
+print(', '.join(f'{p} {m.version(p)}' for p in ('afh-linus', 'qcopt', 'qccompute', 'qcdata')) + f'; water {e:.8f} Eh at wB97X-D3BJ/def2-SVP')" 2>&1)"; then
+    ok dft-env "$(tail -1 <<<"$out")"
+  else
+    fail dft-env "$(tail -1 <<<"$out")"
+  fi
   # Installed is not enough: AiZynthFinder's own env must import (it broke on
   # a NumPy 1/2 mismatch once while `aizynthcli` was still there).
   local az="$MEPD_RETRO_DATA/aizynth-env/bin/python" err

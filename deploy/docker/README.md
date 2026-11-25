@@ -65,6 +65,10 @@ docker build --build-arg LINUS_COMMIT=$(git ls-remote ssh://git@ssh.github.com:4
   CI pins the same commit (`axtb_pin` in the workflow) until mepd takes the new qc* stack, since axtb main
   (0.2.0) is built for the final qc* releases; with the pin empty CI follows axtb's main. `AXTB_COMMIT=`
   leaves out the source, and with it linus.
+- **The DFT environment (`/opt/dft/venv`, `$MEPD_DFT_PYTHON`)**: linus 0.1.2 with qcopt 0.3.0 on the final
+  qc* releases, from `deploy/dft-env/uv.lock`, beside mepd's venv (whose pre-port qc* versions no released
+  linus runs with). For DFT steps on structures mepd made; see `deploy/dft-env/README.md`. It is always
+  built (16 packages, the linus wheel 21 MB), and the self-check prints its versions and a water gradient.
 - **linus (`LINUS_COMMIT`, empty by default)** is private: it is cloned with the build secret
   `linus_deploy_key` and built on the axtb stage, its DFT-D4 crate patched to that axtb tree (and its two D4
   calls ported, `deploy/docker/linus-d4-axtb-main.patch`, until atomsforhumanity/linus-develop#1 is merged). Built with
