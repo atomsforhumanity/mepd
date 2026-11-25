@@ -452,6 +452,11 @@ ENV PATH=/opt/mepd/venv/bin:/usr/local/bin:/usr/bin:/bin \
     MEPD_WEB_STATE_DIR=/data/state \
     OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
     OMP_STACKSIZE=1G \
+    # The same bits on every CPU: numpy/scipy's OpenBLAS (DYNAMIC_ARCH) on its Haswell kernels and
+    # numpy's own SIMD loops at AVX2, whatever the node offers. Unpinned, 11 of 25 numpy/scipy
+    # primitives differed between an AMD Zen 5 (AFH) and an Intel node; pinned, none of 93 did.
+    OPENBLAS_CORETYPE=Haswell \
+    NPY_DISABLE_CPU_FEATURES=X86_V4,AVX512_ICL,AVX512_SPR \
     TORCHDYNAMO_DISABLE=1 \
     PYTHONUNBUFFERED=1 \
     MEPD_FAIRCHEM_MODELS=${FAIRCHEM_MODELS} \
