@@ -11,6 +11,10 @@ a frequency check) bumps that method's epoch below, with a line in its history, 
 **Numerics:** note. A change that leaves every number as it was (speed, logging, docs) bumps nothing.
 
     numerics_epoch("fsm_ts")   # 'energies=2,fneb=1,frequencies=2,gsm=1,...,axtb=0.1.0,gsm.build=...,qcopt=0.2.0'
+
+**CPU pins.** The environment variables that fix which CPU code paths the BLAS and numpy take (CPU_PINS) are
+added to the string when they are set, so a result computed with them pinned (the same bits on every CPU) is not
+reused for one computed without, or with other pins. Unset, they add nothing: strings from before stay as they were.
 """
 from __future__ import annotations
 
@@ -143,19 +147,42 @@ def dirty_suffix(code: Optional[dict] = None) -> str:
 def numerics_epoch(*methods: str, gsm_executable: Optional[str] = None, mlp_model: Optional[str] = None,
                    mlp_checkpoint: Optional[str] = None, code: Optional[dict] = None) -> str:
     """The numerics a result of these methods was computed with: the epoch of each method used (with its
-    dependencies), the versions of the programs they call, the GSM build when GSM is among them, the ML potential
-    when MLP-GI runs on one (`mlp_model`, `mlp_checkpoint`: the profile's path_min_inputs), and the dirty suffix.
-    Equal strings mean reusable results; any bump, version or build change, or uncommitted edit makes them
-    differ."""
+    dependencies), the versions of the programs they call, the GSM build when GSM is among them, the CPU pins that
+    are set (cpu_pins), the ML potential when MLP-GI runs on one (`mlp_model`, `mlp_checkpoint`: the profile's
+    path_min_inputs), and the dirty suffix. Equal strings mean reusable results; any bump, version or build
+    change, CPU pin, or uncommitted edit makes them differ."""
     used = methods_of(*methods)
     parts = [f"{m}={EPOCHS[m]}" for m in used]
     programs = sorted({p for m in used for p in _PROGRAMS.get(m, ())})
     parts += [f"{p}={_version(p)}" for p in programs]
     if "gsm" in used:
         parts.append(f"gsm.build={gsm_build(gsm_executable)}")
+    parts += cpu_pins()
     if "mlpgi" in used and mlp_model:
         parts += mlp_identity(mlp_model, mlp_checkpoint)
     return ",".join(parts) + dirty_suffix(code)
+
+
+# Environment variables that pin the CPU code paths numerical libraries take, so results have the same bits on
+# every CPU (the image sets them): OpenBLAS's kernel set (numpy/scipy), numpy's own SIMD dispatch, and MKL's
+# Conditional Numerical Reproducibility (the GSM binary's MKL). Their values are read when the string is made;
+# numpy reads NPY_DISABLE_CPU_FEATURES once, when it is imported.
+CPU_PINS: tuple[str, ...] = ("OPENBLAS_CORETYPE", "NPY_DISABLE_CPU_FEATURES", "MKL_CBWR")
+
+
+def cpu_pins(environ: Optional[dict] = None) -> list[str]:
+    """"env.<NAME>=<value>" for each CPU_PINS variable that is set, in CPU_PINS order. A list value (numpy's
+    features) is written sorted and joined with "/", so the string stays one comma-separated item per key and the
+    same set of features gives the same string."""
+    env = os.environ if environ is None else environ
+    parts = []
+    for name in CPU_PINS:
+        value = str(env.get(name, "")).strip()
+        if not value:
+            continue
+        items = sorted({x.strip() for x in value.replace(",", " ").split() if x.strip()})
+        parts.append(f"env.{name}={'/'.join(items)}")
+    return parts
 
 
 def epochs_of(methods: Iterable[str]) -> dict[str, int]:

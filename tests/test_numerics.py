@@ -106,3 +106,27 @@ def test_mlpgi_has_an_epoch_and_names_its_potential(tmp_path):
     assert N.numerics_epoch("mlpgi", mlp_model="mace-off", mlp_checkpoint=str(ckpt), code=CLEAN) != v1
     assert "mlp.package=none" in N.numerics_epoch("mlpgi", mlp_model="no-such-model", code=CLEAN)
     assert "mlp=" not in N.numerics_epoch("neb", mlp_model="aimnet2-2025", code=CLEAN)
+
+
+def test_cpu_pins_name_the_string_only_when_set(monkeypatch):
+    for name in N.CPU_PINS:
+        monkeypatch.delenv(name, raising=False)
+    plain = N.numerics_epoch("gsm", code=CLEAN)
+    assert "env." not in plain                      # unset: the strings of before, so their stores stay valid
+    monkeypatch.setenv("OPENBLAS_CORETYPE", "Haswell")
+    monkeypatch.setenv("NPY_DISABLE_CPU_FEATURES", "X86_V4,AVX512_ICL,AVX512_SPR")
+    monkeypatch.setenv("MKL_CBWR", "COMPATIBLE")   # the image's pin: GSM bit-identical on AMD and Intel
+    pinned = N.numerics_epoch("gsm", code=CLEAN)
+    assert pinned == plain + (",env.OPENBLAS_CORETYPE=Haswell"
+                              ",env.NPY_DISABLE_CPU_FEATURES=AVX512_ICL/AVX512_SPR/X86_V4,env.MKL_CBWR=COMPATIBLE")
+    assert "+" not in pinned                        # still a clean checkout's string
+    monkeypatch.setenv("NPY_DISABLE_CPU_FEATURES", " AVX512_SPR X86_V4, AVX512_ICL ")
+    assert N.numerics_epoch("gsm", code=CLEAN) == pinned     # the same features, written another way
+    monkeypatch.setenv("OPENBLAS_CORETYPE", "SkylakeX")
+    assert N.numerics_epoch("gsm", code=CLEAN) != pinned     # another pin, other bits: not reused
+    assert N.numerics_epoch("gsm", code=DIRTY).endswith(N.dirty_suffix(DIRTY))
+
+
+def test_cpu_pins_of_an_environment():
+    assert N.cpu_pins({}) == []
+    assert N.cpu_pins({"MKL_CBWR": "COMPATIBLE", "OPENBLAS_CORETYPE": " "}) == ["env.MKL_CBWR=COMPATIBLE"]
