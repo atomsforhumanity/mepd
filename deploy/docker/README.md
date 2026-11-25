@@ -106,8 +106,9 @@ docker build --build-arg LINUS_COMMIT=$(git ls-remote ssh://git@ssh.github.com:4
   SHA-256 pinned in `retro-data.txt`, so the mirror is never trusted on its
   own. `--build-arg DATA_MIRROR=` skips it. See "The data mirror" below.
 - Versions: `GSM_REPO`, `GSM_COMMIT`, `GXTB_URL`, `GXTB_SHA256`, `AXTB_COMMIT`, `RUST_VERSION`, `MATURIN_VERSION`, and the
-  base images (`UBUNTU_IMAGE`, `MICROMAMBA_IMAGE`, `UV_IMAGE`) are build
-  args. The conda-forge versions are pinned in the Dockerfile.
+  base images (`UBUNTU_IMAGE`, `MICROMAMBA_IMAGE`) are build args, and so is uv (`UV_VERSION`,
+  `UV_SHA256`: the release's glibc build, since the static musl uv of the ghcr.io/astral-sh/uv image
+  cannot resolve names where a search domain answers SERVFAIL, as on the afh cluster's build pods). The conda-forge versions are pinned in the Dockerfile.
 
 ## Running
 

@@ -45,7 +45,9 @@
 
 ARG UBUNTU_IMAGE=ubuntu:26.04
 ARG MICROMAMBA_IMAGE=mambaorg/micromamba:2.3.3
-ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.9.5
+# uv: the glibc build of this release, checksum-verified (stage `uv`).
+ARG UV_VERSION=0.9.5
+ARG UV_SHA256=2cf10babba653310606f8b49876cfb679928669e7ddaa1fb41fb00ce73e64f66
 # The FAIR-Chem models baked in (stage `uma`). They are gated on Hugging Face,
 # so a build needs a token of an account with access, as a build secret:
 #   docker build --secret id=hf_token,env=HF_TOKEN -t mepd .
@@ -72,7 +74,24 @@ ARG AXTB_WHEEL=lock
 ARG LINUS_COMMIT=
 
 FROM ${MICROMAMBA_IMAGE} AS micromamba
-FROM ${UV_IMAGE} AS uv
+# uv, the release's glibc build rather than the static musl binary of the ghcr.io/astral-sh/uv
+# image. musl's resolver stops at a search domain that answers SERVFAIL (EAI_AGAIN), where glibc's
+# goes on to the next name; the afh cluster's build pods search a Tailscale domain that answers
+# SERVFAIL, so there the musl uv could resolve neither github.com nor PyPI (2026-11-25), while
+# apt, curl and git did.
+FROM ${UBUNTU_IMAGE} AS uv
+ARG UV_VERSION
+ARG UV_SHA256
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends ca-certificates curl \
+ && rm -rf /var/lib/apt/lists/* \
+ && curl -fsSL -o /tmp/uv.tar.gz \
+      "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/uv-x86_64-unknown-linux-gnu.tar.gz" \
+ && echo "${UV_SHA256}  /tmp/uv.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/uv.tar.gz -C /tmp \
+ && install -m 755 /tmp/uv-x86_64-unknown-linux-gnu/uv /uv \
+ && rm -rf /tmp/uv.tar.gz /tmp/uv-x86_64-unknown-linux-gnu \
+ && /uv --version
 
 # --------------------------------------------------------------------- conda
 FROM ${UBUNTU_IMAGE} AS conda
