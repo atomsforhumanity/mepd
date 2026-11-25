@@ -64,7 +64,9 @@ jobs:
         run: |
           axtb=$(git ls-remote https://github.com/atomsforhumanity/axtb.git refs/heads/main | cut -f1)
           [ -n "$axtb" ] || { echo "::error::could not resolve axtb main"; exit 1; }
-          # A pinned axtb commit instead of main, while main needs a newer qc* stack than mepd's lock. Empty: follow main.
+          # The axtb source the image builds linus's DFT-D4 against (the image runs uv.lock's axtb wheel unless
+          # AXTB_WHEEL=source). A pinned commit instead of main, while main needs a newer qc* stack than mepd's
+          # lock. Empty: follow main.
           # 2026-11-19: 675f523 (v0.1.2, the last commit deployed, 2026-11-17). axtb main is 0.2.0 (65d0f64), built
           # for the final qc* releases: on mepd's pre-port locks the image's check reports axtb missing (run
           # 44644328039) and linus's axtb-d4 patch goes unused. Unpin when mepd takes the new qc* stack.

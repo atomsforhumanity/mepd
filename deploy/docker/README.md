@@ -51,15 +51,20 @@ at it.
 docker build --secret id=hf_token,env=HF_TOKEN -t mepd .        # everything, UMA included
 docker build --build-arg FAIRCHEM_MODELS= -t mepd .             # no UMA, so no token needed
 docker build --build-arg PREFETCH_MODELS=0 ...                  # also skip AIMNet2/ANI/ReactionT5 weights
-docker build --build-arg AXTB_COMMIT= ...                       # without axtb (no Rust build)
+docker build --build-arg AXTB_COMMIT= ...                       # no axtb source, so no Rust build and no linus
+docker build --build-arg AXTB_WHEEL=source ...                  # axtb built from AXTB_COMMIT instead of uv.lock's wheel
 docker build --build-arg LINUS_COMMIT=$(git ls-remote ssh://git@ssh.github.com:443/atomsforhumanity/linus-develop.git refs/heads/main | cut -f1) \
   --secret id=linus_deploy_key,src=$HOME/.ssh/<a key that can read linus> ...   # with linus
 ```
 
-- **axtb (`AXTB_COMMIT`, default v0.1.2, `675f523`)** is cloned from GitHub and built with Rust in its own
-  stage, which keeps only the wheel; `MEPD_AXTB_COMMIT` records the commit. CI pins the same commit
-  (`axtb_pin` in the workflow) until mepd takes the new qc* stack, since axtb main (0.2.0) is built for the
-  final qc* releases; with the pin empty CI follows axtb's main. `AXTB_COMMIT=` leaves it out.
+- **axtb** in the image is the wheel uv.lock pins (axtb 0.1.2 from PyPI, `AXTB_WHEEL=lock`, the default):
+  the same file `uv sync` installs anywhere, so the image and a local checkout run one binary. Its source
+  (`AXTB_COMMIT`, default v0.1.2, `675f523`) is cloned in its own stage for linus's DFT-D4; with
+  `AXTB_WHEEL=source` that stage also builds an axtb wheel with Rust and installs it over the locked one.
+  `MEPD_AXTB_COMMIT` and `MEPD_AXTB_WHEEL` record both, and the self-check prints the axtb version it runs.
+  CI pins the same commit (`axtb_pin` in the workflow) until mepd takes the new qc* stack, since axtb main
+  (0.2.0) is built for the final qc* releases; with the pin empty CI follows axtb's main. `AXTB_COMMIT=`
+  leaves out the source, and with it linus.
 - **linus (`LINUS_COMMIT`, empty by default)** is private: it is cloned with the build secret
   `linus_deploy_key` and built on the axtb stage, its DFT-D4 crate patched to that axtb tree (and its two D4
   calls ported, `deploy/docker/linus-d4-axtb-main.patch`, until atomsforhumanity/linus-develop#1 is merged). Built with

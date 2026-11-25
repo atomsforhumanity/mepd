@@ -19,8 +19,9 @@
 #             (solvation). The g-xTB build's CPCM-X gives other values (HCN in
 #             hexane +0.5 vs -2.2 kcal/mol) and conda-forge's ignores the solvent.
 #   pybase    uv and its managed Pythons (3.12 for mepd, 3.11 for AiZynthFinder)
-#   axtb      the axtb wheel (g-xTB in process), built from source (Rust);
-#             empty with AXTB_COMMIT=
+#   axtb      axtb's source at AXTB_COMMIT and the Rust toolchain (for linus's
+#             DFT-D4); the axtb wheel itself only with AXTB_WHEEL=source.
+#             Empty with AXTB_COMMIT=
 #   linus     the linus wheel (DFT in process: the web's default steering
 #             level), built from source against the axtb above; empty
 #             without LINUS_COMMIT or the linus_deploy_key secret
@@ -49,13 +50,17 @@ ARG UV_IMAGE=ghcr.io/astral-sh/uv:0.9.5
 # `--build-arg FAIRCHEM_MODELS=` builds without them.
 ARG FAIRCHEM_MODELS="uma-s-1p2p1"
 # axtb (github.com/atomsforhumanity/axtb, AFH's Rust g-xTB 2.0.1) for
-# [gxtb_engine_kwds] backend = "axtb", built from source at AXTB_COMMIT, and the
-# image records the commit it holds (MEPD_AXTB_COMMIT). Pinned to v0.1.2 (675f523)
-# here and in CI until mepd takes the new qc* stack: axtb main (0.2.0) is built for
-# the final qc* releases, which mepd's lock doesn't have yet. With the pin empty,
-# CI follows axtb's main. `--build-arg AXTB_COMMIT=` builds without it
-# (backend = "axtb" then says axtb isn't installed).
+# [gxtb_engine_kwds] backend = "axtb". AXTB_WHEEL says which axtb the image runs:
+#   lock    (default) the wheel uv.lock pins (axtb 0.1.2 from PyPI), the same file
+#           every `uv sync` installs, so the image and a local checkout run one binary;
+#   source  a wheel built here from AXTB_COMMIT, installed over the locked one.
+# AXTB_COMMIT is also the axtb source linus's DFT-D4 is built against, and the image
+# records it (MEPD_AXTB_COMMIT). Pinned to v0.1.2 (675f523) here and in CI until mepd
+# takes the new qc* stack: axtb main (0.2.0) is built for the final qc* releases,
+# which mepd's lock doesn't have yet. With the pin empty, CI follows axtb's main.
+# `--build-arg AXTB_COMMIT=` skips the source (and so linus); the locked wheel stays.
 ARG AXTB_COMMIT=675f523e4eb3baf49ad0d90d5ccddf4de6b8677f
+ARG AXTB_WHEEL=lock
 # linus (github.com/atomsforhumanity/linus-develop, private: AFH's in-process DFT), the
 # web's default steering level. Followed at main like axtb: CI passes main's
 # commit and read access as a build secret: a read-only deploy key
@@ -158,6 +163,7 @@ RUN uv python install 3.12 3.11
 # ---------------------------------------------------------------------- axtb
 FROM pybase AS axtb
 ARG AXTB_COMMIT
+ARG AXTB_WHEEL
 ARG AXTB_REPO=https://github.com/atomsforhumanity/axtb.git
 ARG RUST_VERSION=1.99.1
 ARG MATURIN_VERSION=1.16.0
@@ -166,16 +172,18 @@ ARG CARGO_BUILD_JOBS=
 RUN apt-get update \
  && apt-get install -y --no-install-recommends curl \
  && rm -rf /var/lib/apt/lists/*
-# Only the wheel leaves this stage (the Rust toolchain and sources stay here).
+# Only a wheel leaves this stage (the Rust toolchain and sources stay here, for linus).
 # The build directory is a cache mount: a new axtb commit recompiles only what changed.
 RUN --mount=type=cache,target=/root/.cargo/registry \
     --mount=type=cache,target=/root/.cache/cargo-target/axtb \
     set -e; mkdir -p /wheels; \
+    case "$AXTB_WHEEL" in lock|source) ;; *) echo "AXTB_WHEEL must be lock or source, not '$AXTB_WHEEL'" >&2; exit 1;; esac; \
     if [ -z "$CARGO_BUILD_JOBS" ]; then unset CARGO_BUILD_JOBS; fi; \
-    if [ -z "$AXTB_COMMIT" ]; then echo "AXTB_COMMIT is empty: building without axtb" >&2; exit 0; fi; \
+    if [ -z "$AXTB_COMMIT" ]; then echo "AXTB_COMMIT is empty: no axtb source (the image keeps uv.lock's axtb)" >&2; exit 0; fi; \
     git clone -q "$AXTB_REPO" /src/axtb; \
     git -C /src/axtb checkout -q "$AXTB_COMMIT"; \
     curl -fsSL https://sh.rustup.rs | sh -s -- -y -q --profile minimal --default-toolchain "$RUST_VERSION"; \
+    if [ "$AXTB_WHEEL" != source ]; then echo "AXTB_WHEEL=$AXTB_WHEEL: the image keeps uv.lock's axtb" >&2; exit 0; fi; \
     CARGO_TARGET_DIR=/root/.cache/cargo-target/axtb PATH="/root/.cargo/bin:$PATH" \
       uv tool run --from "maturin==$MATURIN_VERSION" maturin build --release \
       --auditwheel skip -m /src/axtb/crates/axtb-py/Cargo.toml -i "$(uv python find 3.12)" -o /wheels; \
@@ -381,7 +389,8 @@ COPY --from=models --chown=mepd:mepd /home/mepd /home/mepd
 COPY --from=uma --chown=mepd:mepd /home/mepd/.cache/fairchem /home/mepd/.cache/fairchem
 COPY --from=reactiont5 --chown=mepd:mepd /home/mepd/.cache/huggingface /home/mepd/.cache/huggingface
 COPY --from=deps /opt/mepd/venv /opt/mepd/venv
-# axtb into the same venv, when the build had it (numpy, its one dependency, is there).
+# A source-built axtb over the locked one, with AXTB_WHEEL=source (numpy, its one
+# dependency, is there); otherwise the venv keeps uv.lock's axtb.
 RUN --mount=type=bind,from=axtb,source=/wheels,target=/tmp/axtb \
     if ls /tmp/axtb/*.whl >/dev/null 2>&1; then \
       uv pip install --no-deps --no-cache --python /opt/mepd/venv/bin/python /tmp/axtb/*.whl; fi
@@ -394,6 +403,7 @@ COPY --chmod=755 deploy/docker/entrypoint.sh /usr/local/bin/mepd-entrypoint
 
 ARG FAIRCHEM_MODELS
 ARG AXTB_COMMIT
+ARG AXTB_WHEEL
 ARG LINUS_COMMIT
 ENV PATH=/opt/mepd/venv/bin:/usr/local/bin:/usr/bin:/bin \
     HOME=/home/mepd \
@@ -410,6 +420,7 @@ ENV PATH=/opt/mepd/venv/bin:/usr/local/bin:/usr/bin:/bin \
     PYTHONUNBUFFERED=1 \
     MEPD_FAIRCHEM_MODELS=${FAIRCHEM_MODELS} \
     MEPD_AXTB_COMMIT=${AXTB_COMMIT} \
+    MEPD_AXTB_WHEEL=${AXTB_WHEEL} \
     MEPD_LINUS_COMMIT=${LINUS_COMMIT} \
     MEPD_MODE=demo MEPD_PORT=8765 MEPD_MAX_JOBS=4
 

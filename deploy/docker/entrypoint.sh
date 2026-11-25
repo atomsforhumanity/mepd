@@ -71,9 +71,10 @@ pretrained_mlip.get_predict_unit(sys.argv[1], device='cpu')" "$m" 2>&1)"; then
       fail fairchem "$m does not load offline: $(tail -1 <<<"$out")"
     fi
   done
-  # axtb (g-xTB in process, backend = "axtb"), unless built with AXTB_COMMIT=:
-  # the same g-xTB energy as the program.
-  if [ -n "${MEPD_AXTB_COMMIT:-}" ]; then
+  # axtb (g-xTB in process, backend = "axtb"): uv.lock's wheel, or one built from source
+  # (AXTB_WHEEL=source); the same g-xTB energy as the program.
+  if axtb_version="$(python -c 'import axtb; print(axtb.__version__)' 2>/dev/null)"; then
+    if [ "${MEPD_AXTB_WHEEL:-lock}" = source ]; then axtb_from="built from ${MEPD_AXTB_COMMIT:0:7}"; else axtb_from="uv.lock's wheel"; fi
     if out="$(python -c "
 from qcdata import Structure
 from mepd.engines.gxtb import GXTBCalculator
@@ -83,12 +84,12 @@ e = [GXTBCalculator(backend=b, n_parallel=1).compute_energies([StructureNode(str
      for b in ('axtb', 'xtb')]
 assert abs(e[0] - e[1]) < 1e-8, e
 print(f'{e[0]:.8f}')" 2>&1)"; then
-      ok axtb "${MEPD_AXTB_COMMIT:0:7}, water $(tail -1 <<<"$out") Eh as the g-xTB program"
+      ok axtb "$axtb_version ($axtb_from), water $(tail -1 <<<"$out") Eh as the g-xTB program"
     else
       fail axtb "$(tail -1 <<<"$out")"
     fi
   else
-    ok axtb "not in this image (built with AXTB_COMMIT=): backend = \"axtb\" unavailable"
+    fail axtb "not importable: uv.lock installs it (the gxtb and discovery extras)"
   fi
   # linus (the default steering level), unless built without it: one energy
   # through the web's built-in steering profile, in process as a run uses it.
