@@ -452,10 +452,13 @@ ENV PATH=/opt/mepd/venv/bin:/usr/local/bin:/usr/bin:/bin \
     MEPD_WEB_STATE_DIR=/data/state \
     OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \
     OMP_STACKSIZE=1G \
-    # The same bits on every CPU: numpy/scipy's OpenBLAS (DYNAMIC_ARCH) on its Haswell kernels and
+    # The same bits on every CPU: numpy/scipy's OpenBLAS (DYNAMIC_ARCH) on its Sandybridge kernels and
     # numpy's own SIMD loops at AVX2, whatever the node offers. Unpinned, 11 of 25 numpy/scipy
-    # primitives differed between an AMD Zen 5 (AFH) and an Intel node; pinned, none of 93 did.
-    OPENBLAS_CORETYPE=Haswell \
+    # primitives differed between an AMD Zen 5 (AFH) and an Intel node. Not Haswell: on Zen 5 its (and
+    # the Zen) kernels segfault in np.linalg.lstsq on an ill-conditioned 1200 x 62 system that
+    # Sandybridge, SkylakeX and the default handle. Long BLAS products (inner dimension >= ~1000) still
+    # differ across CPUs under any core type: code whose bits must match avoids them.
+    OPENBLAS_CORETYPE=Sandybridge \
     NPY_DISABLE_CPU_FEATURES=X86_V4,AVX512_ICL,AVX512_SPR \
     # MKL (molecularGSM links it, /opt/gsm) on its CPU-independent code path: GSM's final string differed
     # between the two CPUs with MKL_CBWR=AVX2 and agreed bit for bit with COMPATIBLE.
