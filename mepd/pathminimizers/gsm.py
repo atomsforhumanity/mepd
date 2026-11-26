@@ -642,6 +642,9 @@ class GSM(PathMinimizer):
                           f"(gradrms {outcome['gradrms']} vs conv_tol "
                           f"{getattr(self.parameters, 'conv_tol', 0.0005)}); the string is a snapshot.",
                           level="warning")
+            elif outcome["stop"] in ("exit early", "multi-step-exit"):
+                self._log(f"molecularGSM ended with -{outcome['stop']}- at iteration {outcome['opt_iters']} without "
+                          f"converging (gradrms {outcome['gradrms']}); the string is a snapshot.", level="warning")
             self._log(f"molecularGSM made {n_calls} gradient/energy calls", verbose=2)
             if n_calls == 0:
                 # Even a RESTART from a finished string needs gradients, so
@@ -1148,10 +1151,26 @@ class GSM(PathMinimizer):
         """How one molecularGSM run ended, from its stdout: its closing
         "opt_iters over ... -<marker>-" line (-max_iter- = out of
         iterations; -TS- / -XTS- = converged climbing/exact TS; -FL- = flat
-        string, no TS), the last optimization iteration and gradient RMS."""
-        ends = re.findall(r"opt_iters over[^\n]*?gradrms:\s*([\d.]+)[^\n]*?-(max_iter|XTS|TS|FL|diss growth)-", stdout)
+        string, no TS; -exit early- / -multi-step-exit-), the last optimization iteration and gradient RMS.
+        A closing line without a marker is named from the run itself: "exit early" when GSM printed its
+        energy-limit exit ("Exiting early (Opt Phase!": the string's highest image above its end-energy
+        limit), else "no marker: highest node not the TS node" when the line's nmax and TSnode differ (an
+        uphill string, its maximum at an end), else "no marker"; "unknown" only when there is no closing line
+        at all (a crash, cut-off stdout). Labels only: converged is -TS- / -XTS- as before."""
+        ends = re.findall(r"opt_iters over[^\n]*?gradrms:\s*([\d.]+)[^\n]*?"
+                          r"-(max_iter|XTS|TS|FL|diss growth|exit early|multi-step-exit)-", stdout)
         iters = re.findall(r"\boi:\s*(\d+)", stdout) or re.findall(r"opt_iter:\s*(\d+)", stdout)
         gradrms, marker = (float(ends[-1][0]), ends[-1][1]) if ends else (None, None)
+        if marker is None:
+            bare = re.findall(r"opt_iters over[^\n]*?gradrms:\s*([\d.]+)[^\n]*?nmax:\s*(\d+)\s+TSnode:\s*(\d+)", stdout)
+            if bare:
+                gradrms = float(bare[-1][0])
+                if "Exiting early (Opt Phase" in stdout:
+                    marker = "exit early"
+                elif bare[-1][1] != bare[-1][2]:
+                    marker = "no marker: highest node not the TS node"
+                else:
+                    marker = "no marker"   # a closing line, but none of the above; "unknown" = no closing line
         stop = "early_stop" if early_stopped else (marker or "unknown")
         return {"seeded": seeded, "stop": stop, "converged": marker in ("TS", "XTS") and not early_stopped,
                 "opt_iters": int(iters[-1]) if iters else None, "gradrms": gradrms, "grad_calls": n_calls,

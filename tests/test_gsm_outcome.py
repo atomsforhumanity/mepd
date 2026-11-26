@@ -33,3 +33,53 @@ def test_a_run_without_a_closing_line_is_unknown():
 def test_an_early_stop_is_never_converged():
     o = outcome(XTS, early_stopped=True)
     assert (o["stop"], o["converged"]) == ("early_stop", False)
+
+
+# Four endings captured from p9 searches (numerics r2), mepd-paper p9 on AFH: the closing lines as GSM printed them.
+UPHILL = """ max E: 241.151848 for node: 19
+ opt_iters over: totalgrad: 0.152 gradrms: 0.0023 tgrads:  806  ol(0): 0.89 max E: 241.2 Erxn: 241.2 nmax: 19 TSnode: 15  
+
+ oi: 15 nmax: 19 TSnode0: 15 overlapn: 0
+"""   # RXN_0000012550-rep: the string's maximum on its end node, no interior TS, no marker printed
+ENERGY_LIMIT = [
+    """ considering early termination, emax/limit: 1469.2 550.0
+ Exiting early (Opt Phase!
+ opt_iters over: totalgrad: 5.012 gradrms: 0.0500 tgrads: 1320  ol(0): 0.00 max E: 1469.2 Erxn: 33.8 nmax:  8 TSnode:  0  
+ oi: 26 nmax: 8 TSnode0: 0 overlapn: 0
+""",   # RXN_0000126877-rep
+    """ considering early termination, emax/limit: 1643.8 550.0
+ Exiting early (Opt Phase!
+ opt_iters over: totalgrad: 2.089 gradrms: 0.0389 tgrads: 3126  ol(0): 0.00 max E: 1643.8 Erxn: -66.6 nmax: 10 TSnode:  0  
+ oi: 61 nmax: 10 TSnode0: 0 overlapn: 0
+""",   # RXN_0000143162-n1, first GSM
+    """ considering early termination, emax/limit: 695.5 550.0
+ Exiting early (Opt Phase!
+ opt_iters over: totalgrad: 2.641 gradrms: 0.0747 tgrads: 2944  ol(0): 0.00 max E: 695.5 Erxn: -66.6 nmax:  6 TSnode:  4  
+ oi: 63 nmax: 6 TSnode0: 4 overlapn: 0
+""",   # RXN_0000143162-n1, second GSM
+]
+
+
+def test_an_uphill_string_without_a_marker_is_named_and_not_converged():
+    o = outcome(UPHILL)
+    assert (o["stop"], o["converged"], o["opt_iters"], o["gradrms"]) == (
+        "no marker: highest node not the TS node", False, 15, 0.0023)
+
+
+def test_gsm_energy_limit_exit_is_named_and_not_converged():
+    got = [outcome(t) for t in ENERGY_LIMIT]
+    assert [(o["stop"], o["converged"]) for o in got] == [("exit early", False)] * 3
+    assert [o["opt_iters"] for o in got] == [26, 61, 63]
+    assert [o["gradrms"] for o in got] == [0.05, 0.0389, 0.0747]
+
+
+def test_printed_exit_markers_are_read():
+    for m in ("exit early", "multi-step-exit"):
+        text = f" opt_iters over: totalgrad: 0.300 gradrms: 0.0100 tgrads: 500  ol(0): 0.10 max E: 50.0 Erxn: 1.0 nmax:  5 TSnode:  5    -{m}-\n oi: 40 nmax: 5 TSnode0: 5 overlapn: 0\n"
+        o = outcome(text)
+        assert (o["stop"], o["converged"], o["opt_iters"]) == (m, False, 40)
+
+
+def test_a_closing_line_with_no_marker_and_the_peak_on_the_ts_node_is_no_marker():
+    text = " opt_iters over: totalgrad: 0.300 gradrms: 0.0100 tgrads: 500  ol(0): 0.10 max E: 50.0 Erxn: 1.0 nmax:  5 TSnode:  5  \n oi: 40\n"
+    assert (outcome(text)["stop"], outcome(text)["converged"]) == ("no marker", False)
