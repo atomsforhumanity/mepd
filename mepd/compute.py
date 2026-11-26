@@ -95,19 +95,16 @@ def optimize(structures, engine, **keywords):
 #: finite-difference Hessian along very soft modes (torsions, intermolecular).
 IMAGINARY_CUTOFF_CM = 10.0
 
-#: Largest atomic force (eV/Angstrom) at which an IRC branch stops, as `mepd channels` (its follow-up and the
-#: IRC-driven path search's step) asks for it: the paper's rule. Engines convert it to their own unit in one
-#: place (qcopt: Hartree/bohr, mepd/engines/_qcopt.py `_FORCE`: 0.01 eV/A = 1.9447e-4 Eh/bohr; Sella: eV/A).
-#: Without it an IRC stops at the engine's default: qcopt's 5e-4 Eh/bohr = 0.026 eV/A for g-xTB through axtb.
-IRC_FMAX_EV_ANGSTROM = 0.01
 #: Most steps per IRC branch, as `mepd channels` asks for it (the paper's 3,000 per direction; Sella's default,
-#: c0d8d17's IRC). qcopt's own default is 300, at which a branch can stop above IRC_FMAX_EV_ANGSTROM.
+#: c0d8d17's IRC). qcopt's own default is 300, at which a branch can stop above its end force
+#: (mepd.engines.engine.IRC_FMAX, 0.01 eV/A): a local pilot's branch stopped at max_steps at 0.0142 eV/A.
 IRC_MAX_STEPS = 3000
 
 
 def irc_keywords() -> dict:
-    """The IRC keywords `mepd channels` passes to every IRC it runs (eV/Angstrom; the engine converts)."""
-    return {"fmax": IRC_FMAX_EV_ANGSTROM, "maxiter": IRC_MAX_STEPS}
+    """The IRC keywords `mepd channels` passes to every IRC it runs. The end force is the engine's own
+    (mepd.engines.engine.IRC_FMAX)."""
+    return {"maxiter": IRC_MAX_STEPS}
 
 
 @dataclass

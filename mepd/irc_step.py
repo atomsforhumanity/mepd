@@ -20,7 +20,7 @@ Stages, each through mepd's public functions:
          "band_minima", and no transition state is searched.
   ts     `mepd.find_ts` from the string's highest image at `mepd ts`'s standard (TSInputs.find_ts_keywords: one
          imaginary mode below its cutoff, checked by the engine's Hessian).
-  irc    `mepd.irc(ts, engine, minimize_ends=False, **mepd.compute.irc_keywords())` (0.01 eV/A, 3,000 steps).
+  irc    `mepd.irc(ts, engine, minimize_ends=False, **mepd.compute.irc_keywords())` (at most 3,000 steps per branch; the end force is the engine's IRC_FMAX).
   ends   `mepd.minimize` of each IRC end (frequency check on). The stored IRC path is [minimum, IRC, minimum],
          the chain `mepd.irc(ts, engine)` returns, so a follow-up that would run that call can take it instead.
 
