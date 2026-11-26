@@ -216,3 +216,16 @@ def test_an_irc_end_with_a_small_leftover_mode_is_kept_and_marked(ri, monkeypatc
             assert res.irc["ends"][0]["end_check"]["status"] == "minimum"
         else:
             assert res.verdict == "failed" and res.stage == "ends" and last["end_check"]["status"] == "not_minimum"
+
+
+def test_each_irc_end_records_its_branch_end_and_raw_force(one_step):
+    """The engine's IRC records (7d15e721): each end's end_check carries its branch's end code and the largest
+    force at the raw IRC end (eV/A), at or below the engine's IRC_FMAX for a branch that converged."""
+    from mepd.engines.engine import IRC_FMAX
+
+    _, _, res = one_step
+    for end in res.irc["ends"]:
+        chk = end["end_check"]
+        assert "branch_end" in chk and chk["raw_fmax_ev_a"] is not None
+        if str(chk["branch_end"] or "").startswith("converged") and "flat" not in str(chk["branch_end"]):
+            assert chk["raw_fmax_ev_a"] <= IRC_FMAX * 1.0001

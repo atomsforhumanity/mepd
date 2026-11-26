@@ -317,7 +317,11 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
 
     # ---- IRC
     try:
-        irc_nodes = list(stages.run("irc", lambda: irc(ts, engine, minimize_ends=False)).path.nodes)
+        irc_res = stages.run("irc", lambda: irc(ts, engine, minimize_ends=False))
+        irc_nodes = list(irc_res.path.nodes)
+        # each branch's end code (qcopt's, or "sella (qcopt: ...)") and the force at its raw end, for the record
+        raw_ends = [{"branch_end": getattr(c, "branch_end", None), "raw_fmax_ev_a": getattr(c, "raw_fmax_ev_a", None)}
+                    for c in (irc_res.end_checks or (None, None))]
         e_irc = stages.run("irc", lambda: [float(x) for x in energies(irc_nodes, engine)])
     except Exception as exc:
         return done("failed", "irc", _err(exc))
@@ -325,7 +329,7 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
                   "converged": True, "ts_index": int(np.argmax(e_irc)), "ends": [], "ends_same_molecule": None}
 
     # ---- ends
-    def end_of(raw) -> tuple[dict, Any]:
+    def end_of(raw, branch: dict) -> tuple[dict, Any]:
         rec = {"structure": plain_structure(raw), "energy": None, "minimized": False, "frequency_check": None,
                "lowest_cm": None, "label": None, "problem": None}
         node = freqs = None
@@ -335,18 +339,18 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
             node = minimize(raw, engine)
             freqs = getattr(node, "frequencies", None)
             check = classify_irc_end(None if freqs is None else freqs.wavenumbers_cm, cutoff=IMAGINARY_CUTOFF_CM,
-                                     escapes_tried=getattr(node, "saddle_escapes", None))
+                                     escapes_tried=getattr(node, "saddle_escapes", None), **branch)
             rec.update(minimized=True, frequency_check=True)
         except WrongStationaryPointError as exc:
             node, freqs = getattr(exc, "structure", None), getattr(exc, "frequencies", None)
             check = classify_irc_end(None if freqs is None else freqs.wavenumbers_cm, cutoff=IMAGINARY_CUTOFF_CM,
-                                     escapes_tried=getattr(exc, "saddle_escapes", None))
+                                     escapes_tried=getattr(exc, "saddle_escapes", None), **branch)
             if node is not None and check.status == "soft_mode":
                 rec.update(minimized=True, frequency_check=True)
             else:
                 rec.update(minimized=node is not None, frequency_check=False, problem=_err(exc))
         except Exception as exc:
-            check = classify_irc_end(None, minimized=False, cutoff=IMAGINARY_CUTOFF_CM)
+            check = classify_irc_end(None, minimized=False, cutoff=IMAGINARY_CUTOFF_CM, **branch)
             rec["problem"] = _err(exc)
         rec["end_check"] = check.to_dict()          # its status: minimum | soft_mode | not_minimum | ...
         if node is not None:
@@ -361,7 +365,8 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
                 rec["problem"] = rec["problem"] or _err(exc)
         return rec, node
 
-    ends = [stages.run("ends", lambda raw=raw: end_of(raw)) for raw in (irc_nodes[0], irc_nodes[-1])]
+    ends = [stages.run("ends", lambda raw=raw, b=b: end_of(raw, b))
+            for raw, b in zip((irc_nodes[0], irc_nodes[-1]), (raw_ends + [{}, {}])[:2])]
     out["irc"]["ends"] = [rec for rec, _ in ends]
     if all(node is not None for _, node in ends):
         try:
