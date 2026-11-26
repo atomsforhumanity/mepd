@@ -834,11 +834,12 @@ def _irc_failure_reason(ts_dir: Path, label: str) -> str:
     return re.sub(r"-?\d+(\.\d+)?([eE][-+]?\d+)?", "#", lines[0] if lines else "")[:120] or "empty failure note"
 
 
-#: Every IRC channels runs stops at the paper's force (mepd.compute.IRC_FMAX_EV_ANGSTROM), not the engine's default.
+#: Every IRC channels runs stops at the paper's force and step limit (mepd.compute.irc_keywords), not the engine's
+#: defaults.
 def _irc_keywords() -> dict:
-    from mepd.compute import IRC_FMAX_EV_ANGSTROM
+    from mepd.compute import irc_keywords
 
-    return {"fmax": IRC_FMAX_EV_ANGSTROM}
+    return irc_keywords()
 
 
 _IRC_KEYWORDS = _irc_keywords()

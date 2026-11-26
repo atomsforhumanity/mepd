@@ -100,6 +100,14 @@ IMAGINARY_CUTOFF_CM = 10.0
 #: place (qcopt: Hartree/bohr, mepd/engines/_qcopt.py `_FORCE`: 0.01 eV/A = 1.9447e-4 Eh/bohr; Sella: eV/A).
 #: Without it an IRC stops at the engine's default: qcopt's 5e-4 Eh/bohr = 0.026 eV/A for g-xTB through axtb.
 IRC_FMAX_EV_ANGSTROM = 0.01
+#: Most steps per IRC branch, as `mepd channels` asks for it (the paper's 3,000 per direction; Sella's default,
+#: c0d8d17's IRC). qcopt's own default is 300, at which a branch can stop above IRC_FMAX_EV_ANGSTROM.
+IRC_MAX_STEPS = 3000
+
+
+def irc_keywords() -> dict:
+    """The IRC keywords `mepd channels` passes to every IRC it runs (eV/Angstrom; the engine converts)."""
+    return {"fmax": IRC_FMAX_EV_ANGSTROM, "maxiter": IRC_MAX_STEPS}
 
 
 @dataclass

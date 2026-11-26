@@ -58,13 +58,13 @@ EPOCHS: dict[str, int] = {
     # 3: an identity reaction (start and end one species, other atoms bonded) is searched and its transition
     # states are channels; a numbering handed in that is not one of the mapper's mechanisms is searched
     # with its hydrogens placed among its symmetry variants, like any mechanism.
-    # 4: every IRC it runs (its follow-up) stops at 0.01 eV/A (mepd.compute.IRC_FMAX_EV_ANGSTROM), not at the
-    # engine's default (qcopt's 5e-4 Eh/bohr = 0.026 eV/A for g-xTB through axtb).
+    # 4: every IRC it runs (its follow-up) stops at 0.01 eV/A with at most 3,000 steps per branch
+    # (mepd.compute.irc_keywords), not at the engine's defaults (qcopt's 5e-4 Eh/bohr = 0.026 eV/A and 300 steps).
     "channels": 4,
     # The IRC-driven path search's step (mepd.irc_step; [path_min_inputs] step_verdict = "irc"): a string, the
     # transition state from it, its IRC and the minimized ends. Named by callers when it is on (not part of msmep's).
     # 2: a piece the FSM step does not settle (no accepted step, no split) is searched again with a GSM string.
-    # 3: its IRC stops at 0.01 eV/A (mepd.compute.IRC_FMAX_EV_ANGSTROM); A1 identity pieces and B3 soft-mode ends.
+    # 3: its IRC stops at 0.01 eV/A, at most 3,000 steps (mepd.compute.irc_keywords); A1 identity pieces; B3 ends.
     "irc_step": 3,
 }
 

@@ -60,9 +60,9 @@ def test_the_step_is_the_follow_ups_own_calculation(one_step, ri):
     e = mepd.energies(path, ri.engine)
     ts = mepd.find_ts(path[1 + int(np.argmax(e[1:-1]))], ri.engine, **ri.ts_inputs.find_ts_keywords(ri.engine))
     assert np.allclose(np.asarray(ts.coords), np.asarray(res.ts["structure"]["geometry"]), atol=1e-8)
-    from mepd.compute import IRC_FMAX_EV_ANGSTROM
+    from mepd.compute import irc_keywords
 
-    irc = mepd.irc(ts, ri.engine, fmax=IRC_FMAX_EV_ANGSTROM).path          # the step's own IRC force, as channels'
+    irc = mepd.irc(ts, ri.engine, **irc_keywords()).path          # the step's own IRC force, as channels'
     assert len(irc) == len(res.irc["path"]["structures"]) + 2
     for node, end in ((irc[0], res.irc["ends"][0]), (irc[-1], res.irc["ends"][1])):   # (the IRC is not bit-reproducible)
         assert np.allclose(np.asarray(node.coords), np.asarray(end["structure"]["geometry"]), atol=1e-3)
