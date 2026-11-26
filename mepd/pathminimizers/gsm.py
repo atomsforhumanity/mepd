@@ -52,6 +52,16 @@ from mepd.progress import log_at_level
 _HARTREE_TO_EV = 27.2114
 _KCAL_PER_HARTREE = 627.5
 
+#: GSM's live strings (one per gradient batch, about 3 per iteration) kept in its history (chain_trajectory, and so
+#: node_<i>_history/): `[path_min_inputs] history = "thinned"` (default) keeps every LIVE_HISTORY_EVERY-th one, the
+#: first included, plus the latest; "ends" keeps only the latest; a live viewer (mepd web,
+#: mepd.progress.live_viewer_attached) always gets "thinned". Keeping every one held 1.9-3.4 MiB per GSM iteration
+#: for the whole search (MSMEP keeps each node's GSM object), and 500-iteration searches ran out of memory (fsmts r1,
+#: review/fsmts_r1.md section 10). The live strings are a record only: GSM's result, the early stop and every reader
+#: of chain_trajectory but the written history use its last string (and [0], the initial path).
+LIVE_HISTORY_EVERY = 10
+HISTORY_MODES = ("thinned", "ends")
+
 
 def _graphless_copy(node, coords_bohr):
     """`node` at new coordinates, without a molecular graph. The live strings GSM's
@@ -933,6 +943,12 @@ class GSM(PathMinimizer):
         verify it with `check_if_elem_step` before trusting it, since a
         killed run is never as refined as one that converged naturally.
         """
+        from mepd.progress import live_viewer_attached
+
+        mode = str(getattr(self.parameters, "history", "thinned") or "thinned").lower()
+        if mode not in HISTORY_MODES:     # before the binary starts
+            raise ValueError(f"[path_min_inputs] history must be one of {HISTORY_MODES}, not {mode!r}")
+        keep_every = LIVE_HISTORY_EVERY if (mode == "thinned" or live_viewer_attached()) else 0
         executable = self._resolve_executable()
         # `./grad.py` is invoked by GSM via a bare `system("./grad.py ...")`
         # relying on its shebang + $PATH; grad.py itself only needs stdlib
@@ -984,6 +1000,16 @@ class GSM(PathMinimizer):
         # show progress -- there's nothing to await synchronously otherwise.
         history: list[Chain] = []
         early_stopped = False
+        live = {"n": 0, "latest_only": False}   # live strings seen; whether history[-1] is kept only as the latest
+
+        def keep_live(live_chain) -> None:
+            """history = the kept live strings (every keep_every-th, the first included) + the latest one."""
+            live["n"] += 1
+            if live["latest_only"]:
+                history.pop()
+            history.append(live_chain)
+            live["latest_only"] = not (keep_every and live["n"] % keep_every == 1)
+
         # With a RESTART seed, the string's real size is `len(seed_nodes)`
         # (see `_write_inputs`'s `nnodes_override`) -- NOT `path_min_inputs.nnodes`,
         # which only governs from-scratch growth and can silently mismatch
@@ -1059,7 +1085,7 @@ class GSM(PathMinimizer):
                     live_path, reactant, product, e_reactant, chain_parameters
                 )
                 if live_chain is not None:
-                    history.append(live_chain)   # display only
+                    keep_live(live_chain)        # display only
                     self._print_live_chain(live_chain, nnodes_target, seeded)
             if (allow_early_stop and not iteration_state.get("unsupported")
                     and any("opt_iter:" in c for c in stdout_chunks)
@@ -1122,7 +1148,7 @@ class GSM(PathMinimizer):
                     live_path, reactant, product, e_reactant, chain_parameters
                 )
                 if live_chain is not None:
-                    history.append(live_chain)
+                    keep_live(live_chain)
                     self._print_live_chain(live_chain, nnodes_target, seeded)
 
             if not early_stopped and (proc.returncode != 0 or not (workdir / "stringfile.xyz0000").exists()):

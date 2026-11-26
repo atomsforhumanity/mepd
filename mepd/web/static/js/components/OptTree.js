@@ -78,7 +78,7 @@ function TreeDiagram({ nodes, selected, onSelect }) {
         const p = pos[n.key];
         const [label, tone] = outcomeOf(n.outcome);
         const sub = n.outcome === 'running' ? 'in progress…'
-          : n.n_steps ? `${n.n_steps} step${n.n_steps === 1 ? '' : 's'}${n.barrier_kcal != null ? ` · ${fmt(n.barrier_kcal)} kcal` : ''}`
+          : n.n_steps ? `${n.n_steps} frame${n.n_steps === 1 ? '' : 's'}${n.barrier_kcal != null ? ` · ${fmt(n.barrier_kcal)} kcal` : ''}`
           : n.leaf_status ? n.leaf_status.replaceAll('_', ' ') : 'no search';
         return html`<g class=${`otree-node t-${tone} ${selected === n.key ? 'sel' : ''}`} transform=${`translate(${p.x},${p.y})`}
           onClick=${() => onSelect(n.key)}>

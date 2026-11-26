@@ -741,6 +741,9 @@ class RunInputs:
                 "timeout": None,
                 "keep_workdirs": False,
                 "seed_with_geodesic_interpolation": True,
+                # Live strings kept in the history (gsm.LIVE_HISTORY_EVERY): "thinned" (every 10th + the latest)
+                # or "ends" (only the latest; for high-throughput runs). A live viewer always gets "thinned".
+                "history": "thinned",
                 # On by default: GSM is stopped once a local minimum in the
                 # live string has held steady for
                 # `early_stop_persistence_window` consecutive updates (only
