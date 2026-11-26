@@ -439,7 +439,11 @@ class StepData:
         if self.irc_chain is not None:
             self.irc_chain.write_to_disk(Path(f"{stem}_irc.xyz"))
         if self.irc_failed:
-            Path(f"{stem}_irc_failed.txt").write_text(f"{self.irc_failed}\n")
+            # the follow-up's own format (cli_common): the reason, then the IRC numerics it failed under, so
+            # mepd channels does not count this IRC as owed and run it again
+            from mepd.cli_common import IRC_FAILED_EPOCH_PREFIX, _irc_epoch
+
+            Path(f"{stem}_irc_failed.txt").write_text(f"{self.irc_failed}\n{IRC_FAILED_EPOCH_PREFIX}{_irc_epoch()}\n")
         Path(f"{stem}_step.json").write_text(json.dumps({"irc_step": self.irc_step, **self.result.to_dict()}))
 
 

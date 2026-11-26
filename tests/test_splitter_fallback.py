@@ -132,3 +132,14 @@ def test_an_identity_piece_is_searched_and_other_one_molecule_pieces_are_skipped
     assert root.status != "identical_endpoints" and info["step_calls"] == 1 and root.info["decision"] == "leaf"
     root, info = split_route(S(0.0), S(1.0), step=Model().step, same=one, e_floor=0.0)
     assert root.status == "identical_endpoints" and info["step_calls"] == 0
+
+
+def test_a_failed_irc_note_carries_the_numerics_so_the_follow_up_does_not_run_it_again(tmp_path):
+    from mepd.cli_common import _irc_failure_is_current
+    from mepd.inputs import ChainInputs
+    from mepd.splitter import StepData, _chain
+
+    res = StepResult(verdict="failed", stage="irc", reason="ElectronicStructureError: no downhill")
+    chain = _chain([S(0.0), S(1.0)], [0.0, 0.0], ChainInputs())
+    StepData([chain], res, irc_failed="stage irc: no downhill").write_to_disk(tmp_path / "node_3.xyz")
+    assert _irc_failure_is_current(tmp_path / "node_3_irc_failed.txt")
