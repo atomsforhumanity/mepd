@@ -34,6 +34,15 @@ A transition state that converged with one imaginary mode is never dropped. If t
 the IRC, or the check of an IRC end fails, the piece ends as failed, with the stage and the reason in the tree
 (`tree.json`, `node_<k>_failed.txt` or `node_<k>_irc_failed.txt`).
 
+## Where the TS search starts: `[ts_inputs] ts_starts`
+
+With `ts_starts = n` (default 1), the TS search runs from the string's n highest interior images (equal energies:
+the lower index first), each at [ts_inputs]'s settings. Of the valid TSs (exactly one imaginary mode below the
+cutoff) the lowest-energy one is kept; energies within 1e-6 Eh are a tie, won by the lower image index. Only that TS
+goes on to the IRC and the verdict. If none is valid the step fails at "ts", and the fallback rule applies as
+before. Every candidate (image, outcome, energy, imaginary mode) and the chosen image are recorded:
+`ts_starts` in node_<k>_step.json and in tree.json's `irc_step`. With 1 the step is exactly as before.
+
 ## The first string: `step_string`
 
 `step_string = "fsm"` (the default) grows FSM's freezing string between the piece's ends. With

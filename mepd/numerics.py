@@ -64,7 +64,9 @@ EPOCHS: dict[str, int] = {
     # 3: an identity reaction (start and end one species, other atoms bonded) is searched and its transition
     # states are channels; a numbering handed in that is not one of the mapper's mechanisms is searched
     # with its hydrogens placed among its symmetry variants, like any mechanism.
-    "channels": 3,
+    # 4: the IRC-driven step can start its TS search from several images ([ts_inputs] ts_starts; the paper sets 3)
+    # and keeps the lowest valid TS; with ts_starts = 1 (the default) results are as before.
+    "channels": 4,
     # The IRC-driven path search's step (mepd.irc_step; [path_min_inputs] step_verdict = "irc"): a string, the
     # transition state from it, its IRC and the minimized ends. Named by callers when it is on (not part of msmep's).
     # 2: a piece the FSM step does not settle (no accepted step, no split) is searched again with a GSM string.

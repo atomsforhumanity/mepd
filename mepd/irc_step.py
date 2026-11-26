@@ -85,6 +85,7 @@ class StepResult:
     band_split: bool = False
     settings: dict = field(default_factory=dict)
     numerics_epoch: str = ""
+    ts_starts: Optional[dict] = None           # the TS search's starts: {"n", "chosen_image", "candidates": [...]}
     path_method: str = "FSM"                  # the string: "FSM", "geodesic" (the interpolation alone), or "GSM" (fallback)
     fallback_reason: Optional[str] = None     # set by the driver on a fallback step: why the FSM step was not used
     fallback_case: Optional[str] = None       # its case code (splitter.fallback_case)
@@ -328,19 +329,42 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
             out["band_minima"] = minima
             return done("band_minima")
 
-    # ---- transition state
-    ts_keywords = TSInputs(**settings["ts"]).find_ts_keywords(engine)
+    # ---- transition state: from the string's `ts_starts` highest interior images, the lowest-energy valid TS
+    ts_settings = TSInputs(**settings["ts"])
+    ts_keywords = ts_settings.find_ts_keywords(engine)
     cutoff = float(ts_keywords.get("imaginary_cutoff_cm", IMAGINARY_CUTOFF_CM))
-    try:
-        ts = stages.run("ts", lambda: find_ts(string.get_ts_node(), engine, **ts_keywords))
-        e_ts = stages.run("ts", lambda: energy(ts))
-    except WrongStationaryPointError as exc:
-        if getattr(exc, "structure", None) is not None:
+    e_path = np.asarray(string.energies, dtype=float)
+    # highest first; equal energies keep the lower index first (sorted is stable), so with one start this is
+    # string.get_ts_node()'s image (the first maximum)
+    starts = sorted(range(1, len(e_path) - 1), key=lambda i: -e_path[i])[:max(1, int(getattr(ts_settings, "ts_starts", 1) or 1))]
+    candidates, valid, first_failure = [], [], None
+    for i in starts:
+        rec = {"image": int(i), "outcome": None, "energy": None, "n_imaginary": None, "imaginary_cm": None,
+               "reason": None}
+        try:
+            ts_i = stages.run("ts", lambda i=i: find_ts(string[i], engine, **ts_keywords))
+            e_i = stages.run("ts", lambda: energy(ts_i))
+            rec.update(outcome="valid", energy=e_i, **{k: v for k, v in _frequency_summary(
+                getattr(ts_i, "frequencies", None), cutoff).items() if k in ("n_imaginary", "imaginary_cm")})
+            valid.append((e_i, int(i), ts_i))
+        except WrongStationaryPointError as exc:
+            freq = _frequency_summary(getattr(exc, "frequencies", None), cutoff)
+            rec.update(outcome="not a TS", reason=_err(exc), n_imaginary=freq["n_imaginary"], imaginary_cm=freq["imaginary_cm"])
+            first_failure = first_failure or exc
+        except Exception as exc:
+            rec.update(outcome="failed", reason=_err(exc))
+            first_failure = first_failure or exc
+        candidates.append(rec)
+    out["ts_starts"] = {"n": len(starts), "chosen_image": None, "candidates": candidates}
+    if not valid:
+        exc = first_failure
+        if isinstance(exc, WrongStationaryPointError) and getattr(exc, "structure", None) is not None:   # as before
             out["ts"] = {"structure": plain_structure(exc.structure), "energy": None, "converged": True,
                          **_frequency_summary(getattr(exc, "frequencies", None), cutoff)}
-        return done("failed", "ts", _err(exc))
-    except Exception as exc:
-        return done("failed", "ts", _err(exc))
+        reason = _err(exc) if len(starts) == 1 else f"no valid TS from {len(starts)} starts; first: {_err(exc)}"[:500]
+        return done("failed", "ts", reason)
+    e_ts, chosen, ts = choose_ts(valid)
+    out["ts_starts"]["chosen_image"] = chosen
     out["ts"] = {"structure": plain_structure(ts), "energy": e_ts, "converged": True,
                  **_frequency_summary(getattr(ts, "frequencies", None), cutoff)}
 
@@ -432,6 +456,17 @@ def is_identity_pair(a, b) -> bool:
     from mepd.compare import same_molecule
 
     return bool(same_molecule(a, b)) and not _same_atoms_bonded(a, b)
+
+
+#: Two valid TSs of one step whose energies differ by at most this (Hartree) are a tie; the lower image index wins.
+TS_TIE_HARTREE = 1e-6
+
+
+def choose_ts(valid: list) -> tuple:
+    """Of the valid TSs `(energy, image index, ts)` from a step's starts: the lowest energy; within TS_TIE_HARTREE of
+    it, the lowest image index (deterministic whatever order the starts ran in)."""
+    e_min = min(e for e, _, _ in valid)
+    return min((v for v in valid if v[0] - e_min <= TS_TIE_HARTREE), key=lambda v: v[1])
 
 
 class _Key:

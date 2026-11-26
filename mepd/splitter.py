@@ -479,6 +479,10 @@ def _record(piece: Piece) -> dict:
            "fallback_reason": res.fallback_reason, "fallback_case": res.fallback_case}
     if res.other_attempt:
         rec["other_attempt"] = {k: res.other_attempt.get(k) for k in ("path_method", "verdict", "stage", "reason")}
+    if res.ts_starts:   # the TS search's starts: each candidate's image, outcome, energy, imaginary mode; the chosen one
+        rec["ts_starts"] = {"n": res.ts_starts.get("n"), "chosen_image": res.ts_starts.get("chosen_image"),
+                            "candidates": [{k: c.get(k) for k in ("image", "outcome", "energy", "imaginary_cm")}
+                                           for c in res.ts_starts.get("candidates") or []]}
     for k in ("shortcut", "shortcut_applies", "bypassed_by_shortcut", "kept_from", "refused", "fallback_not_run",
               "off_path_step"):
         if k in piece.info:

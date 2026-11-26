@@ -274,3 +274,61 @@ def test_an_neb_fallback_step_is_the_same_step_on_mepds_neb():
     res = run_step(a, b, ri.engine, settings, path_method="NEB")
     assert res.path_method == "NEB" and res.path["neb_converged"] in (True, False) and res.path["neb_steps"] >= 1
     assert res.verdict == "elementary" and sorted(res.labels) == ["A", "B"] and res.ts["n_imaginary"] == 1
+
+
+def test_three_ts_starts_keep_the_lowest_valid_ts_and_record_every_candidate():
+    """[ts_inputs] ts_starts = 3: find_ts from the string's 3 highest interior images; the lowest-energy valid TS
+    goes on to the IRC; every candidate's image, outcome, energy and imaginary mode is recorded."""
+    ri3 = RunInputs(path_min_inputs={"step_verdict": "irc"}, ts_inputs={"ts_starts": 3})
+    a, b = _pair("one_step", -1)
+    res = run_step(a, b, ri3.engine, settings_from(ri3), path_method="geodesic")   # 20 images: 18 interior
+    rec = res.ts_starts
+    e = np.asarray(res.path["energies"])
+    top3 = sorted(range(1, len(e) - 1), key=lambda i: -e[i])[:3]
+    assert rec["n"] == 3 and [c["image"] for c in rec["candidates"]] == top3
+    ok = [c for c in rec["candidates"] if c["outcome"] == "valid"]
+    assert ok and rec["chosen_image"] in [c["image"] for c in ok]
+    assert np.isclose(res.ts["energy"], min(c["energy"] for c in ok), atol=1e-6)
+    assert res.verdict == "elementary" and res.ts["n_imaginary"] == 1
+
+
+def test_ts_starts_one_is_the_highest_image_as_before(one_step):
+    a, b, res = one_step
+    e = np.asarray(res.path["energies"])
+    assert res.ts_starts["n"] == 1 and res.ts_starts["chosen_image"] == 1 + int(np.argmax(e[1:-1]))
+
+
+def test_the_tie_break_is_energy_then_the_lower_image():
+    from mepd.irc_step import TS_TIE_HARTREE, choose_ts
+
+    assert choose_ts([(-10.0, 5, "a"), (-10.0 - 0.5 * TS_TIE_HARTREE, 7, "b"), (-9.0, 2, "c")])[1] == 5   # a tie: 5
+    assert choose_ts([(-10.0, 5, "a"), (-10.0 - 2 * TS_TIE_HARTREE, 7, "b")])[1] == 7                     # lower wins
+    assert choose_ts([(-10.0, 9, "a"), (-10.0, 3, "b"), (-10.0, 6, "c")])[1] == 3
+
+
+def test_no_valid_ts_from_any_start_fails_the_step_at_ts(monkeypatch):
+    import mepd.compute as compute
+    from mepd.errors import WrongStationaryPointError
+
+    def never(node, engine, **kw):
+        raise WrongStationaryPointError("2 imaginary modes (test)", structure=node, frequencies=None)
+
+    monkeypatch.setattr(compute, "find_ts", never)
+    ri3 = RunInputs(path_min_inputs={"step_verdict": "irc"}, ts_inputs={"ts_starts": 3})
+    a, b = _pair("one_step", -1)
+    res = run_step(a, b, ri3.engine, settings_from(ri3))
+    n = min(3, len(res.path["energies"]) - 2)                     # as many starts as the string has interior images
+    assert n >= 2 and res.ts_starts["n"] == n
+    assert res.verdict == "failed" and res.stage == "ts" and res.reason.startswith(f"no valid TS from {n} starts")
+    assert res.ts_starts["chosen_image"] is None and all(c["outcome"] == "not a TS" for c in res.ts_starts["candidates"])
+
+
+def test_the_tree_record_lists_the_ts_starts(tmp_path):
+    from mepd.msmep import MSMEP
+
+    ri3 = RunInputs(path_min_inputs={"step_verdict": "irc"}, ts_inputs={"ts_starts": 3})
+    tree = MSMEP(inputs=ri3).run_recursive_minimize(_pair("one_step", -1))
+    tree.write_to_disk(tmp_path / "tree")
+    rec = json.loads((tmp_path / "tree" / "tree.json").read_text())["nodes"][0]["irc_step"]["ts_starts"]
+    assert rec["n"] >= 2 and rec["chosen_image"] in [c["image"] for c in rec["candidates"]]
+    assert all(set(c) == {"image", "outcome", "energy", "imaginary_cm"} for c in rec["candidates"])

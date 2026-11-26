@@ -440,7 +440,10 @@ class TSInputs:
     `check_frequencies`: accept only a structure with exactly one imaginary
     mode below -`imaginary_cutoff_cm` cm^-1. `exact_hessian` (g-xTB): start
     Sella from g-xTB's Hessian, renewed every `hessian_every` steps (0 = only
-    at the start).
+    at the start). `ts_starts` (the IRC-driven path search's step only,
+    mepd.irc_step): the TS search starts from the path's `ts_starts` highest
+    interior images and keeps the lowest-energy valid TS (1 = the highest
+    image only, as before).
     """
 
     fmax: float = 0.001
@@ -450,6 +453,7 @@ class TSInputs:
     imaginary_cutoff_cm: float = 10.0
     exact_hessian: bool = True
     hessian_every: int = 0
+    ts_starts: int = 1
 
     def find_ts_keywords(self, engine=None) -> dict:
         """The keywords for `mepd.find_ts` (Hessian ones only for the g-xTB engine)."""
