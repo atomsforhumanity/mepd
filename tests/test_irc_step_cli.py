@@ -148,3 +148,41 @@ def test_a_band_trees_record_is_what_it_was():
                    "pseudo_irc": {"verdict": "split"}, "outcome": "elementary", "why": "The path is one elementary step."}
     assert list(rec) == ["leaf_status", "n_steps", "converged", "split_criterion", "error", "traceback",
                          "n_rejected_pieces", "path_method_used", "fallback_reason", "pseudo_irc", "outcome", "why"]
+
+
+@pytest.mark.skipif(__import__("shutil").which("gsm") is None, reason="no molecularGSM binary")
+@pytest.mark.parametrize("gsm_fails", [False, True])
+def test_channels_with_the_gsm_fallback_writes_and_reads_its_nodes(tmp_path, monkeypatch, gsm_fails):
+    """The fallback end to end: every FSM string fails, so every piece is searched with GSM; channels writes the
+    tree (tree.json's path_method_used / fallback_case), exports the GSM leaves' TS and IRC and classifies them.
+    With GSM failing too, each piece ends failed at "path" with no string, and the run still finishes."""
+    from mepd.pathminimizers.fneb import FreezingNEB
+    from mepd.pathminimizers.gsm import GSM
+
+    def boom(self):
+        raise RuntimeError("forced failure (test)")
+
+    monkeypatch.setattr(FreezingNEB, "optimize_chain", boom)
+    if gsm_fails:
+        monkeypatch.setattr(GSM, "optimize_chain", boom)
+    prof = tmp_path / "irc.toml"
+    prof.write_text('[path_min_inputs]\nstep_verdict = "irc"\ngsm_inputs = { nnodes = 9, node_threads = 1 }\n')
+    out = tmp_path / "out"
+    res = CliRunner().invoke(app, ["channels", *_ends("one_step", -1), "-i", str(prof), "--workers", "1",
+                                   "--no-parallel", "--max-pairs", "1", "-o", str(out)])
+    assert gsm_fails or res.exit_code == 0, res.output[-2000:]
+    recs = [r for t in (out / "pairs").glob("*/tree") for r in json.loads((t / "tree.json").read_text())["nodes"]]
+    stepped = [r for r in recs if r.get("irc_step")]
+    assert stepped and all(r["irc_step"]["fallback_case"] == "failed_path" for r in stepped)
+    if gsm_fails:     # no pair completed: channels says so; the failed node still says which attempts failed
+        assert "No pairs completed successfully" in res.output
+        assert all(r["leaf_status"] == "path_failed" and r["path_method_used"] == "GSM" for r in stepped)
+        assert all(r["irc_step"]["verdict"] == "failed" and r["irc_step"]["stage"] == "path" for r in stepped)
+        assert all(r["irc_step"]["other_attempt"]["path_method"] == "FSM" for r in stepped)
+    else:
+        assert all(r["path_method_used"] == "GSM" and r["fallback_reason"].startswith("[failed_path]") for r in stepped)
+        assert any(r["irc_step"]["verdict"] == "elementary" for r in stepped)
+        assert list((out / "ts").glob("ts_pair_*_leaf_*_irc.xyz")) and list((out / "channels").iterdir())
+        steps = [json.loads(fp.read_text()) for fp in (out / "pairs").glob("*/tree/node_*_step.json")]
+        assert all(s["path_method"] == "GSM" and s["other_attempt"]["path_method"] == "FSM" for s in steps
+                   if "kept_from" not in s["irc_step"])

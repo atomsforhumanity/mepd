@@ -48,7 +48,7 @@ def test_one_step_reaction_is_elementary_with_its_ts_and_irc(one_step, ri):
     if res.counts is not None:   # the engine's own tally (axtb_backend.call_counts, not on the paper build)
         assert set(res.counts) == {"path", "ts", "irc", "ends"} and res.counts["ts"]["hessians"] >= 1
         assert all(res.counts[s]["gradients"] > 0 for s in res.counts)
-    assert "irc_step=2" in res.numerics_epoch and res.settings == settings_from(ri)
+    assert "irc_step=3" in res.numerics_epoch and res.settings == settings_from(ri)
     assert StepResult.from_dict(json.loads(json.dumps(res.to_dict()))) == res
 
 
@@ -60,7 +60,9 @@ def test_the_step_is_the_follow_ups_own_calculation(one_step, ri):
     e = mepd.energies(path, ri.engine)
     ts = mepd.find_ts(path[1 + int(np.argmax(e[1:-1]))], ri.engine, **ri.ts_inputs.find_ts_keywords(ri.engine))
     assert np.allclose(np.asarray(ts.coords), np.asarray(res.ts["structure"]["geometry"]), atol=1e-8)
-    irc = mepd.irc(ts, ri.engine).path
+    from mepd.compute import IRC_FMAX_EV_ANGSTROM
+
+    irc = mepd.irc(ts, ri.engine, fmax=IRC_FMAX_EV_ANGSTROM).path          # the step's own IRC force, as channels'
     assert len(irc) == len(res.irc["path"]["structures"]) + 2
     for node, end in ((irc[0], res.irc["ends"][0]), (irc[-1], res.irc["ends"][1])):   # (the IRC is not bit-reproducible)
         assert np.allclose(np.asarray(node.coords), np.asarray(end["structure"]["geometry"]), atol=1e-3)

@@ -834,6 +834,16 @@ def _irc_failure_reason(ts_dir: Path, label: str) -> str:
     return re.sub(r"-?\d+(\.\d+)?([eE][-+]?\d+)?", "#", lines[0] if lines else "")[:120] or "empty failure note"
 
 
+#: Every IRC channels runs stops at the paper's force (mepd.compute.IRC_FMAX_EV_ANGSTROM), not the engine's default.
+def _irc_keywords() -> dict:
+    from mepd.compute import IRC_FMAX_EV_ANGSTROM
+
+    return {"fmax": IRC_FMAX_EV_ANGSTROM}
+
+
+_IRC_KEYWORDS = _irc_keywords()
+
+
 def _ts_and_irc_once(node, label: str, ts_dir: Path, run_inputs: RunInputs, charge: int, multiplicity: int):
     """A leaf's TS and IRC: from disk if done before, else computed (and
     written). A TS optimization that failed is recorded, so a rerun into the
@@ -845,11 +855,11 @@ def _ts_and_irc_once(node, label: str, ts_dir: Path, run_inputs: RunInputs, char
             # The TS is on disk, its IRC is not: the run was stopped between the two, or the IRC failed
             # under other numerics. Run the IRC on the stored TS.
             return _optimize_ts_and_irc(result.ts_node, run_inputs, ts_dir, run_irc=True, label=label,
-                                        already_optimized=True) or result
+                                        already_optimized=True, irc_keywords=_IRC_KEYWORDS) or result
         return result
     if _ts_opt_failed(ts_dir, label):
         return None
-    result = _optimize_ts_and_irc(node, run_inputs, ts_dir, run_irc=True, label=label)
+    result = _optimize_ts_and_irc(node, run_inputs, ts_dir, run_irc=True, label=label, irc_keywords=_IRC_KEYWORDS)
     if result is None:
         ts_dir.mkdir(parents=True, exist_ok=True)
         _ts_opt_failed_path(ts_dir, label).write_text("transition-state optimization failed\n")

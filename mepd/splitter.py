@@ -487,6 +487,8 @@ def tree_node(piece: Piece, parameters, with_children: bool = True):
         node.leaf_status = f"{res.stage}_failed"
         node.leaf_error_type, node.leaf_error, node.leaf_traceback = f"stage {res.stage}", res.reason, ""
         node.failed_chain = string if string is not None else ends
+        node.step_record = {"path_method_used": res.path_method, "fallback_reason": res.fallback_reason,
+                            "irc_step": _record(piece)}        # tree.json (tree_log.node_record): which attempts failed
     else:
         ts = irc = failed = None
         chains = [string]

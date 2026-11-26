@@ -104,8 +104,10 @@ def node_record(node, n_children: int | None = None) -> dict:
     }
     # FSM-TS: which method made this node's path, why it fell back to GSM/NEB, what the pseudo-IRC found.
     # step_verdict = "irc": the step's verdict, its IRC end labels and what the driver made of them.
+    # A splitter node that failed before it had a path or a TS has no data: its record is on the node (step_record).
+    held = getattr(node, "step_record", None) or {}
     for key in ("path_method_used", "fallback_reason", "pseudo_irc", "irc_step"):
-        value = getattr(data, key, None) if data is not None else None
+        value = getattr(data, key, None) if data is not None else held.get(key)
         if value is not None:
             rec[key] = value
     if getattr(node, "leaf_error", None):
