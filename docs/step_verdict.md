@@ -34,6 +34,14 @@ A transition state that converged with one imaginary mode is never dropped. If t
 the IRC, or the check of an IRC end fails, the piece ends as failed, with the stage and the reason in the tree
 (`tree.json`, `node_<k>_failed.txt` or `node_<k>_irc_failed.txt`).
 
+## The first string: `step_string`
+
+`step_string = "fsm"` (the default) grows FSM's freezing string between the piece's ends. With
+`step_string = "geodesic"` the string is the geodesic interpolation itself ([gi_inputs] nimages images, nothing
+optimized: the path every method starts from, as the network builder's fast TS search uses it), and the TS search
+starts from its highest image. Everything after the string (the TS at [ts_inputs], the IRC, the ends, the verdict,
+the string-minima split, the GSM fallback) is the same. Nodes record `path_method_used = "geodesic"`.
+
 ## The GSM fallback
 
 With FSM-TS's `fallback = "GSM"` (its default), a piece whose step gives neither an accepted step nor a split is

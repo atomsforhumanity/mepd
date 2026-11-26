@@ -240,3 +240,24 @@ def test_a_gsm_step_records_how_each_gsm_run_ended(ri):
     att = res.path["gsm_attempts"]
     assert att and all("stop" in x and "converged" in x for x in att)
     assert json.loads(json.dumps(res.to_dict()))["path"]["gsm_attempts"] == att
+
+
+def test_a_geodesic_step_starts_the_ts_search_from_the_interpolation_itself(ri):
+    """step_string = "geodesic": the string is the geodesic interpolation (gi_inputs.nimages images, nothing
+    optimized), then the same TS, IRC and verdict as an FSM step."""
+    a, b = _pair("one_step", -1)
+    res = run_step(a, b, ri.engine, settings_from(ri), path_method="geodesic")
+    assert res.path_method == "geodesic" and len(res.path["structures"]) == ri.gi_inputs.nimages
+    assert res.verdict == "elementary" and sorted(res.labels) == ["A", "B"] and res.ts["n_imaginary"] == 1
+
+
+def test_step_string_geodesic_runs_the_recursive_search_on_the_interpolation():
+    from mepd.errors import InputsError
+    from mepd.msmep import MSMEP
+
+    with pytest.raises(InputsError):
+        RunInputs(path_min_inputs={"step_verdict": "irc", "step_string": "lst"})
+    ri = RunInputs(path_min_inputs={"step_verdict": "irc", "step_string": "geodesic"})
+    tree = MSMEP(inputs=ri).run_recursive_minimize(_pair("one_step", -1))
+    assert tree.data.path_method_used == "geodesic" and tree.data.result.verdict == "elementary"
+    assert splitter.step_string_method(RunInputs(path_min_inputs={"step_verdict": "irc"}).path_min_inputs) == "FSM"

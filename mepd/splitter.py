@@ -57,12 +57,19 @@ HONOURED_PATH_KEYS = ("step_verdict", "band_min_drop_kcal", "max_min_iter", "max
                       "barrier_thre", "tangent", "tangent_alpha", "use_xtb_grow", "distance_metric", "min_images",
                       "todd_way", "dist_err", "phi", "drstep", "skip_identical_graphs", "direct_only",
                       "recursive_split_max_depth", "recursive_split_deadline", "max_path_searches",
-                      "path_search_counter", "fallback", "gsm_inputs")
+                      "path_search_counter", "fallback", "gsm_inputs", "step_string")
 
 
 def enabled(inputs) -> bool:
     """The profile asks for the IRC-driven path search (`[path_min_inputs] step_verdict = "irc"`)."""
     return str(getattr(getattr(inputs, "path_min_inputs", None), "step_verdict", "band") or "band").lower() == "irc"
+
+
+def step_string_method(pmi) -> str:
+    """The first string of every step: `[path_min_inputs] step_string` "fsm" (the default: FSM-TS's freezing
+    string) or "geodesic" (the geodesic interpolation itself, as the network builder's fast TS search starts)."""
+    value = str(getattr(pmi, "step_string", "fsm") or "fsm").lower()
+    return {"fsm": "FSM", "geodesic": "geodesic"}[value]
 
 
 def check_profile(inputs, given_keys=()) -> None:
@@ -95,6 +102,8 @@ def check_profile(inputs, given_keys=()) -> None:
         raise InputsError('step_verdict = "irc" does not run with defer_split_pieces; use step_verdict = "band".')
     from mepd.irc_step import fallback_method
 
+    if str(getattr(pmi, "step_string", "fsm") or "fsm").lower() not in ("fsm", "geodesic"):
+        raise InputsError(f'step_string must be "fsm" or "geodesic", not {getattr(pmi, "step_string", None)!r}.')
     if fallback_method(pmi) not in (None, "GSM"):
         raise InputsError(f'step_verdict = "irc" falls back to GSM or to nothing; fallback = '
                           f'{getattr(pmi, "fallback", None)!r} is not supported (use "GSM" or "none").')
@@ -282,8 +291,8 @@ def _piece(piece: Piece, parent: Optional[int], behind: tuple, ahead: tuple, st:
         case = fallback_case(res, *decide(res)) if res.verdict != "failed" else fallback_case(res, None, None)
         if st.fallback_step is not None and case is not None:
             first = res
-            reason = (f"[{case}] FSM step failed at stage {res.stage}: {res.reason}" if res.verdict == "failed"
-                      else f"[{case}] FSM step unconnected: IRC ends {list(decide(res)[0])}")[:500]
+            reason = (f"[{case}] {res.path_method} step failed at stage {res.stage}: {res.reason}" if res.verdict == "failed"
+                      else f"[{case}] {res.path_method} step unconnected: IRC ends {list(decide(res)[0])}")[:500]
             piece.result = res                     # kept if a budget stops the fallback
             st.events.append({"event": "fallback", "piece": piece.index, "method": "GSM", "reason": reason})
             res, split_at_minima = attempt(st.fallback_step)
@@ -566,6 +575,7 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
     a, b = plain_structure(start), plain_structure(end)
     nodes[id(a)], nodes[id(b)] = (a, start), (b, end)
     direct_only = bool(getattr(pmi, "direct_only", False))
+    step_string = step_string_method(pmi)
 
     def on_target(x: dict, y: dict) -> bool:
         return not direct_only or any(same(s, q, stereo=False) for s in (x, y) for q in (a, b))
@@ -589,7 +599,8 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
     else:
         e_floor = float(np.min(energies([start, end], engine)))
     root, summary = split_route(
-        a, b, step=lambda x, y, band_split: run_step(as_node(x), as_node(y), engine, settings, band_split=band_split),
+        a, b, step=lambda x, y, band_split: run_step(as_node(x), as_node(y), engine, settings, band_split=band_split,
+                                                     path_method=step_string),
         same=same, e_floor=e_floor, params=params, over=lambda: search_control.search_over(pmi),
         started=lambda: search_control.count_path_search(pmi), on_target=on_target, on_piece=on_piece,
         first_index=int(tree_node_index),

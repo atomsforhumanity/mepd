@@ -85,7 +85,7 @@ class StepResult:
     band_split: bool = False
     settings: dict = field(default_factory=dict)
     numerics_epoch: str = ""
-    path_method: str = "FSM"                  # what grew the string: "FSM", or "GSM" (the driver's fallback)
+    path_method: str = "FSM"                  # the string: "FSM", "geodesic" (the interpolation alone), or "GSM" (fallback)
     fallback_reason: Optional[str] = None     # set by the driver on a fallback step: why the FSM step was not used
     fallback_case: Optional[str] = None       # its case code (splitter.fallback_case)
     other_attempt: Optional[dict] = None      # set by the driver after a fallback: the attempt not kept, to_dict()
@@ -202,7 +202,8 @@ def _frequency_summary(freqs, cutoff_cm: float) -> dict:
 # ---------------------------------------------------------------- the step
 def run_step(start, end, engine, settings: dict, *, band_split: bool = False, path_method: str = "FSM") -> StepResult:
     """One step for the pair (`start`, `end`: StructureNodes in the same atom order). See the module docstring.
-    `path_method`: "FSM" (the freezing string) or "GSM" (with `settings["gsm"]`)."""
+    `path_method`: "FSM" (the freezing string), "geodesic" (the interpolation itself, no optimization: the string
+    the other methods start from; `[path_min_inputs] step_string = "geodesic"`) or "GSM" (with `settings["gsm"]`)."""
     from mepd.chain import Chain
     from mepd.compare import same_molecule
     from mepd.compute import IMAGINARY_CUTOFF_CM, energies, find_ts, irc, minimize
@@ -213,8 +214,8 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
     from mepd.msmep import MSMEP
     from mepd.pathminimizers.fneb import FreezingNEB
 
-    if path_method not in ("FSM", "GSM"):
-        raise ValueError(f"path_method must be FSM or GSM, not {path_method!r}")
+    if path_method not in ("FSM", "GSM", "geodesic"):
+        raise ValueError(f"path_method must be FSM, geodesic or GSM, not {path_method!r}")
     stages = _Stages()
     out: dict[str, Any] = {"band_split": bool(band_split), "settings": settings, "path_method": path_method}
     path_info: dict = {}
@@ -259,6 +260,8 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
                 path_info["gsm_converged"] = gsm.gsm_converged     # its own -TS- end, not its iteration limit
                 path_info["gsm_attempts"] = [dict(a) for a in gsm.gsm_attempts]   # each run's ending (stop label)
             minimizer = gsm
+        elif path_method == "geodesic":   # the interpolated path as the string: the TS search starts from its peak
+            minimizer = SimpleNamespace(optimized=initial_chain(seed, chain_inputs, gi_inputs), chain_trajectory=[])
         else:
             optimizer = MSMEP._build_neb_optimizer(SimpleNamespace(inputs=SimpleNamespace(optimizer_kwds=settings["optimizer"])))
             minimizer = FreezingNEB(initial_chain=initial_chain(seed, chain_inputs, gi_inputs), engine=engine,
