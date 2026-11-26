@@ -257,6 +257,13 @@ _GUARDED = ("compute_energies", "compute_gradients", "compute_geometry_optimizat
             "compute_geometry_optimizations", "compute_transition_state", "compute_irc_chain")
 
 
+# An IRC branch ends where the largest atomic force falls below this (eV/Angstrom), whichever optimizer follows it
+# (Sella in ASEEngine, qcopt for the g-xTB engine's default). At 0.1 an IRC can stop on a shoulder well above the
+# minimum, and minimizing from there can slide into another isomer that a bond-graph comparison does not see;
+# qcopt's own default, 5e-4 Hartree/bohr (0.026 eV/Angstrom), is looser than Sella's path was.
+IRC_FMAX = 0.01
+
+
 @dataclass
 class Engine(ABC):
     finite_difference_hessian_step_size: ClassVar[float] = 1e-3

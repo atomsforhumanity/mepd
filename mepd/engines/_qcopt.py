@@ -30,6 +30,7 @@ from typing import Any
 import numpy as np
 from qcref import constants as c
 
+from mepd.engines.engine import IRC_FMAX
 from mepd.errors import ElectronicStructureError, GeometryOptimizationNotConvergedError
 from mepd.fakeoutputs import FakeQCIOOutput, FakeQCIOResults
 from mepd.nodes.node import StructureNode
@@ -191,7 +192,8 @@ def transition_state(engine, node: StructureNode, *, fmax: float, maxiter: int, 
 def irc(engine, ts_node: StructureNode, keywords: dict[str, Any] | None = None):
     """Follow the IRC down both sides of `ts_node`; a Chain from one end to the other.
 
-    mepd's keywords: `fmax` (eV/Angstrom; a branch ends below it, default qcopt's
+    mepd's keywords: `fmax` (eV/Angstrom; a branch ends below it, default
+    mepd.engines.engine.IRC_FMAX, 0.01, as on the Sella path; qcopt's own default is
     5e-4 Hartree/bohr = 0.026 eV/Angstrom), `maxiter`/`steps` (per branch) and `dx`
     (Sella's step, Angstrom amu^1/2; becomes qcopt's `step_size` in bohr amu^1/2).
     The ends are not minimized here (`mepd.irc` does that).
@@ -205,6 +207,7 @@ def irc(engine, ts_node: StructureNode, keywords: dict[str, Any] | None = None):
     _reject_sella_options(kwds, "IRC")
     if "fmax" in kwds:
         kwds["gmax"] = float(kwds.pop("fmax")) * _FORCE
+    kwds.setdefault("gmax", IRC_FMAX * _FORCE)    # neither given: mepd's IRC end, not qcopt's looser one
     if any(k in kwds for k in ("maxiter", "maxit", "steps")):
         kwds["max_steps"] = _pop_steps(kwds, 300)
     if "dx" in kwds:

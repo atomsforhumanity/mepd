@@ -36,7 +36,9 @@ EPOCHS: dict[str, int] = {
     "ts_search": 1,
     # 2: an IRC whose minimized end keeps a small imaginary mode (down to -35 cm^-1, mepd.irc_ends) is returned
     #    with that end marked instead of failing: more IRCs succeed.
-    "irc": 2,
+    # 3: the g-xTB engine's default IRC (qcopt) ends a branch below 0.01 eV/Angstrom (mepd.engines.engine.IRC_FMAX),
+    #    as the Sella path does, not at qcopt's 5e-4 Hartree/bohr (0.026 eV/Angstrom).
+    "irc": 3,
     # 2: 9eda03d, tangent without rigid motion; axtb's SCF failures caught.
     "neb": 2,
     "fneb": 1,

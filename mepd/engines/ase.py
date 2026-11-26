@@ -17,7 +17,7 @@ from mepd.qcdata_structure_helpers import (
 )
 
 from mepd.chain import Chain
-from mepd.engines.engine import Engine
+from mepd.engines.engine import IRC_FMAX, Engine
 from mepd.errors import (
     EnergiesNotComputedError,
     GradientsNotComputedError,
@@ -505,9 +505,7 @@ class ASEEngine(Engine):
             )
 
         ts_keywords = dict(keywords or {})
-        # 0.01 eV/Angstrom: at 0.1 an IRC can stop on a shoulder well above the minimum, and minimizing from
-        # there can slide into another isomer that a bond-graph comparison does not see
-        fmax = float(ts_keywords.pop("fmax", 0.01))
+        fmax = float(ts_keywords.pop("fmax", IRC_FMAX))    # mepd.engines.engine.IRC_FMAX: why 0.01 eV/Angstrom
         steps = int(ts_keywords.pop("maxiter", ts_keywords.pop("maxit", ts_keywords.pop("steps", 3000))))
 
         optimizer_kwds = ts_keywords.pop("optimizer_kwds", ts_keywords.pop("optimizer_kwargs", {}))
