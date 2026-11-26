@@ -71,7 +71,7 @@ def test_an_end_check_is_plain_frozen_data():
     check = classify_irc_end(np.array([80.0, -25.0]), escapes_tried=3)
     assert check.to_dict() == {"status": "soft_mode", "lowest_frequency_cm1": -25.0, "n_imaginary": 1,
                                "cutoff_cm1": 10.0, "soft_limit_cm1": IRC_END_SOFT_LIMIT_CM, "escapes_tried": 3,
-                               "branch_end": None}
+                               "branch_end": None, "raw_fmax_ev_a": None}
     assert EndCheck.from_dict(json.loads(json.dumps(check.to_dict()))) == check
     assert check.accepted and not classify_irc_end([-300.0]).accepted
     with pytest.raises(Exception):

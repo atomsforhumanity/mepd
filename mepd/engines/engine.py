@@ -262,6 +262,13 @@ _GUARDED = ("compute_energies", "compute_gradients", "compute_geometry_optimizat
 # minimum, and minimizing from there can slide into another isomer that a bond-graph comparison does not see;
 # qcopt's own default, 5e-4 Hartree/bohr (0.026 eV/Angstrom), is looser than Sella's path was.
 IRC_FMAX = 0.01
+# The most steps per IRC branch on both paths: Sella's own default, which mepd's IRCs always took; qcopt's is 300 (a
+# branch ran out at 0.014 eV/Angstrom in the channels paper's pilot). The step itself is not shared: each optimizer
+# keeps its own (Sella 0.1 Angstrom amu^1/2, qcopt 0.3 bohr amu^1/2). qcopt takes a first step from a TS that
+# is not exactly stationary as overshooting when the leftover gradient points along it, and a shorter first step
+# makes that likelier: at 0.1 Angstrom amu^1/2 its IRC of tests/test_subsystem.py's 25-atom box stopped with "no
+# descent from the transition state", at its own 0.3 it runs.
+IRC_MAX_STEPS = 3000
 
 
 @dataclass

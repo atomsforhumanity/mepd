@@ -17,6 +17,7 @@ of its own gets geomeTRIC's.
 from __future__ import annotations
 
 import inspect
+import logging
 from dataclasses import dataclass
 from typing import Any, Sequence, overload
 
@@ -25,6 +26,8 @@ import numpy as np
 from mepd.errors import ConvergenceError, UnsupportedOperation
 from mepd.nodes.node import StructureNode
 from mepd.units import HARTREE_TO_KCAL
+
+log = logging.getLogger(__name__)
 
 __all__ = ["energies", "optimize", "minimize", "frequencies", "Frequencies", "find_ts", "irc", "IRCResult",
            "interpolate", "barrier_kcal", "IMAGINARY_CUTOFF_CM"]
@@ -287,6 +290,30 @@ class IRCResult:
         return list(self.path.nodes)
 
 
+
+def _irc_raw_ends(chain) -> dict:
+    """{"first"/"last": {"branch_end", "raw_fmax_ev_a"}} of an IRC as the engine returned it: the IRC program's end
+    code of each branch (qcopt's, on `chain._irc_branch_ends`; None otherwise) and the largest atomic force at each
+    raw end, from its cached gradient. A raw end above IRC_FMAX (the branch stopped early: out of steps, flat,
+    energy rose, stalled) is logged; the end is minimized as any other."""
+    from qcref import constants as c
+
+    from mepd.engines.engine import IRC_FMAX
+
+    ev_per_hartree_bohr = float(c.ANGSTROM_TO_BOHR) / float(c.EV_TO_HARTREE)
+    codes = getattr(chain, "_irc_branch_ends", None) or {}
+    out = {}
+    for side, node in (("first", chain.nodes[0]), ("last", chain.nodes[-1])):
+        g = getattr(node, "_cached_gradient", None)
+        fmax = None
+        if g is not None:
+            fmax = float(np.linalg.norm(np.asarray(g, dtype=float).reshape(-1, 3), axis=1).max()) * ev_per_hartree_bohr
+        if fmax is not None and fmax > IRC_FMAX:
+            log.warning("IRC: the %s end stopped at %.4f eV/Angstrom, above IRC_FMAX %.3g (branch end: %s); it is "
+                        "minimized as any end", side, fmax, IRC_FMAX, codes.get(side) or "not given")
+        out[side] = {"branch_end": codes.get(side), "raw_fmax_ev_a": None if fmax is None else round(fmax, 6)}
+    return out
+
 def irc(ts: StructureNode, engine, *, minimize_ends: bool = True, end_keywords: dict | None = None,
         **keywords: Any) -> IRCResult:
     """Follow the IRC down both sides of a transition state.
@@ -326,8 +353,10 @@ def irc(ts: StructureNode, engine, *, minimize_ends: bool = True, end_keywords: 
         raise ConvergenceError(f"IRC failed: {type(exc).__name__}: {exc}") from exc
     if chain is None or len(chain.nodes) < 2:
         raise ConvergenceError("IRC returned no path.")
+    raw = _irc_raw_ends(chain)
     if not minimize_ends:
-        return IRCResult(path=chain, irc_path=chain, end_checks=(classify_irc_end(None), classify_irc_end(None)))
+        return IRCResult(path=chain, irc_path=chain,
+                         end_checks=tuple(classify_irc_end(None, **raw[side]) for side in ("first", "last")))
     keywords_ = dict(end_keywords or {})
     cutoff = float(keywords_.get("imaginary_cutoff_cm", IMAGINARY_CUTOFF_CM))
     ends, checks, failure = [], [], None
@@ -336,15 +365,15 @@ def irc(ts: StructureNode, engine, *, minimize_ends: bool = True, end_keywords: 
             node = minimize(end, engine, **keywords_)
             freqs = getattr(node, "frequencies", None)   # None: the check was switched off
             check = classify_irc_end(None if freqs is None else freqs.wavenumbers_cm, cutoff=cutoff,
-                                     escapes_tried=getattr(node, "saddle_escapes", None))
+                                     escapes_tried=getattr(node, "saddle_escapes", None), **raw[side])
         except WrongStationaryPointError as exc:
             node, freqs = exc.structure, exc.frequencies
             check = classify_irc_end(None if freqs is None else freqs.wavenumbers_cm, cutoff=cutoff,
-                                     escapes_tried=exc.saddle_escapes)
+                                     escapes_tried=exc.saddle_escapes, **raw[side])
             if node is None or check.status != "soft_mode":
                 failure = failure or (side, exc)
         except ConvergenceError as exc:
-            node, check = None, classify_irc_end(None, minimized=False, cutoff=cutoff)
+            node, check = None, classify_irc_end(None, minimized=False, cutoff=cutoff, **raw[side])
             failure = failure or (side, exc)
         ends.append(node)
         checks.append(check)

@@ -1138,11 +1138,26 @@ class GXTBCalculator(Engine):
         keywords: dict[str, Any] | None = None,
     ) -> Chain:
         """Compute an IRC with `ts_optimizer` ("sella" through ASE, or "qcopt"
-        from g-xTB's Hessian at the TS) using local g-xTB energies/gradients."""
+        from g-xTB's Hessian at the TS) using local g-xTB energies/gradients.
+
+        A qcopt IRC that fails is run again with Sella, and the chain says so: each branch's end code
+        (`chain._irc_branch_ends`, read into the IRC's end checks) is "sella (qcopt: <why>)". qcopt 0.2 ends a
+        branch whose first step already has a gradient below the end criterion, and then fails the IRC because
+        that branch did not go below the TS: from a saddle as flat as -26 cm^-1 (the channels paper's pilot,
+        RXN_0000108194) it failed every time, where Sella's IRC reaches both minima."""
         if self._ts_optimizer() == "qcopt":
             from mepd.engines import _qcopt
+            from mepd.errors import ElectronicStructureError
 
-            return _qcopt.irc(self, ts_node, keywords)
+            try:
+                return _qcopt.irc(self, ts_node, keywords)
+            except ElectronicStructureError as exc:
+                why = str(getattr(exc, "msg", None) or exc).splitlines()[0]
+                log.warning("%s; running the IRC with Sella instead", why)
+                chain = self._as_ase_engine_for_node(ts_node).compute_irc_chain(ts_node=ts_node, keywords=keywords)
+                code = f"sella ({why.replace('qcopt IRC failed: ', 'qcopt: ')})"
+                chain._irc_branch_ends = {"first": code, "last": code}
+                return chain
         return self._as_ase_engine_for_node(ts_node).compute_irc_chain(
             ts_node=ts_node,
             keywords=keywords,

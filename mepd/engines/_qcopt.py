@@ -30,7 +30,7 @@ from typing import Any
 import numpy as np
 from qcref import constants as c
 
-from mepd.engines.engine import IRC_FMAX
+from mepd.engines.engine import IRC_FMAX, IRC_MAX_STEPS
 from mepd.errors import ElectronicStructureError, GeometryOptimizationNotConvergedError
 from mepd.fakeoutputs import FakeQCIOOutput, FakeQCIOResults
 from mepd.nodes.node import StructureNode
@@ -194,9 +194,11 @@ def irc(engine, ts_node: StructureNode, keywords: dict[str, Any] | None = None):
 
     mepd's keywords: `fmax` (eV/Angstrom; a branch ends below it, default
     mepd.engines.engine.IRC_FMAX, 0.01, as on the Sella path; qcopt's own default is
-    5e-4 Hartree/bohr = 0.026 eV/Angstrom), `maxiter`/`steps` (per branch) and `dx`
-    (Sella's step, Angstrom amu^1/2; becomes qcopt's `step_size` in bohr amu^1/2).
-    The ends are not minimized here (`mepd.irc` does that).
+    5e-4 Hartree/bohr = 0.026 eV/Angstrom), `maxiter`/`steps` (per branch, default
+    IRC_MAX_STEPS) and `dx` (Sella's step, Angstrom amu^1/2; becomes qcopt's `step_size` in
+    bohr amu^1/2; default qcopt's own 0.3 bohr amu^1/2, see IRC_MAX_STEPS's note). The ends are not minimized here (`mepd.irc`
+    does that). The chain carries qcopt's end code of each branch as
+    `chain._irc_branch_ends` ({"first": ..., "last": ...}: its reverse and forward branch).
     """
     from mepd.chain import Chain
 
@@ -210,6 +212,7 @@ def irc(engine, ts_node: StructureNode, keywords: dict[str, Any] | None = None):
     kwds.setdefault("gmax", IRC_FMAX * _FORCE)    # neither given: mepd's IRC end, not qcopt's looser one
     if any(k in kwds for k in ("maxiter", "maxit", "steps")):
         kwds["max_steps"] = _pop_steps(kwds, 300)
+    kwds.setdefault("max_steps", IRC_MAX_STEPS)
     if "dx" in kwds:
         kwds["step_size"] = float(kwds.pop("dx")) * float(c.ANGSTROM_TO_BOHR)
     exact = hasattr(engine, "compute_hessian")
@@ -235,4 +238,7 @@ def irc(engine, ts_node: StructureNode, keywords: dict[str, Any] | None = None):
     before, after = _nodes(frames[:k], ts_node), _nodes(frames[k + 1:], ts_node)
     if not before and not after:
         raise ElectronicStructureError(msg="qcopt IRC produced no structures off the transition state.")
-    return Chain.model_validate({"nodes": [*before, ts_node.copy(), *after]})
+    chain = Chain.model_validate({"nodes": [*before, ts_node.copy(), *after]})
+    ends = (out.results.extras or {}).get("branch_end") or {}
+    chain._irc_branch_ends = {"first": ends.get("reverse"), "last": ends.get("forward")}   # reverse branch first
+    return chain

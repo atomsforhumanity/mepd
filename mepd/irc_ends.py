@@ -51,7 +51,10 @@ class EndCheck:
     `lowest_frequency_cm1`: negative = imaginary. `n_imaginary`: modes below
     -`cutoff_cm1`. `escapes_tried`: displacements along the imaginary mode
     the minimization tried. `branch_end`: the IRC program's own end code for
-    this branch, when it gives one."""
+    this branch, when it gives one (qcopt: "converged", "converged (flat)",
+    "max steps", "energy rose", "stalled", ...). `raw_fmax_ev_a`: the largest
+    atomic force (eV/Angstrom) at the IRC's own end, before its minimization;
+    above mepd.engines.engine.IRC_FMAX the branch stopped early."""
     status: str
     lowest_frequency_cm1: Optional[float]
     n_imaginary: Optional[int]
@@ -59,6 +62,7 @@ class EndCheck:
     soft_limit_cm1: float
     escapes_tried: Optional[int] = None
     branch_end: Optional[str] = None
+    raw_fmax_ev_a: Optional[float] = None
 
     @property
     def accepted(self) -> bool:
@@ -75,7 +79,8 @@ class EndCheck:
 
 def classify_irc_end(frequencies_cm1: Optional[Sequence[float]], *, minimized: bool = True,
                      cutoff: float = IRC_END_CUTOFF_CM, soft_limit: float = IRC_END_SOFT_LIMIT_CM,
-                     escapes_tried: Optional[int] = None, branch_end: Optional[str] = None) -> EndCheck:
+                     escapes_tried: Optional[int] = None, branch_end: Optional[str] = None,
+                     raw_fmax_ev_a: Optional[float] = None) -> EndCheck:
     """The verdict on one IRC end from its frequencies (cm^-1, imaginary
     ones negative, translations and rotations removed; any order).
     `minimized=False`: the end's minimization did not converge
@@ -90,11 +95,11 @@ def classify_irc_end(frequencies_cm1: Optional[Sequence[float]], *, minimized: b
     if not minimized or not values:
         return EndCheck("not_checked" if minimized else "unminimized", min(values) if values else None,
                         sum(1 for x in values if x < -cutoff) if values else None, cutoff, soft_limit,
-                        escapes_tried, branch_end)
+                        escapes_tried, branch_end, raw_fmax_ev_a)
     lowest = min(values)
     n_imaginary = sum(1 for x in values if x < -cutoff)
     status = "minimum" if n_imaginary == 0 else "soft_mode" if lowest >= -soft_limit else "not_minimum"
-    return EndCheck(status, lowest, n_imaginary, cutoff, soft_limit, escapes_tried, branch_end)
+    return EndCheck(status, lowest, n_imaginary, cutoff, soft_limit, escapes_tried, branch_end, raw_fmax_ev_a)
 
 
 def end_checks_to_dict(checks) -> dict:

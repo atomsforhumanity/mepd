@@ -17,7 +17,7 @@ from mepd.qcdata_structure_helpers import (
 )
 
 from mepd.chain import Chain
-from mepd.engines.engine import IRC_FMAX, Engine
+from mepd.engines.engine import IRC_FMAX, IRC_MAX_STEPS, Engine
 from mepd.errors import (
     EnergiesNotComputedError,
     GradientsNotComputedError,
@@ -506,7 +506,7 @@ class ASEEngine(Engine):
 
         ts_keywords = dict(keywords or {})
         fmax = float(ts_keywords.pop("fmax", IRC_FMAX))    # mepd.engines.engine.IRC_FMAX: why 0.01 eV/Angstrom
-        steps = int(ts_keywords.pop("maxiter", ts_keywords.pop("maxit", ts_keywords.pop("steps", 3000))))
+        steps = int(ts_keywords.pop("maxiter", ts_keywords.pop("maxit", ts_keywords.pop("steps", IRC_MAX_STEPS))))
 
         optimizer_kwds = ts_keywords.pop("optimizer_kwds", ts_keywords.pop("optimizer_kwargs", {}))
         if optimizer_kwds is None:
