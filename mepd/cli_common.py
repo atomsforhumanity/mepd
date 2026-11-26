@@ -1360,7 +1360,6 @@ def _optimize_ts_and_irc(
     direction=None,
     already_optimized: bool = False,
     irc_chain: Optional[Chain] = None,
-    irc_keywords: Optional[dict] = None,
 ) -> Optional["TsIrcResult"]:
     """Optimize a TS-guess node with the engine and, if requested, follow up
     with an IRC -- writes <label>.xyz (and <label>_irc.xyz) into `output`.
@@ -1377,7 +1376,6 @@ def _optimize_ts_and_irc(
     (FSM-TS's): it is written and followed by the IRC without a new search.
     `irc_chain`: the IRC already run from that same TS (only with
     `already_optimized`): it is written and checked like one computed here.
-        `irc_keywords`: keywords for `mepd.irc`'s IRC (e.g. `{"fmax": 0.01}`, eV/Angstrom).
     """
     if irc_chain is not None and not already_optimized:
         raise ValueError("irc_chain is the IRC of a TS that is already optimized: pass already_optimized=True.")
@@ -1453,9 +1451,8 @@ def _optimize_ts_and_irc(
             irc_result = None                  # its ends were checked by the path search (node_<k>_step.json)
         else:
             _say(f"Computing IRC ({label})...")
-            kw = dict(irc_keywords or {})      # e.g. {"fmax": ...} (eV/Angstrom) from mepd channels
-            irc_result = (irc(ts_node, engine, echo=typer.echo, minimize_ends=False, **kw) if frozen
-                          else irc(ts_node, engine, **kw))
+            irc_result = (irc(ts_node, engine, echo=typer.echo, minimize_ends=False) if frozen
+                          else irc(ts_node, engine))
             irc_chain = irc_result.path
     except Exception as exc:
         cause = exc.__cause__ or exc

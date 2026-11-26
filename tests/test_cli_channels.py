@@ -681,7 +681,7 @@ def test_discover_channels_classifies_channel_vs_offtarget_exit(tmp_path, monkey
         "parameters": ChainInputs(),
     })
 
-    def fake_optimize_ts_and_irc(guess_node, run_inputs, out_dir, *, run_irc, label, irc_keywords=None):
+    def fake_optimize_ts_and_irc(guess_node, run_inputs, out_dir, *, run_irc, label):
         irc_chain = channel_irc if "pair_0_1" in label else route_irc
         ts_node = irc_chain[0].copy()
         from mepd.inputs import ChainInputs as CI
@@ -749,7 +749,7 @@ def test_discover_channels_chains_steps_into_multistep_alternate_channel(tmp_pat
         "parameters": ChainInputs(),
     })
 
-    def fake_optimize_ts_and_irc(guess_node, run_inputs, out_dir, *, run_irc, label, irc_keywords=None):
+    def fake_optimize_ts_and_irc(guess_node, run_inputs, out_dir, *, run_irc, label):
         if "pair_0_1" in label:
             irc_chain = first_leg
         elif "pair_2_3" in label:
@@ -819,7 +819,7 @@ def test_alternate_channel_keeps_every_distinct_ts_for_a_leg(tmp_path, monkeypat
         for name, (smiles, seeds, _) in legs.items()
     }
 
-    def fake_optimize_ts_and_irc(guess_node, run_inputs, out_dir, *, run_irc, label, irc_keywords=None):
+    def fake_optimize_ts_and_irc(guess_node, run_inputs, out_dir, *, run_irc, label):
         name = next(n for n in legs if n in label)
         irc_chain = chains[name]
         ts_node = irc_chain[0].copy()
@@ -865,7 +865,7 @@ def test_discover_channels_resumes_from_disk_without_recomputing(tmp_path, monke
 
     calls = []
 
-    def fake_optimize_ts_and_irc(guess_node, run_inputs, out_dir, *, run_irc, label, irc_keywords=None):
+    def fake_optimize_ts_and_irc(guess_node, run_inputs, out_dir, *, run_irc, label):
         calls.append(label)
         ts_node = channel_irc[0].copy()
         from mepd.inputs import ChainInputs as CI

@@ -20,7 +20,7 @@ Stages, each through mepd's public functions:
          "band_minima", and no transition state is searched.
   ts     `mepd.find_ts` from the string's highest image at `mepd ts`'s standard (TSInputs.find_ts_keywords: one
          imaginary mode below its cutoff, checked by the engine's Hessian).
-  irc    `mepd.irc(ts, engine, minimize_ends=False, **mepd.compute.irc_keywords())` (at most 3,000 steps per branch; the end force is the engine's IRC_FMAX).
+  irc    `mepd.irc(ts, engine, minimize_ends=False)` (the engine's IRC_FMAX and IRC_MAX_STEPS).
   ends   `mepd.minimize` of each IRC end (frequency check on). The stored IRC path is [minimum, IRC, minimum],
          the chain `mepd.irc(ts, engine)` returns, so a follow-up that would run that call can take it instead.
 
@@ -205,7 +205,7 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
     `path_method`: "FSM" (the freezing string) or "GSM" (with `settings["gsm"]`)."""
     from mepd.chain import Chain
     from mepd.compare import same_molecule
-    from mepd.compute import IMAGINARY_CUTOFF_CM, energies, find_ts, irc, irc_keywords, minimize
+    from mepd.compute import IMAGINARY_CUTOFF_CM, energies, find_ts, irc, minimize
     from mepd.errors import WrongStationaryPointError
     from mepd.inputs import ChainInputs, GIInputs, TSInputs
     from mepd.interpolation import initial_chain
@@ -317,8 +317,7 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
 
     # ---- IRC
     try:
-        irc_nodes = list(stages.run("irc", lambda: irc(ts, engine, minimize_ends=False,
-                                                        **irc_keywords())).path.nodes)
+        irc_nodes = list(stages.run("irc", lambda: irc(ts, engine, minimize_ends=False)).path.nodes)
         e_irc = stages.run("irc", lambda: [float(x) for x in energies(irc_nodes, engine)])
     except Exception as exc:
         return done("failed", "irc", _err(exc))

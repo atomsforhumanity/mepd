@@ -98,16 +98,6 @@ def optimize(structures, engine, **keywords):
 #: finite-difference Hessian along very soft modes (torsions, intermolecular).
 IMAGINARY_CUTOFF_CM = 10.0
 
-#: Most steps per IRC branch, as `mepd channels` asks for it (the paper's 3,000 per direction; Sella's default,
-#: c0d8d17's IRC). qcopt's own default is 300, at which a branch can stop above its end force
-#: (mepd.engines.engine.IRC_FMAX, 0.01 eV/A): a local pilot's branch stopped at max_steps at 0.0142 eV/A.
-IRC_MAX_STEPS = 3000
-
-
-def irc_keywords() -> dict:
-    """The IRC keywords `mepd channels` passes to every IRC it runs. The end force is the engine's own
-    (mepd.engines.engine.IRC_FMAX)."""
-    return {"maxiter": IRC_MAX_STEPS}
 
 
 @dataclass
