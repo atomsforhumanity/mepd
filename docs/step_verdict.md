@@ -53,7 +53,10 @@ same transition state, IRC and verdict, the string-minima split included. The pi
 FSM step when GSM failed and the FSM step had a converged transition state and IRC; the other attempt is kept in
 `node_<k>_step.json` (`other_attempt`). Each node records `path_method_used` (`FSM` or `GSM`) and
 `fallback_reason` in `tree.json`. If the GSM step also ends that way, the piece gives no route. The fallback step counts as one more path search. `fallback = "none"`: no
-second attempt. NEB is not a fallback here.
+second attempt. `fallback = "NEB"`: the second string is mepd's NEB band instead (NEBInputs defaults, then
+`neb_inputs`; climbing image, the run's optimizer, its own step check off; an unconverged band is handed over as
+it stands, `path.neb_converged = false`), then the same TS, IRC and verdict; nodes record `path_method_used =
+"NEB"`.
 
 Where the string itself shows a minimum between two maxima (and the route may still split), the minimum is
 minimized and, if it is a new molecule, the pieces either side of it are searched instead.

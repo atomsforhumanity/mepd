@@ -143,3 +143,10 @@ def test_a_failed_irc_note_carries_the_numerics_so_the_follow_up_does_not_run_it
     chain = _chain([S(0.0), S(1.0)], [0.0, 0.0], ChainInputs())
     StepData([chain], res, irc_failed="stage irc: no downhill").write_to_disk(tmp_path / "node_3.xyz")
     assert _irc_failure_is_current(tmp_path / "node_3_irc_failed.txt")
+
+
+def test_the_fallback_event_names_the_method_that_ran():
+    fsm, g = Model(bad_ts=1), Model()
+    root, info = split_route(S(0.0), S(1.0), step=fsm.step, same=same, e_floor=0.0, fallback_name="NEB",
+                             fallback_step=lambda a, b, bs: dataclasses.replace(g.step(a, b, bs), path_method="NEB"))
+    assert root.result.path_method == "NEB" and any(e.get("method") == "NEB" for e in info["events"])

@@ -128,6 +128,13 @@ def fallback_method(pmi) -> Optional[str]:
     return None if method in ("NONE", "FALSE", "OFF", "") else method
 
 
+def neb_settings(pmi) -> dict:
+    """The fallback NEB's settings: mepd's NEB (NEBInputs) defaults, then the profile's `neb_inputs`."""
+    from mepd.inputs import NEBInputs
+
+    return {**NEBInputs().__dict__, **dict(getattr(pmi, "neb_inputs", None) or {})}
+
+
 def gsm_settings(pmi) -> dict:
     """The fallback GSM's settings: GSM's own defaults, then the profile's `gsm_inputs` (as FSM-TS's fallback)."""
     from mepd.inputs import RunInputs
@@ -139,7 +146,8 @@ def gsm_settings(pmi) -> dict:
 def settings_from(run_inputs) -> dict:
     """The step's settings, as plain data, from a profile (RunInputs)."""
     pmi = run_inputs.path_min_inputs
-    fallback = {"gsm": gsm_settings(pmi)} if fallback_method(pmi) == "GSM" else {}
+    method = fallback_method(pmi)
+    fallback = {"gsm": gsm_settings(pmi)} if method == "GSM" else {"neb": neb_settings(pmi)} if method == "NEB" else {}
     return {**fallback,
         "path": {k: getattr(pmi, k) for k in _PATH_KEYS if hasattr(pmi, k)},
         "chain": dataclasses.asdict(run_inputs.chain_inputs),
@@ -214,8 +222,8 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
     from mepd.msmep import MSMEP
     from mepd.pathminimizers.fneb import FreezingNEB
 
-    if path_method not in ("FSM", "GSM", "geodesic"):
-        raise ValueError(f"path_method must be FSM, geodesic or GSM, not {path_method!r}")
+    if path_method not in ("FSM", "GSM", "NEB", "geodesic"):
+        raise ValueError(f"path_method must be FSM, geodesic, GSM or NEB, not {path_method!r}")
     stages = _Stages()
     out: dict[str, Any] = {"band_split": bool(band_split), "settings": settings, "path_method": path_method}
     path_info: dict = {}
@@ -260,6 +268,23 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
                 path_info["gsm_converged"] = gsm.gsm_converged     # its own -TS- end, not its iteration limit
                 path_info["gsm_attempts"] = [dict(a) for a in gsm.gsm_attempts]   # each run's ending (stop label)
             minimizer = gsm
+        elif path_method == "NEB":   # mepd's NEB (climbing image, the run's optimizer), its own step check off
+            from mepd.errors import NoneConvergedException
+            from mepd.neb import NEB
+
+            optimizer = MSMEP._build_neb_optimizer(SimpleNamespace(inputs=SimpleNamespace(optimizer_kwds=settings["optimizer"])))
+            neb = NEB(initial_chain=initial_chain(seed, chain_inputs, gi_inputs), engine=engine, optimizer=optimizer,
+                      parameters=SimpleNamespace(**{**settings["neb"], "do_elem_step_checks": False}))
+            try:
+                neb.optimize_chain()
+                path_info["neb_converged"] = bool(getattr(neb, "search_converged", False))
+            except NoneConvergedException as exc:   # out of steps or on a plateau: its last band is the string
+                path_info["neb_converged"] = False
+                path_info["neb_stop"] = str(getattr(exc, "msg", "") or "").strip()[:200]
+                neb.chain_trajectory = list(getattr(exc, "trajectory", None) or neb.chain_trajectory)
+                neb.optimized = None
+            path_info["neb_steps"] = len(neb.chain_trajectory)
+            minimizer = neb
         elif path_method == "geodesic":   # the interpolated path as the string: the TS search starts from its peak
             minimizer = SimpleNamespace(optimized=initial_chain(seed, chain_inputs, gi_inputs), chain_trajectory=[])
         else:

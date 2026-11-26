@@ -57,7 +57,7 @@ HONOURED_PATH_KEYS = ("step_verdict", "band_min_drop_kcal", "max_min_iter", "max
                       "barrier_thre", "tangent", "tangent_alpha", "use_xtb_grow", "distance_metric", "min_images",
                       "todd_way", "dist_err", "phi", "drstep", "skip_identical_graphs", "direct_only",
                       "recursive_split_max_depth", "recursive_split_deadline", "max_path_searches",
-                      "path_search_counter", "fallback", "gsm_inputs", "step_string")
+                      "path_search_counter", "fallback", "gsm_inputs", "neb_inputs", "step_string")
 
 
 def enabled(inputs) -> bool:
@@ -104,9 +104,9 @@ def check_profile(inputs, given_keys=()) -> None:
 
     if str(getattr(pmi, "step_string", "fsm") or "fsm").lower() not in ("fsm", "geodesic"):
         raise InputsError(f'step_string must be "fsm" or "geodesic", not {getattr(pmi, "step_string", None)!r}.')
-    if fallback_method(pmi) not in (None, "GSM"):
-        raise InputsError(f'step_verdict = "irc" falls back to GSM or to nothing; fallback = '
-                          f'{getattr(pmi, "fallback", None)!r} is not supported (use "GSM" or "none").')
+    if fallback_method(pmi) not in (None, "GSM", "NEB"):
+        raise InputsError(f'step_verdict = "irc" falls back to GSM, NEB or nothing; fallback = '
+                          f'{getattr(pmi, "fallback", None)!r} is not supported (use "GSM", "NEB" or "none").')
     ignored = sorted(k for k in given_keys if k not in HONOURED_PATH_KEYS)
     if ignored:
         import logging
@@ -153,6 +153,7 @@ class _Route:
     on_piece: Callable
     fallback_step: Optional[Callable] = None   # step(a, b, band_split) with a GSM string; None: no fallback
     identity: Callable = lambda a, b: False      # one molecule at both ends with other atoms bonded (A1)
+    fallback_name: str = "GSM"                   # what fallback_step runs (for the record)
     n_steps: int = 1          # steps found + pieces still to search
     calls: int = 0
     next_index: int = 0
@@ -168,7 +169,7 @@ def split_route(start: dict, end: dict, *, step: Callable, same: Callable, e_flo
                 params: SplitParams = SplitParams(), over: Callable = lambda: None, started: Callable = lambda: None,
                 on_target: Callable = lambda a, b: True, on_piece: Callable = lambda piece, parent, event: None,
                 first_index: int = 0, fallback_step: Optional[Callable] = None,
-                identity: Callable = lambda a, b: False) -> tuple[Piece, dict]:
+                identity: Callable = lambda a, b: False, fallback_name: str = "GSM") -> tuple[Piece, dict]:
     """The route from `start` to `end` as a tree of pieces, and a summary.
 
     step(a, b, band_split) -> StepResult; same(a, b) -> the two structures are one molecule; `e_floor`: the
@@ -180,7 +181,7 @@ def split_route(start: dict, end: dict, *, step: Callable, same: Callable, e_flo
     two are one molecule with other atoms bonded (an identity reaction, searched rather than skipped)."""
     st = _Route(p=params, e_floor=float(e_floor), step=step, same=same, over=over, started=started,
                 on_target=on_target, on_piece=on_piece, next_index=int(first_index), fallback_step=fallback_step,
-                identity=identity)
+                identity=identity, fallback_name=fallback_name)
     root = _piece(st.new(start, end, 0), None, (), (), st)
     leaves = [lf for lf in root.leaves if lf.status != "identical_endpoints"]
     marks = [lf.info.get("shortcut") for lf in leaves]
@@ -294,7 +295,7 @@ def _piece(piece: Piece, parent: Optional[int], behind: tuple, ahead: tuple, st:
             reason = (f"[{case}] {res.path_method} step failed at stage {res.stage}: {res.reason}" if res.verdict == "failed"
                       else f"[{case}] {res.path_method} step unconnected: IRC ends {list(decide(res)[0])}")[:500]
             piece.result = res                     # kept if a budget stops the fallback
-            st.events.append({"event": "fallback", "piece": piece.index, "method": "GSM", "reason": reason})
+            st.events.append({"event": "fallback", "piece": piece.index, "method": st.fallback_name, "reason": reason})
             res, split_at_minima = attempt(st.fallback_step)
             if res is not None:
                 res = dataclasses.replace(res, fallback_reason=reason, fallback_case=case, other_attempt=first.to_dict())
@@ -576,6 +577,7 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
     nodes[id(a)], nodes[id(b)] = (a, start), (b, end)
     direct_only = bool(getattr(pmi, "direct_only", False))
     step_string = step_string_method(pmi)
+    fallback = fallback_method(pmi)            # "GSM" (default), "NEB" or None
 
     def on_target(x: dict, y: dict) -> bool:
         return not direct_only or any(same(s, q, stereo=False) for s in (x, y) for q in (a, b))
@@ -605,8 +607,8 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
         started=lambda: search_control.count_path_search(pmi), on_target=on_target, on_piece=on_piece,
         first_index=int(tree_node_index),
         fallback_step=(lambda x, y, band_split: run_step(as_node(x), as_node(y), engine, settings, band_split=band_split,
-                                                         path_method="GSM")) if fallback_method(pmi) == "GSM" else None,
-        identity=identity)
+                                                         path_method=fallback)) if fallback else None,
+        identity=identity, fallback_name=fallback or "GSM")
     tree = tree_node(root, parameters)
     tree.irc_split_summary = summary
     if tree.data is not None:

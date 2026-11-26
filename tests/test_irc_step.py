@@ -184,7 +184,7 @@ def test_the_gsm_fallback_step_is_the_same_step_on_a_gsm_string(ri):
     assert res.path_method == "GSM" and res.path["gsm_converged"] in (True, False)
     assert res.verdict == "elementary" and sorted(res.labels) == ["A", "B"] and res.ts["n_imaginary"] == 1
     with pytest.raises(ValueError):
-        run_step(a, b, ri500.engine, settings, path_method="NEB")
+        run_step(a, b, ri500.engine, settings, path_method="LST")
 
 
 def test_an_irc_end_with_a_small_leftover_mode_is_kept_and_marked(ri, monkeypatch):
@@ -261,3 +261,16 @@ def test_step_string_geodesic_runs_the_recursive_search_on_the_interpolation():
     tree = MSMEP(inputs=ri).run_recursive_minimize(_pair("one_step", -1))
     assert tree.data.path_method_used == "geodesic" and tree.data.result.verdict == "elementary"
     assert splitter.step_string_method(RunInputs(path_min_inputs={"step_verdict": "irc"}).path_min_inputs) == "FSM"
+
+
+def test_an_neb_fallback_step_is_the_same_step_on_mepds_neb():
+    """fallback = "NEB": the fallback string is mepd's NEB band (NEBInputs defaults, then neb_inputs; climbing
+    image, the run's optimizer; its own step check off) from the same interpolation; then the same TS, IRC and
+    verdict. An NEB that stops unconverged hands over its last band and says so (neb_converged False)."""
+    ri = RunInputs(path_min_inputs={"step_verdict": "irc", "fallback": "NEB", "neb_inputs": {"max_steps": 300}})
+    settings = settings_from(ri)
+    assert "gsm" not in settings and settings["neb"]["max_steps"] == 300 and settings["neb"]["climb"] is True
+    a, b = _pair("one_step", -1)
+    res = run_step(a, b, ri.engine, settings, path_method="NEB")
+    assert res.path_method == "NEB" and res.path["neb_converged"] in (True, False) and res.path["neb_steps"] >= 1
+    assert res.verdict == "elementary" and sorted(res.labels) == ["A", "B"] and res.ts["n_imaginary"] == 1

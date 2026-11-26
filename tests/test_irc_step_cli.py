@@ -96,7 +96,7 @@ def test_profile_load_refuses_what_was_not_measured(caplog):
                {"path_min_inputs": {"step_verdict": "irc", "defer_split_pieces": True}},
                {"path_min_inputs": {"step_verdict": "irc"}, "chain_inputs": {"frozen_atom_indices": [0]}},
                {"path_min_inputs": {"step_verdict": "sometimes"}},
-               {"path_min_inputs": {"step_verdict": "irc", "fallback": "NEB"}}):
+               {"path_min_inputs": {"step_verdict": "irc", "fallback": "LST"}}):
         with pytest.raises(InputsError):
             RunInputs(**kw)
     with caplog.at_level("WARNING"):
