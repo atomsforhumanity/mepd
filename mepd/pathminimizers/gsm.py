@@ -1157,20 +1157,26 @@ class GSM(PathMinimizer):
         limit), else "no marker: highest node not the TS node" when the line's nmax and TSnode differ (an
         uphill string, its maximum at an end), else "no marker"; "unknown" only when there is no closing line
         at all (a crash, cut-off stdout). Labels only: converged is -TS- / -XTS- as before."""
-        ends = re.findall(r"opt_iters over[^\n]*?gradrms:\s*([\d.]+)[^\n]*?"
-                          r"-(max_iter|XTS|TS|FL|diss growth|exit early|multi-step-exit)-", stdout)
+        # The run's ending is its LAST closing line: opt_iters prints a bare one (with at most -FL-) each time it
+        # returns to be restarted (GSM/gstring.cpp:7520-7522), the main loop's final one comes after
+        # (gstring.cpp:748-775); the exact-TS re-optimization's "opt_iters over (TS):" line (790) is not one.
+        closing = re.findall(r"opt_iters over: totalgrad:[^\n]*", stdout)
         iters = re.findall(r"\boi:\s*(\d+)", stdout) or re.findall(r"opt_iter:\s*(\d+)", stdout)
-        gradrms, marker = (float(ends[-1][0]), ends[-1][1]) if ends else (None, None)
-        if marker is None:
-            bare = re.findall(r"opt_iters over[^\n]*?gradrms:\s*([\d.]+)[^\n]*?nmax:\s*(\d+)\s+TSnode:\s*(\d+)", stdout)
-            if bare:
-                gradrms = float(bare[-1][0])
-                if "Exiting early (Opt Phase" in stdout:
-                    marker = "exit early"
-                elif bare[-1][1] != bare[-1][2]:
-                    marker = "no marker: highest node not the TS node"
-                else:
-                    marker = "no marker"   # a closing line, but none of the above; "unknown" = no closing line
+        gradrms = marker = None
+        if closing:
+            last = closing[-1]
+            g = re.search(r"gradrms:\s*([\d.]+)", last)
+            gradrms = float(g.group(1)) if g else None
+            m = re.search(r"-(max_iter|XTS|TS|FL|diss growth|exit early|multi-step-exit)-", last)
+            nodes = re.search(r"nmax:\s*(\d+)\s+TSnode:\s*(\d+)", last)
+            if m:
+                marker = m.group(1)
+            elif "Exiting early (Opt Phase" in stdout:
+                marker = "exit early"
+            elif nodes and nodes.group(1) != nodes.group(2):
+                marker = "no marker: highest node not the TS node"
+            else:
+                marker = "no marker"   # a closing line, but none of the above; "unknown" = no closing line
         stop = "early_stop" if early_stopped else (marker or "unknown")
         return {"seeded": seeded, "stop": stop, "converged": marker in ("TS", "XTS") and not early_stopped,
                 "opt_iters": int(iters[-1]) if iters else None, "gradrms": gradrms, "grad_calls": n_calls,

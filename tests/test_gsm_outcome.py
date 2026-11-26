@@ -83,3 +83,19 @@ def test_printed_exit_markers_are_read():
 def test_a_closing_line_with_no_marker_and_the_peak_on_the_ts_node_is_no_marker():
     text = " opt_iters over: totalgrad: 0.300 gradrms: 0.0100 tgrads: 500  ol(0): 0.10 max E: 50.0 Erxn: 1.0 nmax:  5 TSnode:  5  \n oi: 40\n"
     assert (outcome(text)["stop"], outcome(text)["converged"]) == ("no marker", False)
+
+
+def test_the_last_closing_line_decides_when_there_are_several():
+    """opt_iters prints a bare closing line (at most -FL-) each time it returns to be restarted
+    (gstring.cpp:7520-7522); the final one (748-775) comes after. An earlier -FL- must not win."""
+    text = (" opt_iters over: totalgrad: 0.400 gradrms: 0.0090 tgrads: 300  ol(0): 0.10 max E: 40.0 Erxn: 5.0 nmax: 6 TSnode: 6  -FL-\n"
+            " flatland! setting new start node to: 4\n"
+            + UPHILL)
+    o = outcome(text)
+    assert (o["stop"], o["converged"], o["gradrms"]) == ("no marker: highest node not the TS node", False, 0.0023)
+
+
+def test_the_exact_ts_reoptimization_line_is_not_a_closing_line():
+    text = XTS + "\n will reoptimize TS to higher tolerance  0.00050 / 0.00100 \n opt_iters over (TS): gradrms: 0.0004 gradmax: 0.000900 tgrads:   40  ol(1): 0.02 max E:  32.7 \n"
+    o = outcome(text)
+    assert (o["stop"], o["converged"], o["gradrms"]) == ("XTS", True, 0.0019)
