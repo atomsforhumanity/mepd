@@ -185,3 +185,34 @@ def test_the_gsm_fallback_step_is_the_same_step_on_a_gsm_string(ri):
     assert res.verdict == "elementary" and sorted(res.labels) == ["A", "B"] and res.ts["n_imaginary"] == 1
     with pytest.raises(ValueError):
         run_step(a, b, ri500.engine, settings, path_method="NEB")
+
+
+def test_an_irc_end_with_a_small_leftover_mode_is_kept_and_marked(ri, monkeypatch):
+    """team47 B3 in the step: an end whose minimization leaves a mode between -10 and -35 cm^-1 stands, marked
+    soft_mode (mepd.irc_ends.classify_irc_end); a larger one fails the step at "ends"."""
+    import mepd.compute as compute
+    from mepd.errors import WrongStationaryPointError
+
+    real = compute.minimize
+    for lowest, kept in ((-20.0, True), (-80.0, False)):
+        calls = []
+
+        def soft_last_end(node, engine, **kw):
+            out = real(node, engine, **kw)
+            calls.append(1)
+            if len(calls) == 2:                                    # the step's second minimization: the last end
+                w = np.array([lowest, *np.abs(out.frequencies.wavenumbers_cm[1:])])
+                raise WrongStationaryPointError("a soft mode", structure=out,
+                                                frequencies=compute.Frequencies(wavenumbers_cm=w))
+            return out
+
+        monkeypatch.setattr(compute, "minimize", soft_last_end)
+        a, b = _pair("one_step", -1)
+        res = run_step(a, b, ri.engine, settings_from(ri))
+        last = res.irc["ends"][1]
+        if kept:
+            assert res.verdict == "elementary" and last["end_check"]["status"] == "soft_mode"
+            assert last["frequency_check"] is True and last["problem"] is None
+            assert res.irc["ends"][0]["end_check"]["status"] == "minimum"
+        else:
+            assert res.verdict == "failed" and res.stage == "ends" and last["end_check"]["status"] == "not_minimum"

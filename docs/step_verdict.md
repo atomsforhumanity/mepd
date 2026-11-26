@@ -51,7 +51,11 @@ Where the string itself shows a minimum between two maxima (and the route may st
 minimized and, if it is a new molecule, the pieces either side of it are searched instead.
 
 Molecules are compared by `mepd.same_molecule`: bond graph and stereochemistry, conformers alike. A piece whose
-two ends are one molecule is skipped (so an identity reaction is not searched, as before).
+two ends are one molecule is skipped, unless other atoms are bonded at its two ends (an identity reaction,
+`mepd.compare.same_atoms_bonded`, as MSMEP since msmep epoch 2): that piece is searched, and its IRC ends are told
+apart by which atoms are bonded. An IRC end is judged as `mepd.irc` judges one (`mepd.irc_ends.classify_irc_end`):
+a small leftover imaginary mode (-10 to -35 cm^-1) after minimization keeps the end, marked `soft_mode` in its
+`end_check`; a larger one fails the step at "ends".
 
 ## Limits and budgets
 

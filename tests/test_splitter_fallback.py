@@ -120,3 +120,15 @@ def test_an_accepted_steps_path_is_its_irc_in_path_order_and_the_string_its_hist
         if not piece.kept:                                                   # the string stays as history
             assert len(node.data.chain_trajectory) == 2
             assert len(node.data.chain_trajectory[0]) == len(res.path["structures"])
+
+
+def test_an_identity_piece_is_searched_and_other_one_molecule_pieces_are_skipped():
+    """team47 A1: ends that are one molecule with other atoms bonded (here: 0 and 1 are 'one molecule', told
+    apart by `identity`) are searched; without `identity` they are identical endpoints, as before."""
+    one = lambda a, b: True                                    # every structure is one molecule
+    m = Model()
+    root, info = split_route(S(0.0), S(1.0), step=m.step, same=one, e_floor=0.0,
+                             identity=lambda a, b: round(X(a)) != round(X(b)))
+    assert root.status != "identical_endpoints" and info["step_calls"] == 1 and root.info["decision"] == "leaf"
+    root, info = split_route(S(0.0), S(1.0), step=Model().step, same=one, e_floor=0.0)
+    assert root.status == "identical_endpoints" and info["step_calls"] == 0

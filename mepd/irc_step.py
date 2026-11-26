@@ -209,6 +209,7 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
     from mepd.errors import WrongStationaryPointError
     from mepd.inputs import ChainInputs, GIInputs, TSInputs
     from mepd.interpolation import initial_chain
+    from mepd.irc_ends import classify_irc_end
     from mepd.msmep import MSMEP
     from mepd.pathminimizers.fneb import FreezingNEB
 
@@ -225,8 +226,15 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
     def energy(node) -> float:
         return float(energies(node, engine)[0])
 
+    identity = is_identity_pair(start, end)
+
+    def as_end(node, ref) -> bool:
+        """`node` is the piece end `ref`: the same molecule; for an identity piece (team47 A1) also the same
+        atoms bonded, which tells its start from its end."""
+        return bool(same_molecule(node, ref)) and (not identity or _same_atoms_bonded(node, ref))
+
     def label(node) -> str:
-        return "A" if same_molecule(node, start) else "B" if same_molecule(node, end) else "new"
+        return "A" if as_end(node, start) else "B" if as_end(node, end) else "new"
 
     def undetermined(node) -> bool:
         """The bond graph is the start's or the end's but the stereochemistry could not be compared (so
@@ -321,15 +329,26 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
         rec = {"structure": plain_structure(raw), "energy": None, "minimized": False, "frequency_check": None,
                "lowest_cm": None, "label": None, "problem": None}
         node = freqs = None
+        # The end's verdict is mepd.irc's own (mepd.irc_ends.classify_irc_end): a small leftover imaginary mode
+        # (soft_mode, -10 to -35 cm^-1) keeps the end, marked; a larger one or no minimum fails it.
         try:
             node = minimize(raw, engine)
             freqs = getattr(node, "frequencies", None)
+            check = classify_irc_end(None if freqs is None else freqs.wavenumbers_cm, cutoff=IMAGINARY_CUTOFF_CM,
+                                     escapes_tried=getattr(node, "saddle_escapes", None))
             rec.update(minimized=True, frequency_check=True)
         except WrongStationaryPointError as exc:
             node, freqs = getattr(exc, "structure", None), getattr(exc, "frequencies", None)
-            rec.update(minimized=node is not None, frequency_check=False, problem=_err(exc))
+            check = classify_irc_end(None if freqs is None else freqs.wavenumbers_cm, cutoff=IMAGINARY_CUTOFF_CM,
+                                     escapes_tried=getattr(exc, "saddle_escapes", None))
+            if node is not None and check.status == "soft_mode":
+                rec.update(minimized=True, frequency_check=True)
+            else:
+                rec.update(minimized=node is not None, frequency_check=False, problem=_err(exc))
         except Exception as exc:
+            check = classify_irc_end(None, minimized=False, cutoff=IMAGINARY_CUTOFF_CM)
             rec["problem"] = _err(exc)
+        rec["end_check"] = check.to_dict()          # its status: minimum | soft_mode | not_minimum | ...
         if node is not None:
             rec["structure"] = plain_structure(node)
             if freqs is not None:
@@ -346,7 +365,8 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
     out["irc"]["ends"] = [rec for rec, _ in ends]
     if all(node is not None for _, node in ends):
         try:
-            out["irc"]["ends_same_molecule"] = bool(same_molecule(ends[0][1], ends[1][1]))
+            out["irc"]["ends_same_molecule"] = bool(same_molecule(ends[0][1], ends[1][1])) and (
+                not identity or _same_atoms_bonded(ends[0][1], ends[1][1]))     # identity piece: also the same bonds
         except Exception:
             pass
     bad = [f"the IRC's {side} end: {rec['problem'] or 'no label'}" for side, (rec, _) in zip(("first", "last"), ends)
@@ -360,6 +380,24 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
         return done("split")
     return done("unconnected", reason="the transition state's IRC ends are " + " and ".join(
         {"A": "the start's molecule", "B": "the end's molecule", "new": "one new molecule"}[x] for x in labels))
+
+
+def _same_atoms_bonded(a, b) -> bool:
+    from mepd.compare import same_atoms_bonded
+
+    try:
+        return bool(same_atoms_bonded(a, b))
+    except ValueError:             # no bond graph, or another atom order: not told apart
+        return True
+
+
+def is_identity_pair(a, b) -> bool:
+    """An identity reaction (team47 A1): one molecule at both ends with other atoms bonded (Cl- + CH3Cl ->
+    ClCH3 + Cl-, a degenerate rearrangement). Such a piece is searched, and its ends are told apart by which
+    atoms are bonded; every other piece compares molecules only."""
+    from mepd.compare import same_molecule
+
+    return bool(same_molecule(a, b)) and not _same_atoms_bonded(a, b)
 
 
 class _Key:

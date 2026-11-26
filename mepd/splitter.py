@@ -143,6 +143,7 @@ class _Route:
     on_target: Callable
     on_piece: Callable
     fallback_step: Optional[Callable] = None   # step(a, b, band_split) with a GSM string; None: no fallback
+    identity: Callable = lambda a, b: False      # one molecule at both ends with other atoms bonded (A1)
     n_steps: int = 1          # steps found + pieces still to search
     calls: int = 0
     next_index: int = 0
@@ -157,7 +158,8 @@ class _Route:
 def split_route(start: dict, end: dict, *, step: Callable, same: Callable, e_floor: float,
                 params: SplitParams = SplitParams(), over: Callable = lambda: None, started: Callable = lambda: None,
                 on_target: Callable = lambda a, b: True, on_piece: Callable = lambda piece, parent, event: None,
-                first_index: int = 0, fallback_step: Optional[Callable] = None) -> tuple[Piece, dict]:
+                first_index: int = 0, fallback_step: Optional[Callable] = None,
+                identity: Callable = lambda a, b: False) -> tuple[Piece, dict]:
     """The route from `start` to `end` as a tree of pieces, and a summary.
 
     step(a, b, band_split) -> StepResult; same(a, b) -> the two structures are one molecule; `e_floor`: the
@@ -165,9 +167,11 @@ def split_route(start: dict, end: dict, *, step: Callable, same: Callable, e_flo
     called as each step starts; on_target(a, b) -> a remaining piece may be searched (--direct-only);
     on_piece(piece, parent_index, "started" | "finished") as each piece's search starts and as it is decided
     (before its children are searched). `fallback_step(a, b, band_split) -> StepResult`: the same step with a GSM
-    string, run when the first step fails or ends unconnected (None: no fallback)."""
+    string, run when the first step gives no accepted step and no split (None: no fallback). identity(a, b) -> the
+    two are one molecule with other atoms bonded (an identity reaction, searched rather than skipped)."""
     st = _Route(p=params, e_floor=float(e_floor), step=step, same=same, over=over, started=started,
-                on_target=on_target, on_piece=on_piece, next_index=int(first_index), fallback_step=fallback_step)
+                on_target=on_target, on_piece=on_piece, next_index=int(first_index), fallback_step=fallback_step,
+                identity=identity)
     root = _piece(st.new(start, end, 0), None, (), (), st)
     leaves = [lf for lf in root.leaves if lf.status != "identical_endpoints"]
     marks = [lf.info.get("shortcut") for lf in leaves]
@@ -226,7 +230,7 @@ def _piece(piece: Piece, parent: Optional[int], behind: tuple, ahead: tuple, st:
     """Search `piece`; `behind` / `ahead`: the route's minima before its start / after its end (species keys)."""
     A, B, depth = piece.start, piece.end, piece.depth
     st.on_piece(piece, parent, "started")
-    if st.same(A, B):
+    if st.same(A, B) and not st.identity(A, B):      # an identity piece (team47 A1) is searched
         st.n_steps -= 1
         piece.status = "identical_endpoints"
         st.on_piece(piece, parent, "finished")
@@ -531,7 +535,7 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
     from mepd.chain import Chain
     from mepd.compare import same_molecule
     from mepd.compute import energies
-    from mepd.irc_step import fallback_method, run_step, settings_from
+    from mepd.irc_step import fallback_method, is_identity_pair, run_step, settings_from
 
     if isinstance(input_chain, list):
         input_chain = Chain.model_validate({"nodes": input_chain, "parameters": inputs.chain_inputs})
@@ -571,7 +575,10 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
         except Exception:
             pass
 
-    if same(a, b):
+    def identity(x: dict, y: dict) -> bool:
+        return x is not y and is_identity_pair(as_node(x), as_node(y))
+
+    if same(a, b) and not identity(a, b):
         e_floor = 0.0                      # nothing is searched: the root is "identical_endpoints", as today
     else:
         e_floor = float(np.min(energies([start, end], engine)))
@@ -581,7 +588,8 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
         started=lambda: search_control.count_path_search(pmi), on_target=on_target, on_piece=on_piece,
         first_index=int(tree_node_index),
         fallback_step=(lambda x, y, band_split: run_step(as_node(x), as_node(y), engine, settings, band_split=band_split,
-                                                         path_method="GSM")) if fallback_method(pmi) == "GSM" else None)
+                                                         path_method="GSM")) if fallback_method(pmi) == "GSM" else None,
+        identity=identity)
     tree = tree_node(root, parameters)
     tree.irc_split_summary = summary
     if tree.data is not None:
