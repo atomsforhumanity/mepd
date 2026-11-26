@@ -229,3 +229,14 @@ def test_each_irc_end_records_its_branch_end_and_raw_force(one_step):
         assert "branch_end" in chk and chk["raw_fmax_ev_a"] is not None
         if str(chk["branch_end"] or "").startswith("converged") and "flat" not in str(chk["branch_end"]):
             assert chk["raw_fmax_ev_a"] <= IRC_FMAX * 1.0001
+
+
+@pytest.mark.skipif(__import__("shutil").which("gsm") is None and not __import__("os").getenv("GSM_EXECUTABLE"),
+                    reason="no molecularGSM binary")
+def test_a_gsm_step_records_how_each_gsm_run_ended(ri):
+    ri500 = RunInputs(path_min_inputs={"step_verdict": "irc", "gsm_inputs": {"nnodes": 9, "node_threads": 1}})
+    a, b = _pair("one_step", -1)
+    res = run_step(a, b, ri500.engine, settings_from(ri500), path_method="GSM")
+    att = res.path["gsm_attempts"]
+    assert att and all("stop" in x and "converged" in x for x in att)
+    assert json.loads(json.dumps(res.to_dict()))["path"]["gsm_attempts"] == att

@@ -186,3 +186,13 @@ def test_channels_with_the_gsm_fallback_writes_and_reads_its_nodes(tmp_path, mon
         steps = [json.loads(fp.read_text()) for fp in (out / "pairs").glob("*/tree/node_*_step.json")]
         assert all(s["path_method"] == "GSM" and s["other_attempt"]["path_method"] == "FSM" for s in steps
                    if "kept_from" not in s["irc_step"])
+
+
+def test_a_gsm_nodes_record_says_how_its_gsm_runs_ended():
+    from types import SimpleNamespace
+
+    from mepd.tree_log import node_record
+
+    att = [{"seeded": True, "stop": "max_iter", "converged": False, "opt_iters": 80}]
+    data = SimpleNamespace(chain_trajectory=[1], search_converged=False, path_method_used="GSM", gsm_attempts=att)
+    assert node_record(SimpleNamespace(data=data, children=[], index=0))["gsm_attempts"] == att

@@ -106,7 +106,8 @@ def node_record(node, n_children: int | None = None) -> dict:
     # step_verdict = "irc": the step's verdict, its IRC end labels and what the driver made of them.
     # A splitter node that failed before it had a path or a TS has no data: its record is on the node (step_record).
     held = getattr(node, "step_record", None) or {}
-    for key in ("path_method_used", "fallback_reason", "pseudo_irc", "irc_step"):
+    # GSM: how each molecularGSM run of this node ended (GSM.gsm_attempts: stop label, converged, iterations).
+    for key in ("path_method_used", "fallback_reason", "pseudo_irc", "irc_step", "gsm_attempts"):
         value = getattr(data, key, None) if data is not None else held.get(key)
         if value is not None:
             rec[key] = value

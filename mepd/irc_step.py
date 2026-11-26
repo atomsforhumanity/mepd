@@ -257,6 +257,7 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
                 gsm.optimize_chain()
             finally:
                 path_info["gsm_converged"] = gsm.gsm_converged     # its own -TS- end, not its iteration limit
+                path_info["gsm_attempts"] = [dict(a) for a in gsm.gsm_attempts]   # each run's ending (stop label)
             minimizer = gsm
         else:
             optimizer = MSMEP._build_neb_optimizer(SimpleNamespace(inputs=SimpleNamespace(optimizer_kwds=settings["optimizer"])))
