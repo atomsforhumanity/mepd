@@ -265,3 +265,22 @@ def test_retry_rung_warnings_are_counted_not_logged_per_call(caplog):
     assert sum("Further ones like it are counted" in m for m in lines) == 2
     assert any(m.startswith("axtb: 100 SCFs") for m in lines)
     assert ab._warn_rungs({"parts": {"gxtb": {}}}, "g-xTB in solvent") is None
+
+
+def test_a_result_does_not_depend_on_what_the_thread_computed_before():
+    """axtb's default starts an SCF from the last geometry's wavefunction; mepd's calculators start every SCF
+    from g-xTB's own guess, so a gradient has the same bits whatever came before it (an IRC's order of calls, a
+    worker's earlier tasks)."""
+    from mepd.engines import axtb_backend
+
+    eng = GXTBCalculator(backend="axtb", n_parallel=1)
+    a, b = _node(), _node(STALLED_END)
+    first = np.asarray(eng.compute_gradients([a.copy()])[0])
+    eng.compute_gradients([b.copy()])
+    moved = _node()
+    x = np.asarray(moved.structure.geometry, dtype=float).copy()
+    x[0, 0] += 0.05
+    eng.compute_gradients([StructureNode(structure=moved.structure.model_copy(update={"geometry": x}))])
+    again = np.asarray(eng.compute_gradients([a.copy()])[0])
+    assert np.array_equal(first, again)
+    assert axtb_backend._thread_cache()                    # the calculators were reused, not remade

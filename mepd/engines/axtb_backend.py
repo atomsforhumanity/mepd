@@ -134,15 +134,18 @@ def _remember(cache: dict, key, calc, limit: int = 16) -> None:
 
 def _calculator(numbers: tuple, positions: np.ndarray, charge: int, uhf: int | None, threads: int,
                 conventions: str | None, settings: dict, method: str = METHOD):
-    """This thread's axtb Calculator for one molecule and settings (made once, then reused: g-xTB
-    starts every SCF from the program's own guess, so a reused one gives the same numbers as a new
-    one). A forked child makes its own."""
+    """This thread's axtb Calculator for one molecule and settings, made once, then reused. Every SCF
+    starts from the method's own guess (`guess: "fresh"`, unless the settings name another), so a reused
+    calculator gives the bits a new one would: axtb's default starts from the last geometry's
+    wavefunction, which made a result depend on what the thread computed before (1.5e-7 Eh/bohr on a
+    gradient; the order of an IRC's or a worker's calls, which differs run to run and machine to machine).
+    A forked child makes its own."""
     cache = _thread_cache()
     key = (method, numbers, charge, uhf, threads, conventions, tuple(sorted(settings.items())))
     calc = cache.get(key)
     if calc is None:
         axtb = _import()
-        kwds = dict(settings)
+        kwds = {"guess": "fresh", **dict(settings)}
         if conventions:
             kwds["conventions"] = conventions
         calc = axtb.Calculator(method, list(numbers), positions, charge=float(charge), uhf=uhf,
@@ -319,13 +322,14 @@ def _copied(res: dict) -> dict:
 # ------------------------------------------------------------ the GFN2-xTB solvation pair
 def _gfn2_calculator(numbers: tuple, positions: np.ndarray, charge: int, uhf: int | None, threads: int,
                      conventions: str | None, settings: dict):
-    """This thread's GFN2-xTB Calculator for one molecule and settings (cached as `_calculator`)."""
+    """This thread's GFN2-xTB Calculator for one molecule and settings (cached, and every SCF from GFN2's
+    own guess, as `_calculator`)."""
     cache = _thread_cache()
     key = ("gfn2", numbers, charge, uhf, threads, conventions, tuple(sorted(settings.items())))
     calc = cache.get(key)
     if calc is None:
         axtb = _import()
-        kwds = dict(settings)
+        kwds = {"guess": "fresh", **dict(settings)}
         if conventions:
             kwds["conventions"] = conventions
         calc = axtb.Calculator("gfn2", list(numbers), positions, charge=float(charge), uhf=uhf,
