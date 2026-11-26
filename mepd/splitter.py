@@ -12,6 +12,15 @@ This module owns everything about the route and decides with mepd/split_rules.py
   a stage failed              the piece ends as failed, with the stage and the reason
   string minima               (only where the piece may still split) the pieces between them are searched
 
+GSM fallback (FSM-TS's `fallback = "GSM"`, its default; `fallback = "none"` turns it off): when a piece's FSM step
+gives neither an accepted step nor a split (a failed stage, or an IRC the rules call "retry": both ends A, both
+B, two new ends of one molecule, A + a route minimum behind or B + one ahead, both ends route minima), the same
+step is run once more on the piece with a GSM string (`gsm_inputs`, GSM's own step check and early stop off) and
+decided by the same rules, the band-minima split included. The case is recorded (`fallback_case`). The IRC verdict stays the only verdict. The piece keeps the GSM step, or the FSM step when GSM failed
+and FSM had a converged TS and IRC; the other attempt is kept in the step's record (`other_attempt`). Each node
+records `path_method_used` ("FSM" | "GSM") and `fallback_reason`. The fallback step counts as one more path
+search.
+
 A converged transition state with one imaginary mode is never dropped: it is a leaf between its own IRC ends,
 or stored on the leaf of the piece it did not join. Stop rules: depth and step limits, new minima below their
 transition state and at most 150 kcal/mol above the route's floor, pieces whose ends are one molecule are
@@ -27,6 +36,7 @@ to where a follow-up looks for a leaf's finished transition state and IRC.
 """
 from __future__ import annotations
 
+import dataclasses
 import json
 import shutil
 from dataclasses import dataclass, field
@@ -47,7 +57,7 @@ HONOURED_PATH_KEYS = ("step_verdict", "band_min_drop_kcal", "max_min_iter", "max
                       "barrier_thre", "tangent", "tangent_alpha", "use_xtb_grow", "distance_metric", "min_images",
                       "todd_way", "dist_err", "phi", "drstep", "skip_identical_graphs", "direct_only",
                       "recursive_split_max_depth", "recursive_split_deadline", "max_path_searches",
-                      "path_search_counter")
+                      "path_search_counter", "fallback", "gsm_inputs")
 
 
 def enabled(inputs) -> bool:
@@ -83,6 +93,11 @@ def check_profile(inputs, given_keys=()) -> None:
                           'the cutoff or use step_verdict = "band".')
     if getattr(pmi, "defer_split_pieces", False):
         raise InputsError('step_verdict = "irc" does not run with defer_split_pieces; use step_verdict = "band".')
+    from mepd.irc_step import fallback_method
+
+    if fallback_method(pmi) not in (None, "GSM"):
+        raise InputsError(f'step_verdict = "irc" falls back to GSM or to nothing; fallback = '
+                          f'{getattr(pmi, "fallback", None)!r} is not supported (use "GSM" or "none").')
     ignored = sorted(k for k in given_keys if k not in HONOURED_PATH_KEYS)
     if ignored:
         import logging
@@ -127,6 +142,7 @@ class _Route:
     started: Callable
     on_target: Callable
     on_piece: Callable
+    fallback_step: Optional[Callable] = None   # step(a, b, band_split) with a GSM string; None: no fallback
     n_steps: int = 1          # steps found + pieces still to search
     calls: int = 0
     next_index: int = 0
@@ -141,16 +157,17 @@ class _Route:
 def split_route(start: dict, end: dict, *, step: Callable, same: Callable, e_floor: float,
                 params: SplitParams = SplitParams(), over: Callable = lambda: None, started: Callable = lambda: None,
                 on_target: Callable = lambda a, b: True, on_piece: Callable = lambda piece, parent, event: None,
-                first_index: int = 0) -> tuple[Piece, dict]:
+                first_index: int = 0, fallback_step: Optional[Callable] = None) -> tuple[Piece, dict]:
     """The route from `start` to `end` as a tree of pieces, and a summary.
 
     step(a, b, band_split) -> StepResult; same(a, b) -> the two structures are one molecule; `e_floor`: the
     lower of the two ends' energies (Hartree); over() -> why no more steps may start, or None; started() is
     called as each step starts; on_target(a, b) -> a remaining piece may be searched (--direct-only);
     on_piece(piece, parent_index, "started" | "finished") as each piece's search starts and as it is decided
-    (before its children are searched)."""
+    (before its children are searched). `fallback_step(a, b, band_split) -> StepResult`: the same step with a GSM
+    string, run when the first step fails or ends unconnected (None: no fallback)."""
     st = _Route(p=params, e_floor=float(e_floor), step=step, same=same, over=over, started=started,
-                on_target=on_target, on_piece=on_piece, next_index=int(first_index))
+                on_target=on_target, on_piece=on_piece, next_index=int(first_index), fallback_step=fallback_step)
     root = _piece(st.new(start, end, 0), None, (), (), st)
     leaves = [lf for lf in root.leaves if lf.status != "identical_endpoints"]
     marks = [lf.info.get("shortcut") for lf in leaves]
@@ -215,31 +232,71 @@ def _piece(piece: Piece, parent: Optional[int], behind: tuple, ahead: tuple, st:
         st.on_piece(piece, parent, "finished")
         return piece
 
-    def run(band_split: bool) -> Optional[StepResult]:
+    def run(step: Callable, band_split: bool) -> Optional[StepResult]:
         why = st.over()
         if why:
             piece.status = why
             return None
         st.started()
         st.calls += 1
-        return st.step(A, B, band_split)
+        return step(A, B, band_split)
 
-    res = run(may_split(depth, st.n_steps, 1, st.p)[0])
-    if res is not None and res.verdict == "band_minima":
-        e_top = float(np.max(res.path["energies"]))
-        mins = [m for m in res.band_minima if accept_minimum(float(m["energy"]), e_top, st.e_floor, st.p)[0]]
-        ok, why = may_split(depth, st.n_steps, len(mins), st.p) if mins else (False, "no minimum accepted")
-        if ok:
-            piece.result = res
-            piece.info.update(split="minima", n_children=len(mins) + 1)
-            st.n_steps += len(mins)
-            st.events.append({"event": "split_band", "piece": piece.index, "n": len(mins)})
-            st.on_piece(piece, parent, "finished")
-            _search_children(piece, [A, *[m["structure"] for m in mins], B], None, behind, ahead, st)
-            return piece
-        st.events.append({"event": "band_split_refused", "piece": piece.index, "why": why})
-        piece.result = res                     # kept if a budget ends the piece before its second step
-        res = run(False)
+    def attempt(step: Callable) -> tuple[Optional[StepResult], bool]:
+        """One step of this piece (two when a band split is refused); (result, True) when the piece was split
+        at the string's minima (its children are searched then)."""
+        res = run(step, may_split(depth, st.n_steps, 1, st.p)[0])
+        if res is not None and res.verdict == "band_minima":
+            e_top = float(np.max(res.path["energies"]))
+            mins = [m for m in res.band_minima if accept_minimum(float(m["energy"]), e_top, st.e_floor, st.p)[0]]
+            ok, why = may_split(depth, st.n_steps, len(mins), st.p) if mins else (False, "no minimum accepted")
+            if ok:
+                piece.result = res
+                piece.info.update(split="minima", n_children=len(mins) + 1)
+                st.n_steps += len(mins)
+                st.events.append({"event": "split_band", "piece": piece.index, "n": len(mins)})
+                st.on_piece(piece, parent, "finished")
+                _search_children(piece, [A, *[m["structure"] for m in mins], B], None, behind, ahead, st)
+                return res, True
+            st.events.append({"event": "band_split_refused", "piece": piece.index, "why": why})
+            piece.result = res                     # kept if a budget ends the piece before its second step
+            res = run(step, False)
+        return res, False
+
+    def decide(res: StepResult) -> tuple:
+        """The step labelled its IRC ends against this piece; here against the route."""
+        ends = [e["structure"] for e in res.irc["ends"]]
+        labels = tuple(lab if lab != "new" else label_end(_Key(s, st.same), _Key(A, st.same), _Key(B, st.same),
+                                                          behind, ahead)
+                       for lab, s in zip(res.labels, ends))
+        return labels, after_connect(labels, bool(res.irc.get("ends_same_molecule")))
+
+    res, split_at_minima = attempt(st.step)
+    if split_at_minima:
+        return piece
+    if res is not None:
+        # the fallback's trigger: the FSM step gave no accepted step and no split (a failed stage, or "retry")
+        case = fallback_case(res, *decide(res)) if res.verdict != "failed" else fallback_case(res, None, None)
+        if st.fallback_step is not None and case is not None:
+            first = res
+            reason = (f"[{case}] FSM step failed at stage {res.stage}: {res.reason}" if res.verdict == "failed"
+                      else f"[{case}] FSM step unconnected: IRC ends {list(decide(res)[0])}")[:500]
+            piece.result = res                     # kept if a budget stops the fallback
+            st.events.append({"event": "fallback", "piece": piece.index, "method": "GSM", "reason": reason})
+            res, split_at_minima = attempt(st.fallback_step)
+            if res is not None:
+                res = dataclasses.replace(res, fallback_reason=reason, fallback_case=case, other_attempt=first.to_dict())
+                if split_at_minima:
+                    piece.result = res
+                    return piece
+                if res.verdict == "failed" and first.verdict != "failed":
+                    # GSM got less far than FSM: the piece keeps the FSM step, whose converged TS and IRC are
+                    # stored with it; the GSM attempt is its record
+                    res = dataclasses.replace(first, fallback_reason=reason, fallback_case=case,
+                                              other_attempt=res.to_dict())
+            else:                                  # a budget stopped the fallback: the FSM step stands
+                piece.info["fallback_not_run"] = piece.status
+                piece.status = ""
+                res = dataclasses.replace(first, fallback_reason=reason, fallback_case=case)
     if res is None:
         st.on_piece(piece, parent, "finished")
         return piece
@@ -249,14 +306,10 @@ def _piece(piece: Piece, parent: Optional[int], behind: tuple, ahead: tuple, st:
         st.on_piece(piece, parent, "finished")
         return piece
 
-    # the step labelled its IRC ends against this piece; here against the route
     ends = [e["structure"] for e in res.irc["ends"]]
     e_ends = [float(e["energy"]) for e in res.irc["ends"]]
     e_ts = float(res.ts["energy"])
-    key_a, key_b = _Key(A, st.same), _Key(B, st.same)
-    labels = tuple(lab if lab != "new" else label_end(_Key(s, st.same), key_a, key_b, behind, ahead)
-                   for lab, s in zip(res.labels, ends))
-    decision = after_connect(labels, bool(res.irc.get("ends_same_molecule")))
+    labels, decision = decide(res)
     piece.info.update(labels=list(labels), decision=decision)
     st.events.append({"event": "piece", "piece": piece.index, "depth": depth, "labels": list(labels),
                       "decision": decision})
@@ -294,6 +347,9 @@ def _piece(piece: Piece, parent: Optional[int], behind: tuple, ahead: tuple, st:
         if refuse:
             st.events.append({"event": "split_refused", "piece": piece.index, "why": piece.info["refused"]})
         piece.info.update(split="irc", n_children=len(plan))
+        if decision == "split2":       # two new molecules X -> Y: the step may belong to an unrelated channel
+            piece.info["off_path_step"] = True
+            st.events.append({"event": "off_path_step", "piece": piece.index})
         st.on_piece(piece, parent, "finished")
 
         def make_kept(child: Piece) -> Piece:
@@ -303,6 +359,8 @@ def _piece(piece: Piece, parent: Optional[int], behind: tuple, ahead: tuple, st:
             x, y = ex.get(x, x), ex.get(y, y)
             child.result, child.step = res, (named[x], named[y], (energies[x], e_ts, energies[y]))
             child.info.update(labels=list(labels), decision=decision, kept_from=piece.index)
+            if decision == "split2":
+                child.info["off_path_step"] = True
             return child
 
         seq = [named[plan[0][1]]] + [named[pc[2]] for pc in plan]
@@ -312,6 +370,27 @@ def _piece(piece: Piece, parent: Optional[int], behind: tuple, ahead: tuple, st:
         piece.status = "unconnected"
     st.on_piece(piece, parent, "finished")
     return piece
+
+
+def fallback_case(res: StepResult, labels, decision) -> Optional[str]:
+    """Why a step gives the piece neither an accepted step nor a split (the GSM fallback's case code), or None:
+    "failed_<stage>"; for an IRC whose ends are labelled against the route: "same_A" / "same_B" (both ends the
+    piece's start / end), "same_new" (two new ends of one molecule), "back" (A + a route minimum behind, or B +
+    one ahead), "route_minima" (both ends route minima outside the piece), "other_<labels>"."""
+    if res.verdict == "failed":
+        return f"failed_{res.stage}"
+    if decision != "retry":
+        return None
+    lab = sorted(labels)
+    if lab in (["A", "A"], ["B", "B"]):
+        return f"same_{lab[0]}"
+    if lab == ["new", "new"]:
+        return "same_new"
+    if lab in (["A", "behind"], ["B", "ahead"]):
+        return "back"
+    if all(x in ("ahead", "behind") for x in lab):
+        return "route_minima"
+    return "other_" + "_".join(lab)
 
 
 def _distance(a: dict, b: dict) -> float:
@@ -329,6 +408,7 @@ class StepData:
     end checks finished."""
 
     path_method_used = "FSM"
+    fallback_reason = None
 
     def __init__(self, chains: list, result: StepResult, *, ts_node=None, irc_chain=None, irc_failed=None,
                  record: Optional[dict] = None):
@@ -337,7 +417,10 @@ class StepData:
         self.initial_chain = self.chain_trajectory[0]
         self.result, self.ts_node, self.irc_chain, self.irc_failed = result, ts_node, irc_chain, irc_failed
         self.irc_step = record or {}
+        self.path_method_used = result.path_method            # tree.json: which string the node's step used
+        self.fallback_reason = result.fallback_reason
         self.converged = bool(result.verdict in ("elementary", "split", "unconnected"))
+        self.search_converged = self.converged                # what tree.json's `converged` reads (tree_log)
 
     def write_to_disk(self, fp: Path, write_history=True, write_qcio: bool = False):
         from mepd.chain import Chain
@@ -374,8 +457,12 @@ def _chain(structures, energies, parameters):
 def _record(piece: Piece) -> dict:
     res = piece.result
     rec = {"verdict": res.verdict, "stage": res.stage, "reason": res.reason, "end_labels": piece.info.get("labels"),
-           "decision": piece.info.get("decision")}
-    for k in ("shortcut", "shortcut_applies", "bypassed_by_shortcut", "kept_from", "refused"):
+           "decision": piece.info.get("decision"), "path_method": res.path_method,
+           "fallback_reason": res.fallback_reason, "fallback_case": res.fallback_case}
+    if res.other_attempt:
+        rec["other_attempt"] = {k: res.other_attempt.get(k) for k in ("path_method", "verdict", "stage", "reason")}
+    for k in ("shortcut", "shortcut_applies", "bypassed_by_shortcut", "kept_from", "refused", "fallback_not_run",
+              "off_path_step"):
         if k in piece.info:
             rec[k] = piece.info[k]
     return rec
@@ -387,7 +474,8 @@ def tree_node(piece: Piece, parameters, with_children: bool = True):
 
     res = piece.result
     node = TreeNode(data=None, children=[], index=int(piece.index))
-    string = _chain(res.path["structures"], res.path["energies"], parameters) if res is not None and res.path else None
+    string = (_chain(res.path["structures"], res.path["energies"], parameters)
+              if res is not None and res.path and res.path.get("structures") else None)
     ends = _chain([piece.start, piece.end], [None, None], parameters)
     if res is None:
         node.leaf_status = _STATUS.get(piece.status, piece.status)
@@ -411,8 +499,17 @@ def tree_node(piece: Piece, parameters, with_children: bool = True):
         elif piece.status:
             node.leaf_status = _STATUS.get(piece.status, piece.status)
         if piece.step is not None:
+            # An accepted step's path is its IRC, minimized end to minimized end, in path order (x -> y); the
+            # string stays in the node's history and in node_<k>_step.json ("path", the string).
             x, y, (ex, e_ts, ey) = piece.step
-            step_chain = _chain([x, res.ts["structure"], y], [ex, e_ts, ey], parameters)
+            e = res.irc["ends"] if res.irc else None
+            if irc is not None and x is e[0]["structure"] and y is e[1]["structure"]:
+                step_chain = irc
+            elif irc is not None and x is e[1]["structure"] and y is e[0]["structure"]:
+                step_chain = _chain([e[1]["structure"], *reversed(res.irc["path"]["structures"]), e[0]["structure"]],
+                                    [e[1]["energy"], *reversed(res.irc["path"]["energies"]), e[0]["energy"]], parameters)
+            else:   # no IRC on the node (should not happen for an accepted step): its three points
+                step_chain = _chain([x, res.ts["structure"], y], [ex, e_ts, ey], parameters)
             chains = [step_chain] if piece.kept else [string, step_chain]
         node.data = StepData(chains, res, ts_node=ts, irc_chain=irc, irc_failed=failed, record=_record(piece))
         if piece.children or piece.rejected:
@@ -434,7 +531,7 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
     from mepd.chain import Chain
     from mepd.compare import same_molecule
     from mepd.compute import energies
-    from mepd.irc_step import run_step, settings_from
+    from mepd.irc_step import fallback_method, run_step, settings_from
 
     if isinstance(input_chain, list):
         input_chain = Chain.model_validate({"nodes": input_chain, "parameters": inputs.chain_inputs})
@@ -482,7 +579,9 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
         a, b, step=lambda x, y, band_split: run_step(as_node(x), as_node(y), engine, settings, band_split=band_split),
         same=same, e_floor=e_floor, params=params, over=lambda: search_control.search_over(pmi),
         started=lambda: search_control.count_path_search(pmi), on_target=on_target, on_piece=on_piece,
-        first_index=int(tree_node_index))
+        first_index=int(tree_node_index),
+        fallback_step=(lambda x, y, band_split: run_step(as_node(x), as_node(y), engine, settings, band_split=band_split,
+                                                         path_method="GSM")) if fallback_method(pmi) == "GSM" else None)
     tree = tree_node(root, parameters)
     tree.irc_split_summary = summary
     if tree.data is not None:

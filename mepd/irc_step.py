@@ -12,7 +12,9 @@ the route: which pieces to search, shortcuts, limits, budgets and the tree folde
 Stages, each through mepd's public functions:
   path   geodesic interpolation of the pair (`mepd.interpolation.initial_chain`) and the freezing string method
          (`FreezingNEB`, the string stage of FSM-TS, its own step check off). No check of FSM-TS's own, no
-         pseudo-IRC, no second path method.
+         pseudo-IRC. With `path_method="GSM"` (the driver's fallback, see mepd/splitter.py) the string is GSM's
+         instead, from the same interpolation, with GSM's settings in `settings["gsm"]`, its own step check and
+         early stop off; everything after the path stage is the same.
   band   only with `band_split`: interior minima of the string (split_rules.interior_minima) are minimized
          (`mepd.minimize`, frequency check on). Those that are neither end's molecule are returned, verdict
          "band_minima", and no transition state is searched.
@@ -83,6 +85,10 @@ class StepResult:
     band_split: bool = False
     settings: dict = field(default_factory=dict)
     numerics_epoch: str = ""
+    path_method: str = "FSM"                  # what grew the string: "FSM", or "GSM" (the driver's fallback)
+    fallback_reason: Optional[str] = None     # set by the driver on a fallback step: why the FSM step was not used
+    fallback_case: Optional[str] = None       # its case code (splitter.fallback_case)
+    other_attempt: Optional[dict] = None      # set by the driver after a fallback: the attempt not kept, to_dict()
 
     def to_dict(self) -> dict:
         return dataclasses.asdict(self)
@@ -113,10 +119,28 @@ def structure_node(data: dict):
                                              charge=int(data["charge"]), multiplicity=int(data["multiplicity"])))
 
 
+def fallback_method(pmi) -> Optional[str]:
+    """"GSM" when the profile's FSM-TS fallback is GSM (FSM-TS's `fallback` key, default "GSM"), None for
+    "none"; anything else is refused by splitter.check_profile."""
+    from mepd.pathminimizers.fsm_ts import fsm_ts_defaults
+
+    method = str(getattr(pmi, "fallback", fsm_ts_defaults()["fallback"]) or "none").upper()
+    return None if method in ("NONE", "FALSE", "OFF", "") else method
+
+
+def gsm_settings(pmi) -> dict:
+    """The fallback GSM's settings: GSM's own defaults, then the profile's `gsm_inputs` (as FSM-TS's fallback)."""
+    from mepd.inputs import RunInputs
+
+    own = dict(vars(RunInputs(path_min_method="GSM").path_min_inputs))
+    return {**own, **dict(getattr(pmi, "gsm_inputs", None) or {})}
+
+
 def settings_from(run_inputs) -> dict:
     """The step's settings, as plain data, from a profile (RunInputs)."""
     pmi = run_inputs.path_min_inputs
-    return {
+    fallback = {"gsm": gsm_settings(pmi)} if fallback_method(pmi) == "GSM" else {}
+    return {**fallback,
         "path": {k: getattr(pmi, k) for k in _PATH_KEYS if hasattr(pmi, k)},
         "chain": dataclasses.asdict(run_inputs.chain_inputs),
         "gi": dataclasses.asdict(run_inputs.gi_inputs),
@@ -176,8 +200,9 @@ def _frequency_summary(freqs, cutoff_cm: float) -> dict:
 
 
 # ---------------------------------------------------------------- the step
-def run_step(start, end, engine, settings: dict, *, band_split: bool = False) -> StepResult:
-    """One step for the pair (`start`, `end`: StructureNodes in the same atom order). See the module docstring."""
+def run_step(start, end, engine, settings: dict, *, band_split: bool = False, path_method: str = "FSM") -> StepResult:
+    """One step for the pair (`start`, `end`: StructureNodes in the same atom order). See the module docstring.
+    `path_method`: "FSM" (the freezing string) or "GSM" (with `settings["gsm"]`)."""
     from mepd.chain import Chain
     from mepd.compare import same_molecule
     from mepd.compute import IMAGINARY_CUTOFF_CM, energies, find_ts, irc, minimize
@@ -187,8 +212,11 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False) ->
     from mepd.msmep import MSMEP
     from mepd.pathminimizers.fneb import FreezingNEB
 
+    if path_method not in ("FSM", "GSM"):
+        raise ValueError(f"path_method must be FSM or GSM, not {path_method!r}")
     stages = _Stages()
-    out: dict[str, Any] = {"band_split": bool(band_split), "settings": settings}
+    out: dict[str, Any] = {"band_split": bool(band_split), "settings": settings, "path_method": path_method}
+    path_info: dict = {}
 
     def done(verdict, stage=None, reason=None) -> StepResult:
         return StepResult(verdict=verdict, stage=stage, reason=reason, counts=stages.counts, wall_s=stages.wall,
@@ -200,16 +228,35 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False) ->
     def label(node) -> str:
         return "A" if same_molecule(node, start) else "B" if same_molecule(node, end) else "new"
 
+    def undetermined(node) -> bool:
+        """The bond graph is the start's or the end's but the stereochemistry could not be compared (so
+        same_molecule reads it as another molecule). A count only."""
+        from mepd.compare import compare_structures
+
+        return any(bool(getattr(compare_structures(node, ref), "undetermined", False)) for ref in (start, end))
+
     # ---- path
     def grow():
         chain_inputs, gi_inputs = ChainInputs(**settings["chain"]), GIInputs(**settings["gi"])
         seed = Chain.model_validate({"nodes": [start.copy(), end.copy()], "parameters": chain_inputs})
-        optimizer = MSMEP._build_neb_optimizer(SimpleNamespace(inputs=SimpleNamespace(optimizer_kwds=settings["optimizer"])))
-        fsm = FreezingNEB(initial_chain=initial_chain(seed, chain_inputs, gi_inputs), engine=engine, optimizer=optimizer,
-                          parameters=SimpleNamespace(**{**settings["path"], "do_elem_step_checks": False}),
-                          gi_inputs=gi_inputs)
-        fsm.optimize_chain()
-        string = getattr(fsm, "optimized", None) or (fsm.chain_trajectory[-1] if fsm.chain_trajectory else None)
+        if path_method == "GSM":
+            from mepd.pathminimizers.gsm import GSM
+
+            gsm = GSM(initial_chain=initial_chain(seed, chain_inputs, gi_inputs), engine=engine, gi_inputs=gi_inputs,
+                      parameters=SimpleNamespace(**{**settings["gsm"], "do_elem_step_checks": False,
+                                                    "early_stop_on_minima": False}))
+            try:
+                gsm.optimize_chain()
+            finally:
+                path_info["gsm_converged"] = gsm.gsm_converged     # its own -TS- end, not its iteration limit
+            minimizer = gsm
+        else:
+            optimizer = MSMEP._build_neb_optimizer(SimpleNamespace(inputs=SimpleNamespace(optimizer_kwds=settings["optimizer"])))
+            minimizer = FreezingNEB(initial_chain=initial_chain(seed, chain_inputs, gi_inputs), engine=engine,
+                                    optimizer=optimizer, gi_inputs=gi_inputs,
+                                    parameters=SimpleNamespace(**{**settings["path"], "do_elem_step_checks": False}))
+            minimizer.optimize_chain()
+        string = getattr(minimizer, "optimized", None) or (minimizer.chain_trajectory[-1] if minimizer.chain_trajectory else None)
         if string is None:
             raise RuntimeError("the string method returned no path")
         return string, [float(x) for x in energies(list(string.nodes), engine)]
@@ -217,8 +264,10 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False) ->
     try:
         string, e_string = stages.run("path", grow)
     except Exception as exc:
+        if path_info:
+            out["path"] = dict(path_info)
         return done("failed", "path", _err(exc))
-    out["path"] = {"structures": [plain_structure(n) for n in string.nodes], "energies": e_string}
+    out["path"] = {"structures": [plain_structure(n) for n in string.nodes], "energies": e_string, **path_info}
     if len(string) <= 2:
         return done("failed", "path", "the string has no image between the ends (no barrier found)")
 
@@ -287,6 +336,8 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False) ->
                 rec["lowest_cm"] = freqs.lowest(3)
             try:
                 rec["energy"], rec["label"] = energy(node), label(node)
+                if rec["label"] == "new":
+                    rec["stereo_undetermined"] = undetermined(node)
             except Exception as exc:
                 rec["problem"] = rec["problem"] or _err(exc)
         return rec, node

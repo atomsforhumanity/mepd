@@ -95,12 +95,15 @@ def test_profile_load_refuses_what_was_not_measured(caplog):
                {"path_min_inputs": {"step_verdict": "irc", "barrier_cutoff_kcal": 40.0}},
                {"path_min_inputs": {"step_verdict": "irc", "defer_split_pieces": True}},
                {"path_min_inputs": {"step_verdict": "irc"}, "chain_inputs": {"frozen_atom_indices": [0]}},
-               {"path_min_inputs": {"step_verdict": "sometimes"}}):
+               {"path_min_inputs": {"step_verdict": "sometimes"}},
+               {"path_min_inputs": {"step_verdict": "irc", "fallback": "NEB"}}):
         with pytest.raises(InputsError):
             RunInputs(**kw)
     with caplog.at_level("WARNING"):
-        RunInputs(path_min_inputs={"step_verdict": "irc", "fallback": "NEB", "min_images": 3, "ts_fmax": 0.01})
-    assert "fallback, ts_fmax" in caplog.text and "min_images" not in caplog.text
+        RunInputs(path_min_inputs={"step_verdict": "irc", "fallback": "none", "gsm_inputs": {"max_opt_iters": 500},
+                                   "min_images": 3, "ts_fmax": 0.01, "pseudo_irc_amplitude": 0.2})
+    assert "pseudo_irc_amplitude, ts_fmax" in caplog.text and "min_images" not in caplog.text
+    assert "fallback" not in caplog.text and "gsm_inputs" not in caplog.text
 
 
 def test_a_precomputed_irc_needs_an_already_optimized_ts(tmp_path):
@@ -115,6 +118,8 @@ def test_the_engines_tally_counts_this_process_and_is_never_reset():
     import mepd as m
     from mepd.engines import axtb_backend
 
+    if not hasattr(axtb_backend, "call_counts"):
+        pytest.skip("axtb_backend.call_counts is not on this build (engine file; the paper build leaves it out)")
     ri = RunInputs()
     node = m.load(DATA / "one_step_start.xyz", charge=-1, multiplicity=1)
     before = axtb_backend.call_counts()
@@ -135,7 +140,7 @@ def test_a_band_trees_record_is_what_it_was():
 
     from mepd.tree_log import node_record
 
-    data = SimpleNamespace(chain_trajectory=[1, 2], converged=True, path_method_used="GSM", fallback_reason="why",
+    data = SimpleNamespace(chain_trajectory=[1, 2], search_converged=True, path_method_used="GSM", fallback_reason="why",
                            pseudo_irc={"verdict": "split"})
     rec = node_record(SimpleNamespace(data=data, children=[], index=0))
     assert rec == {"leaf_status": None, "n_steps": 2, "converged": True, "split_criterion": None, "error": None,

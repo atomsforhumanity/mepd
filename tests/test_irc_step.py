@@ -45,9 +45,10 @@ def test_one_step_reaction_is_elementary_with_its_ts_and_irc(one_step, ri):
     assert all(e["minimized"] and e["frequency_check"] for e in res.irc["ends"])
     assert res.ts["energy"] > max(e["energy"] for e in res.irc["ends"])
     assert res.path["structures"][0]["symbols"] == list(a.structure.symbols)          # atom order kept
-    assert set(res.counts) == {"path", "ts", "irc", "ends"} and res.counts["ts"]["hessians"] >= 1
-    assert all(res.counts[s]["gradients"] > 0 for s in res.counts)
-    assert "irc_step=1" in res.numerics_epoch and res.settings == settings_from(ri)
+    if res.counts is not None:   # the engine's own tally (axtb_backend.call_counts, not on the paper build)
+        assert set(res.counts) == {"path", "ts", "irc", "ends"} and res.counts["ts"]["hessians"] >= 1
+        assert all(res.counts[s]["gradients"] > 0 for s in res.counts)
+    assert "irc_step=2" in res.numerics_epoch and res.settings == settings_from(ri)
     assert StepResult.from_dict(json.loads(json.dumps(res.to_dict()))) == res
 
 
@@ -86,10 +87,11 @@ def test_two_step_reaction_keeps_the_first_ts_and_searches_the_rest(two_step_tre
     assert len(leaves) == 2 and all(lf.data.ts_node is not None and lf.data.irc_chain is not None for lf in leaves)
     kept = [lf for lf in leaves if lf.data.irc_step.get("kept_from") == 0]
     assert len(kept) == 1 and kept[0].data.result is tree.data.result
-    for lf in leaves:                                                   # each leaf: [IRC end, TS, IRC end]
-        chain = lf.data.chain_trajectory[-1]
-        assert len(chain) == 3 and chain.get_ts_node() is chain[1] and lf.data.converged is True
-        assert mepd.same_molecule(chain[0], lf.data.irc_chain[0]) or mepd.same_molecule(chain[0], lf.data.irc_chain[-1])
+    for lf in leaves:                                                   # each leaf's path: its IRC, end to end
+        chain, irc = lf.data.chain_trajectory[-1], lf.data.irc_chain
+        assert len(chain) == len(irc) and lf.data.converged is True
+        assert np.allclose(chain.energies, irc.energies) or np.allclose(chain.energies, irc.energies[::-1])
+        assert lf.data.path_method_used == "FSM" and lf.data.fallback_reason is None
     a, b = _pair("two_step", 0)
     route = tree.output_chain
     assert mepd.same_molecule(route[0], a) and mepd.same_molecule(route[-1], b)
@@ -165,3 +167,21 @@ def test_ends_of_one_molecule_are_skipped_as_today(ri):
     a, _ = _pair("one_step", -1)
     tree = MSMEP(inputs=ri).run_recursive_minimize([a, a.copy()])
     assert tree.data is None and tree.leaf_status == "identical_endpoints"
+
+
+@pytest.mark.skipif(__import__("shutil").which("gsm") is None and not __import__("os").getenv("GSM_EXECUTABLE"),
+                    reason="no molecularGSM binary")
+def test_the_gsm_fallback_step_is_the_same_step_on_a_gsm_string(ri):
+    """run_step(path_method="GSM"): GSM's string (gsm_inputs over GSM's defaults, its own check off), then the same
+    TS, IRC and verdict; the settings say which GSM ran."""
+    ri500 = RunInputs(path_min_inputs={"step_verdict": "irc", "gsm_inputs": {"max_opt_iters": 500, "nnodes": 9,
+                                                                             "node_threads": 1}})
+    settings = settings_from(ri500)
+    assert settings["gsm"]["max_opt_iters"] == 500 and settings["gsm"]["executable"] is None
+    assert "gsm" not in settings_from(RunInputs(path_min_inputs={"step_verdict": "irc", "fallback": "none"}))
+    a, b = _pair("one_step", -1)
+    res = run_step(a, b, ri500.engine, settings, path_method="GSM")
+    assert res.path_method == "GSM" and res.path["gsm_converged"] in (True, False)
+    assert res.verdict == "elementary" and sorted(res.labels) == ["A", "B"] and res.ts["n_imaginary"] == 1
+    with pytest.raises(ValueError):
+        run_step(a, b, ri500.engine, settings, path_method="NEB")
