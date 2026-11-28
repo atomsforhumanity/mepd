@@ -262,6 +262,14 @@ function RefiningNote({ job, onWatch }) {
     <a href="#" onClick=${(e) => { e.preventDefault(); onWatch(); }}>Watch them live →</a></p>`;
 }
 
+// What the TSs found do, in one line: how many make up routes to the product, how many lead elsewhere.
+function TsTally({ t }) {
+  if (!t.route && !t.offtarget) return null;
+  const parts = [t.direct ? `${t.direct} direct` : null, t.multistep ? `${t.multistep} in multi-step routes` : null].filter(Boolean);
+  return html`<p class="small muted ts-tally" title="Distinct transition states, by where their IRC leads. Off-target exits are saddles the searches found on the way that lead to other species: expected, not errors.">
+    <b>${t.route}</b> TS${t.route === 1 ? '' : 's'} on routes to the product${parts.length ? ` (${parts.join(', ')})` : ''}${' · '}<b>${t.offtarget}</b> lead${t.offtarget === 1 ? 's' : ''} elsewhere${t.unclassified ? ` · ${t.unclassified} TS search${t.unclassified === 1 ? '' : 'es'} not classified` : ''}${t.searches ? ` · from ${t.searches} converged TS search${t.searches === 1 ? '' : 'es'}` : ''}</p>`;
+}
+
 function StatsBlock({ stats, job }) {
   // stats.json is written after each stage: while the run goes on, its time is the last stage's, not the run's.
   const live = job?.status === 'running' && jobElapsed(job) != null;
@@ -531,6 +539,7 @@ function ResultPanel({ job }) {
         </div>
       </div>
       ${(result.barrier_warnings || []).map((w) => html`<p class="error-box small">⚠ ${w}</p>`)}
+      ${result.ts_tally && html`<${TsTally} t=${result.ts_tally} />`}
       <${PathsOverview} result=${result} current=${entryId} onPick=${setEntryId} />
       ${job.op === 'nanoreactor' && html`<${SpawnedSearches} job=${job} />`}
       ${result.nanoreactor && html`<${ReactionTable} job=${job} reactions=${result.nanoreactor.reactions} />`}

@@ -824,6 +824,15 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             chains.append({"label": alt["title"], "verified": True, "barrier_kcal": top, "steps": chain})
     if chains:
         result["routes"] = sorted(chains, key=lambda r: (r["barrier_kcal"] is None, r["barrier_kcal"] or 0))
+    # Distinct TSs by what they do: on a route to the product (a direct channel or a step of a multi-step
+    # route; a TS shared by routes counted once) or leading elsewhere, out of how many converged TS searches.
+    step_ts = {round(e, 6) for a in alternates for s in a["steps"] if (e := _node_energy(s["ts"])) is not None}
+    n_searches = len(raw) if ts_dir.is_dir() else None
+    result["ts_tally"] = {
+        "direct": len(channels), "multistep": len(step_ts), "route": len(channels) + len(step_ts),
+        "offtarget": len(offtarget), "searches": n_searches,
+        "unclassified": sum(1 for e in raw if e["note"].startswith("unclassified")) if ts_dir.is_dir() else None,
+    }
     return result
 
 
@@ -1968,29 +1977,20 @@ def negative_barrier_text(barrier: float, what: str = "the barrier") -> str:
 
 
 def _flag_negative_barriers(result: dict) -> None:
-    """Never let a negative barrier pass quietly: every entry with one is
-    marked, and the result carries a warning for it."""
+    """Warn when the reported barrier itself is negative (the route's highest TS below the lowest reactant).
+
+    A single TS or step below the reactant floor is not flagged (Jan, 2026-11-28: the red warnings "make it seem
+    like it's an error but really it's just something that happens in these workflows"): a later step of a
+    multi-step route lies below the reactants once the route has gone downhill, and an off-target saddle may
+    sit below them too. The run's own step-level negative-barrier warnings are dropped for the same reason."""
     seen = set(result.get("warnings") or [])
     result.setdefault("barrier_warnings", [])
-    for g in result.get("groups", []):
-        for e in g["entries"]:
-            b = e.get("barrier_kcal")
-            if b is not None and b < NEGATIVE_BARRIER_TOL:
-                e["note"] = ("⚠ negative barrier · " + e["note"]) if e.get("note") else "⚠ negative barrier"
-                e["negative_barrier"] = True
-                w = negative_barrier_text(b, f"{e['label']}: the barrier")
-                if w not in seen:
-                    seen.add(w)
-                    result["barrier_warnings"].append(w)
     b = result.get("barrier_kcal")
     if b is not None and b < NEGATIVE_BARRIER_TOL:
         w = negative_barrier_text(b, "The reported barrier")
         if w not in seen:
             result["barrier_warnings"].insert(0, w)
-    # Warnings the run itself reported about negative barriers (e.g. an expansion's steps) go up there too.
-    moved = [w for w in result.get("warnings", []) if "negative barrier" in w.lower()]
-    result["warnings"] = [w for w in result.get("warnings", []) if w not in moved]
-    result["barrier_warnings"] += [w for w in moved if w not in result["barrier_warnings"]]
+    result["warnings"] = [w for w in result.get("warnings", []) if "negative barrier" not in w.lower()]
 
 
 _WARNING_MARKERS = ("failed", "warning", "error", "not converged", "did not converge", "skipping")
