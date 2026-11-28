@@ -181,3 +181,24 @@ def test_a_small_collide_run_writes_the_nanoreactors_files(tmp_path):
     assert json.loads((md / "schedule.json").read_text())["forces"] == ["piston", "collide"]
     assert "qcdata_multiplicity=1" in (md / "start.xyz").read_text()
     assert (out / "network.json").exists() and (out / "live_events.json").exists()
+
+
+def test_a_box_of_ions_is_labelled_with_its_charges_not_as_radicals():
+    """j_39bc7306 (2026-11-28): the live step of a MINMAX search on [OH-].[Na+].OO.O=Cc1ccccc1O read
+    'O.O[C]1[CH][CH][CH][CH][C]1O.[Na].[O][CH][O]': whole-box perception fails on separate ions, or names a
+    singlet box with radicals. Each fragment now gets its own charge, for the label only."""
+    from mepd import progress
+    from mepd.structures import fragment_smiles, from_smiles, smiles_to_structure
+
+    class Chain:
+        def __init__(self, nodes):
+            self.nodes = nodes
+
+    ends = progress._endpoint_smiles_for_chain(Chain([from_smiles("[OH-].[Na+].OO.O=Cc1ccccc1O"),
+                                                      from_smiles("Oc1ccccc1O.[Na+].O.[O-]C=O")]))
+    key = lambda s: sorted(s.split("."))  # noqa: E731
+    assert key(ends[0]) == key("[OH-].[Na+].OO.O=Cc1ccccc1O")
+    assert key(ends[1]) == key("Oc1ccccc1O.[Na+].O.O=C[O-]")
+    assert key(fragment_smiles(smiles_to_structure("[Ca+2].CC(=O)[O-].CC(=O)[O-]"))) == key("[Ca+2].CC(=O)[O-].CC(=O)[O-]")
+    assert fragment_smiles(smiles_to_structure("O=Cc1ccccc1O")) == "O=Cc1ccccc1O"
+    assert progress._endpoint_smiles_for_chain(Chain([from_smiles("C=C"), from_smiles("CC")]))[0] == "C=C"

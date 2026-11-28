@@ -162,3 +162,95 @@ def write_xyz(path: str | Path, structures: StructureNode | Structure | Iterable
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text("".join(text))
     return path
+
+
+# Single atoms' charges when a box is named fragment by fragment: alkali and alkaline-earth metals give their
+# electrons away, halogens take one; anything else may take any charge the sum needs.
+_ION_CHARGES = {**{s: (1,) for s in ("Li", "Na", "K", "Rb", "Cs")}, **{s: (2,) for s in ("Be", "Mg", "Ca", "Sr", "Ba")},
+                **{s: (-1,) for s in ("F", "Cl", "Br", "I")}}
+
+
+def fragment_smiles(structure: Structure, fragments: Sequence[Sequence[int]] | None = None) -> str | None:
+    """A SMILES for a box of several molecules or ions, perceived one fragment at a time, for DISPLAY LABELS ONLY.
+
+    RDKit/qcinf work out bonds for a whole box with one total charge, and fail when it holds separate ions
+    ([OH-] and [Na+] beside neutral molecules). Here each fragment (`fragments`: atom-index lists, e.g. a molecular
+    graph's connected pieces; default: RDKit's connectivity, metals taken off as ions) gets its own charge: the
+    fewest charges that add up to the box's (metals +, halides -), each fragment closed-shell where possible.
+    The charges are guesses: never use this to decide what a species is (same-molecule checks, species
+    identity, graph comparison) or to write results. None when no assignment works.
+    """
+    from rdkit import Chem, RDLogger
+    from rdkit.Chem import rdDetermineBonds
+
+    RDLogger.DisableLog("rdApp.*")
+    try:
+        lines = structure.to_xyz().splitlines()[2:]
+        symbols = list(structure.symbols)
+        if len(lines) < len(symbols):
+            return None
+        def connected(atoms: list[int]) -> list[list[int]]:
+            sub = Chem.MolFromXYZBlock(f"{len(atoms)}\n\n" + "\n".join(lines[i] for i in atoms))
+            rdDetermineBonds.DetermineConnectivity(sub)
+            return [[atoms[j] for j in f] for f in Chem.GetMolFrags(sub)]
+
+        given = fragments is not None
+        fragments = [sorted(int(i) for i in f) for f in (fragments if given else [range(len(symbols))])]
+        if sorted(i for f in fragments for i in f) != list(range(len(symbols))):
+            return None
+        # Metals as ions of their own (a graph may bond Na to formate's two oxygens); what they held together
+        # falls apart into its own molecules.
+        pieces: list[list[int]] = []
+        for frag in fragments:
+            metals = [i for i in frag if symbols[i] in _ION_CHARGES and len(frag) > 1]
+            rest = [i for i in frag if i not in metals]
+            pieces += [[i] for i in metals]
+            if rest:
+                pieces += connected(rest) if (metals or not given) and len(rest) > 1 else [rest]
+        fragments = sorted(pieces, key=min)
+        table = Chem.GetPeriodicTable()
+
+        def options(frag, closed_shell: bool) -> list[tuple[int, str]]:
+            zsum = sum(table.GetAtomicNumber(symbols[i]) for i in frag)
+            if len(frag) == 1:
+                charges = _ION_CHARGES.get(symbols[frag[0]], (0, -1, 1, -2, 2))
+            else:
+                charges = (0, -1, 1, -2, 2)
+            out = []
+            for q in charges:
+                if closed_shell and (zsum - q) % 2:
+                    continue
+                if len(frag) == 1:
+                    sign = "" if q == 0 else ("+" if q > 0 else "-") + (str(abs(q)) if abs(q) > 1 else "")
+                    out.append((q, f"[{symbols[frag[0]]}{sign}]"))
+                    continue
+                try:
+                    m = Chem.MolFromXYZBlock(f"{len(frag)}\n\n" + "\n".join(lines[i] for i in frag))
+                    rdDetermineBonds.DetermineBonds(m, charge=q)
+                    out.append((q, Chem.MolToSmiles(Chem.RemoveHs(m))))
+                except Exception:
+                    continue
+            return out
+
+        total = int(structure.charge)
+        for closed_shell in (True, False):
+            # Fewest charges summing to the total, over the fragments (a small knapsack on the running sum).
+            best: dict[int, tuple[int, list[str]]] = {0: (0, [])}
+            for frag in fragments:
+                opts = options(frag, closed_shell)
+                nxt: dict[int, tuple[int, list[str]]] = {}
+                for s, (cost, names) in best.items():
+                    for q, smi in opts:
+                        c = cost + abs(q)
+                        if s + q not in nxt or c < nxt[s + q][0]:
+                            nxt[s + q] = (c, names + [smi])
+                best = nxt
+                if not best:
+                    break
+            if total in best:
+                return ".".join(best[total][1])
+        return None
+    except Exception:
+        return None
+    finally:
+        RDLogger.EnableLog("rdApp.*")

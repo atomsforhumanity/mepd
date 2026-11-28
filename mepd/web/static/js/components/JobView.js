@@ -236,7 +236,7 @@ function LivePanel({ job }) {
             <${EnergyPlot} xs=${p.plot.x} ys=${p.plot.y} compact />
           </button>`)}
         </div>`}
-      ${stats && html`<${StatsBlock} stats=${stats} />`}
+      ${stats && html`<${StatsBlock} stats=${stats} job=${job} />`}
       ${!paths.length && !stats && job.status === 'running' && job.op !== 'graph-enumeration' && html`<p class="muted small">${nano
         ? 'Once the reaction events are found, each species and each reaction\'s two ends are optimized here, one after another, as you watch. Every reaction then gets its own TS search, listed above as it starts.'
         : ['hessian-sample', 'hessian-global'].includes(job.op)
@@ -262,7 +262,9 @@ function RefiningNote({ job, onWatch }) {
     <a href="#" onClick=${(e) => { e.preventDefault(); onWatch(); }}>Watch them live →</a></p>`;
 }
 
-function StatsBlock({ stats }) {
+function StatsBlock({ stats, job }) {
+  // stats.json is written after each stage: while the run goes on, its time is the last stage's, not the run's.
+  const live = job?.status === 'running' && jobElapsed(job) != null;
   const c = stats.conformers || {};
   const items = [
     ['Reactant conformers', c.start?.n_final],
@@ -270,7 +272,7 @@ function StatsBlock({ stats }) {
     ['Pairs', stats.n_pairs],
     ['Mechanisms', stats.n_mechanisms],
     ['Path searches', stats.n_path_searches],
-    ['Elapsed', stats.total_seconds ? fmtDuration(stats.total_seconds) : null],
+    ['Elapsed', live ? fmtDuration(jobElapsed(job)) : stats.total_seconds ? fmtDuration(stats.total_seconds) : null],
   ].filter(([, v]) => v != null);
   if (!items.length) return null;
   return html`<div class="stat-row wrap">
