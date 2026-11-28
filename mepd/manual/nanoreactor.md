@@ -59,20 +59,23 @@ take about 4 minutes per simulated picosecond; an MLIP is much faster.
 **Steer by hand** starts the interactive reactor on the same box: a live
 GFN2-xTB MD you can drag, squeeze, switch the piston on and off in, and
 push molecules together in (Collide). **Stop & analyze** reads its
-trajectory the same way. It takes up to 500 atoms. Small boxes run
-GFN2-xTB, whose steps cost about eight times more each time the atoms
-double; from 100 atoms, on a machine with a GPU, the reactor runs UMA, a
-machine-learned potential, instead. Measured on a laptop:
+trajectory the same way. It takes up to 240 atoms, the largest box that
+still makes about two MD steps a second on GFN2-xTB. GFN2-xTB's steps cost
+about eight times more each time the atoms double, so it gets more threads
+as the box grows: one below 100 atoms (more gain nothing there), four from
+100, eight from 200. From 100 atoms, on a machine with a free GPU, the
+reactor runs UMA, a machine-learned potential, instead. Measured on a
+laptop (one thread for GFN2-xTB unless said):
 
 | Atoms | GFN2-xTB | UMA on the GPU |
 |---|---|---|
 | 30 | ~200 MD steps a second | (not used) |
 | 120 | 6 | 40 |
-| 240 | 0.7 (1.6 on 4 threads) | 22 |
-| 480 | one every 11 s (one every 4 s on 4 threads) | 11 |
+| 240 | 0.7 (1.5 on 4 threads, 1.8 on 8) | 22 |
+| 480 (above the cap) | one every 11 s (one every 3 s on 8 threads) | 11 |
 
-Without a GPU (or with three UMA reactors already on it), boxes from 150
-atoms run GFN2-xTB on 4 threads. UMA is also given up when it turns out
+Without a GPU (or with three UMA reactors already on it), GFN2-xTB runs
+with those threads. UMA is also given up when it turns out
 slower than GFN2-xTB would be: a GPU that another job is using can make
 it fifty times slower. The reactor's header names what it runs, and why.
 

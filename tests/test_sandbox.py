@@ -273,10 +273,10 @@ def test_big_boxes_run_uma_on_a_gpu_and_gfn2_on_more_threads_without(monkeypatch
     monkeypatch.setattr(sandbox, "uma_model", lambda: "uma-s-1p2p1")    # whatever this machine's cache holds
     assert sandbox.pick_method(30) == ("gfn2", 1)
     assert sandbox.pick_method(sandbox.UMA_FROM_ATOMS) == ("uma", 1)
-    assert sandbox.pick_method(480, "gfn2") == ("gfn2", sandbox.BIG_THREADS)      # asked for
+    assert sandbox.pick_method(480, "gfn2") == ("gfn2", 8)                         # asked for
     monkeypatch.setattr(sandbox, "has_gpu", lambda: False)
-    assert sandbox.pick_method(120) == ("gfn2", 1)
-    assert sandbox.pick_method(480) == ("gfn2", sandbox.BIG_THREADS)
+    assert sandbox.pick_method(120) == ("gfn2", 4)
+    assert sandbox.pick_method(480) == ("gfn2", 8)
     assert sandbox.pick_method(30, "uma") == ("uma", 1)
 
 
@@ -305,7 +305,7 @@ def test_auto_leaves_uma_to_a_few_reactors_on_the_gpu(monkeypatch):
     monkeypatch.setattr(sandbox, "uma_model", lambda: "uma-s-1p2p1")
     monkeypatch.setattr(sandbox, "_SANDBOXES", {f"b{i}": Busy() for i in range(sandbox.MAX_UMA_AT_ONCE)})
     how, threads, note = sandbox._choose(480, "auto")
-    assert (how, threads) == ("gfn2", sandbox.BIG_THREADS) and "already use the GPU" in note
+    assert (how, threads) == ("gfn2", 8) and "already use the GPU" in note
     assert sandbox._choose(480, "uma")[0] == "uma"            # asked for: as asked
 
 
@@ -313,7 +313,7 @@ def test_auto_leaves_uma_to_a_few_reactors_on_the_gpu(monkeypatch):
 def test_uma_is_picked_only_with_a_model_on_this_machine(tmp_path, monkeypatch):
     monkeypatch.setattr(sandbox, "has_gpu", lambda: True)
     monkeypatch.setenv("FAIRCHEM_CACHE_DIR", str(tmp_path))
-    assert sandbox.uma_model() is None and sandbox.pick_method(240) == ("gfn2", sandbox.BIG_THREADS)
+    assert sandbox.uma_model() is None and sandbox.pick_method(240) == ("gfn2", 8)
     ck = tmp_path / "models--facebook--UMA" / "snapshots" / "abc" / "checkpoints"
     ck.mkdir(parents=True)
     (ck / "uma-s-1p2p1.pt").write_text("")                       # the image's own model, baked in
@@ -355,3 +355,13 @@ def test_gpu_slots_admit_two_uma_runs_at_once(tmp_path, monkeypatch):
     c = sandbox.gpu_slot()
     assert c is not None
     b.close(); c.close()
+
+
+def test_threads_grow_with_the_box_and_the_box_is_capped_where_it_stays_interactive():
+    """Measured 2026-11-28 (seconds per GFN2-xTB step at 1/4/8 threads): 60 atoms 0.03/0.03/0.02, 120 atoms
+    0.18/0.11/0.10, 240 atoms 1.40/0.67/0.55. Threads where they pay; the cap where 8 still give ~2 steps a second."""
+    assert [sandbox.md_threads(n) for n in (30, 99, 100, 199, 200, 480)] == [1, 1, 4, 4, 8, 8]
+    assert abs(sandbox.gfn2_step_estimate(240, 8) - 1.40 / 2.55) < 0.05            # the measured 0.55
+    assert sandbox.gfn2_step_estimate(sandbox.MAX_ATOMS, sandbox.md_threads(sandbox.MAX_ATOMS)) < 0.6
+    assert sandbox.gfn2_step_estimate(360, 8) > 1.0                                 # beyond the cap: too slow
+

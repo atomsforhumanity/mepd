@@ -12,19 +12,18 @@ import { ProfilePicker, defaultProfile } from './Actions.js';
 const SPINS = [[1, 'singlet'], [2, 'doublet'], [3, 'triplet'], [4, 'quartet'], [5, 'quintet']];
 const SPIN_OF_WORD = Object.fromEntries(SPINS.map(([m, w]) => [w, m]));
 const spinName = (m) => SPINS.find(([k]) => k === m)?.[1] || `multiplicity ${m}`;
-const STEER_MAX_ATOMS = 500;   // the most the interactive reactor takes (sandbox.MAX_ATOMS)
+const STEER_MAX_ATOMS = 240;   // the most the interactive reactor takes (sandbox.MAX_ATOMS; the server's wins)
 // What Steer by hand runs at this size here (GET /api/sandbox-methods: a GPU? sandbox.pick_method's sizes), in
 // words, with the speeds measured on the laptop (2026-11-27, ReactorSetup's box).
 function steerSpeed(atoms, m, chosen = 'auto') {
   if (!m || atoms > m.max_atoms) return null;
-  if (chosen === 'uma' && !m.gpu) return { slow: true, text: 'There is no GPU here for UMA: Steer by hand would run GFN2-xTB instead.' };
+  const threads = (m.thread_steps || []).find(([n0]) => atoms >= n0)?.[1] || 1;
+  const gfn2 = `GFN2-xTB on ${threads} thread${threads > 1 ? 's' : ''} (more as the box grows): about ${atoms >= 200 ? '1 to 2' : atoms >= 100 ? '5 to 10' : '30 or more'} MD steps a second at this size`;
+  if (chosen === 'uma' && !m.gpu) return { slow: true, text: `There is no GPU here for UMA: Steer by hand would run ${gfn2}.` };
   if (chosen === 'uma' || (chosen === 'auto' && m.gpu && atoms >= m.uma_from_atoms)) {
-    return { slow: false, text: `Steer by hand runs UMA (a machine-learned potential) on the GPU at this size: about 40 MD steps a second at 120 atoms, 11 at 480. It takes ~10 s to load.` };
+    return { slow: false, text: `Steer by hand tries UMA on the GPU at this size (about 40 MD steps a second at 120 atoms when the GPU is free; ~10 s to load), else ${gfn2}.` };
   }
-  if (atoms >= m.threads_from_atoms) {
-    return { slow: true, text: `Steer by hand runs GFN2-xTB on ${m.big_threads} threads at this size, and slows down a lot: about 1.5 MD steps a second at 240 atoms, one every 4 s at 480${m.gpu ? '' : ' (no GPU here for UMA)'}.` };
-  }
-  return atoms >= 100 ? { slow: false, text: 'Steer by hand runs GFN2-xTB: about 6 MD steps a second at 120 atoms.' } : null;
+  return atoms >= 100 ? { slow: atoms >= 200, text: `Steer by hand runs ${gfn2}.` } : null;
 }
 
 let lastKey = 0;
@@ -283,12 +282,12 @@ export function ReactorSetup() {
         <button class="btn primary nrs-launch" disabled=${!ready || !spinOk || rowSpinBad || busy || !nRuns}
           title="Runs on its own: hot MD inside a squeezing wall, then each reaction is cut out and refined at your level of theory. Reactions join Explore as they are found."
           onClick=${launch}>${busy === 'launch' ? 'Launching…' : nRuns > 1 ? `Launch ${nRuns} runs ›` : 'Launch nanoreactor ›'}</button>
-        <button class="btn" disabled=${!ready || !spinOk || rowSpinBad || busy || atoms > STEER_MAX_ATOMS || !nRuns}
-          title=${atoms > STEER_MAX_ATOMS ? `Steering by hand takes ${STEER_MAX_ATOMS} atoms at most` : 'A live GFN2-xTB MD you drag and squeeze; Stop & analyze pulls out its reactions'}
+        <button class="btn" disabled=${!ready || !spinOk || rowSpinBad || busy || atoms > (methods?.max_atoms ?? STEER_MAX_ATOMS) || !nRuns}
+          title=${atoms > (methods?.max_atoms ?? STEER_MAX_ATOMS) ? `Steering by hand takes ${methods?.max_atoms ?? STEER_MAX_ATOMS} atoms at most (beyond, under 2 MD steps a second)` : 'A live GFN2-xTB MD you drag and squeeze; Stop & analyze pulls out its reactions'}
           onClick=${steer}>${busy === 'steer' ? 'Starting…' : 'Steer by hand'}</button>
       </div>
       ${steerNote && html`<p class=${`small ${steerNote.slow ? 'nrs-warn' : 'muted nrs-note'}`}>${steerNote.text}</p>`}
-      <p class="small muted nrs-note">${atoms > STEER_MAX_ATOMS ? `Steer by hand takes ${STEER_MAX_ATOMS} atoms at most. ` : ''}The MD's speed depends on what drives it: on 56 atoms, GFN2-xTB took about 1 min per simulated ps, g-xTB 2 to 4.${' '}
+      <p class="small muted nrs-note">${atoms > (methods?.max_atoms ?? STEER_MAX_ATOMS) ? `Steer by hand takes ${methods?.max_atoms ?? STEER_MAX_ATOMS} atoms at most (beyond, under 2 MD steps a second). ` : ''}The MD's speed depends on what drives it: on 56 atoms, GFN2-xTB took about 1 min per simulated ps, g-xTB 2 to 4.${' '}
         <a href="/manual/nanoreactor" target="_blank" rel="noopener">How it works ›</a></p>
     </aside>
   </div>`;

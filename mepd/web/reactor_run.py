@@ -75,8 +75,8 @@ def reactor_run(
     from mepd.discovery.nanoreactor_generator import write_live_events
     from mepd.discovery.reactor_generator import OPTIONS as GEN, collision_pair
     from mepd.web.chem import box_multiplicity
-    from mepd.web.sandbox import (BIG_THREADS, THREADS_FROM_ATOMS, _Z, gpu_slot, load_uma_offline, piston_radius,
-                                  uma_model, uma_too_slow)
+    from mepd.web.sandbox import (_Z, gpu_slot, load_uma_offline, md_threads, piston_radius, uma_model,
+                                  uma_too_slow)
 
     active = [f.strip() for f in forces.split(",") if f.strip()]
     if not set(active) <= {"piston", "collide"} or not active:
@@ -162,7 +162,7 @@ def reactor_run(
                 slot = None
     if md is None:
         md = make(md_method)
-        threads = BIG_THREADS if md_method != "uma" and len(symbols) >= THREADS_FROM_ATOMS else 1
+        threads = md_threads(len(symbols))
         if threads > 1:   # as the interactive reactor does (LangevinMD's axtb calculators read this when made)
             md._calc_args[1]["threads"] = threads
         typer.echo(f"MD: {'GFN2-xTB' if md_method == 'gfn2' else 'g-xTB'} (axtb, {threads} thread{'s' if threads > 1 else ''})")

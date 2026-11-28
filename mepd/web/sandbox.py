@@ -150,7 +150,7 @@ def _run(symbols, coords_A, charge, multiplicity, radius_A, temperature, cmd_q, 
             if slow:
                 md = None
                 method = "gfn2"
-                threads = BIG_THREADS if n >= THREADS_FROM_ATOMS else 1
+                threads = md_threads(n)
                 send_early("method", method="gfn2", note=f"{slow}: GFN2-xTB instead")
         except Exception as exc:      # UMA on the CPU is slower than GFN2-xTB: fall back, and say why
             method = "gfn2"
@@ -476,8 +476,19 @@ RELAX_STEPS = 60          # steepest-descent steps on the packing before the MD 
 RELAX_MIN_STEPS = 10      # ...at least these, then no more once RELAX_MAX_S have passed: a big box under GFN2-xTB
 RELAX_MAX_S = 15.0        # took 2 min (240 atoms) to 18 min (480); 10 steps heat the first 100 fs about as 60 do
 UMA_FROM_ATOMS = 100      # "auto": UMA on the GPU from this size (faster than GFN2-xTB from ~50; ~10 s to load)
-THREADS_FROM_ATOMS = 150  # GFN2-xTB on BIG_THREADS threads from this size (2.6x at 480 atoms; 1.7x at 120)
-BIG_THREADS = 4
+# GFN2-xTB (axtb) threads by size, where more of them help. Measured 2026-11-28 (laptop E-cores, seconds per MD step
+# at 1/4/8 threads): 60 atoms 0.03/0.03/0.02; 120: 0.18/0.11/0.10; 240: 1.40/0.67/0.55; 360: 4.85/2.10/1.59;
+# 480: 11.4/4.35/3.19. Below 100 atoms threads gain nothing.
+THREAD_STEPS = ((200, 8), (100, 4))    # (from this many atoms, these threads), largest first
+SPEEDUP = {120: {4: 1.64, 8: 1.80}, 240: {4: 2.09, 8: 2.55}, 360: {4: 2.31, 8: 3.05}, 480: {4: 2.62, 8: 3.57}}
+
+
+def md_threads(natoms: int) -> int:
+    """axtb threads for a GFN2-xTB (or g-xTB) MD of `natoms`: more as the box grows, where they pay."""
+    for n0, t in THREAD_STEPS:
+        if natoms >= n0:
+            return t
+    return 1
 MAX_UMA_AT_ONCE = 3      # UMA reactors sharing the GPU (2.8 GB each at 120 atoms, 5.3 at 480); more run GFN2-xTB
 METHOD_LABELS = {"gfn2": "GFN2-xTB", "uma": "UMA"}
 
@@ -496,7 +507,7 @@ def _choose(natoms: int, requested: str) -> tuple[str, int, Optional[str]]:
         busy = sum(1 for b in _SANDBOXES.values() if b.method == "uma" and b.proc.is_alive())
         if busy >= MAX_UMA_AT_ONCE:
             how = "gfn2"
-            threads = BIG_THREADS if natoms >= THREADS_FROM_ATOMS else 1
+            threads = md_threads(natoms)
             return how, threads, f"GFN2-xTB: {busy} reactors already use the GPU (UMA)"
     return how, threads, None
 
@@ -506,11 +517,17 @@ UMA_GPU_SLOTS = 2           # launched runs (mepd reactor-run) on UMA at once on
 
 
 def gfn2_step_estimate(natoms: int, threads: int = 1) -> float:
-    """Seconds per GFN2-xTB MD step at this size (axtb; measured 0.17 s at 120 atoms, 1.4 at 240, 11.4 at 480 on
-    one thread; 4 threads 1.7x faster at 120, 2.6x at 480)."""
+    """Seconds per GFN2-xTB MD step at this size (axtb; ~N^3 from 0.17 s at 120 atoms on one thread), sped up by
+    `threads` as measured (SPEEDUP, interpolated between the sizes measured; none below 120 atoms)."""
     t = GFN2_STEP_S_120 * (natoms / 120.0) ** 3
-    if threads > 1:
-        t /= 1.7 + 0.9 * (min(max(natoms, 120), 480) - 120) / 360.0
+    if threads > 1 and natoms > 100:
+        sizes = sorted(SPEEDUP)
+        n = min(max(natoms, sizes[0]), sizes[-1])
+        lo = max(s for s in sizes if s <= n)
+        hi = min(s for s in sizes if s >= n)
+        k = min(SPEEDUP[lo], key=lambda x: abs(x - threads))
+        f = SPEEDUP[lo][k] if hi == lo else SPEEDUP[lo][k] + (SPEEDUP[hi][k] - SPEEDUP[lo][k]) * (n - lo) / (hi - lo)
+        t /= f
     return t
 
 
@@ -532,7 +549,7 @@ def uma_too_slow(md, natoms: int) -> Optional[str]:
     """None when UMA steps faster than GFN2-xTB would at this size; else why not, for the note: a small box
     (GFN2-xTB is faster there anyway) or a GPU that another job is using (UMA far slower than alone)."""
     uma = uma_step_seconds(md)
-    gfn2 = gfn2_step_estimate(natoms, BIG_THREADS if natoms >= THREADS_FROM_ATOMS else 1)
+    gfn2 = gfn2_step_estimate(natoms, md_threads(natoms))
     if uma <= gfn2:
         return None
     busy = " (the GPU seems busy with another job)" if uma > UMA_ALONE_S else ""
@@ -591,11 +608,14 @@ def uma_model() -> Optional[str]:
 
 def pick_method(natoms: int, requested: str = "auto") -> tuple[str, int]:
     """(method, axtb threads) for a reactor of `natoms`: "gfn2" or "uma" as asked; "auto" is UMA from
-    UMA_FROM_ATOMS on a GPU with a UMA model here, else GFN2-xTB, on BIG_THREADS threads from THREADS_FROM_ATOMS."""
+    UMA_FROM_ATOMS on a GPU with a UMA model here, else GFN2-xTB, on md_threads threads."""
     method = requested if requested in METHOD_LABELS else (
         "uma" if natoms >= UMA_FROM_ATOMS and has_gpu() and uma_model() else "gfn2")
-    return method, (BIG_THREADS if method == "gfn2" and natoms >= THREADS_FROM_ATOMS else 1)
-MAX_ATOMS = 500          # the most atoms one interactive reactor takes (Jan, 2026-11-27: was 120)
+    return method, (md_threads(natoms) if method == "gfn2" else 1)
+MAX_ATOMS = 240          # the largest box Steer by hand keeps ~1 fs/s (2 MD steps a second) on GFN2-xTB with
+                         # md_threads (0.55 s per step at 240 atoms on 8 threads); Jan 2026-11-28: the threads
+                         # should set the size (was 500 on 2026-11-27, 120 before). UMA is faster on a free GPU,
+                         # but the server's is shared, so GFN2-xTB's speed sets the cap.
 
 
 def _make_room(owner: str, limits: Optional[dict]) -> dict:
