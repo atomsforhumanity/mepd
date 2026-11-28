@@ -170,3 +170,18 @@ def test_the_web_minmax_method_runs_channels_with_method_minmax():
         assert gone not in flags
     assert "--minmax-explore" not in generic_flags(ChannelsParams())
     assert is_minmax({"argv": ["channels", "--method", "minmax"]}) and not is_minmax({"argv": ["channels"]})
+
+
+def test_root_as_given_is_minmax_only_and_recorded():
+    """--minmax-root-as-given (re-searching one MINMAX decision with another of its built pairs) is refused
+    without --method minmax; with it, the option is a field (provenance records the argv that sets it)."""
+    import pytest
+
+    from mepd.channel_search import ChannelsOptions
+    from mepd.errors import InputsError
+
+    with pytest.raises(InputsError, match="minmax-root-as-given"):
+        ChannelsOptions(method="conformers", minmax_root_as_given=True).validate()
+    opts = ChannelsOptions(method="minmax", atom_mapping=True, minmax_root_as_given=True)
+    opts.validate()
+    assert opts.minmax_root_as_given

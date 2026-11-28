@@ -282,7 +282,18 @@ def run_minmax(start_node, end_node, run_inputs, options, output: Path, conforme
         engine.n_parallel = max(1, cpu // workers)
 
     t0 = time.perf_counter()
-    start, end = search.choose(start_node, end_node, 0, 0)
+    if getattr(options, "minmax_root_as_given", False):
+        # The root is one given pair (another MINMAX decision's built pair, re-searched): as it is.
+        start, end = start_node, end_node
+        search.root_pools = ([start_node], [end_node])
+        search.records[0] = {"index": 0, "depth": 0, "start": _label(start_node), "end": _label(end_node),
+                             "conformers": {"start": {"n_final": 1, "as_given": True},
+                                            "end": {"n_final": 1, "as_given": True}},
+                             "chosen": None, "note": "searched as given (--minmax-root-as-given)"}
+        stats["minmax_root_as_given"] = True
+        _log("MINMAX node 0: searching the given start and end as they are (--minmax-root-as-given).")
+    else:
+        start, end = search.choose(start_node, end_node, 0, 0)
     stats["minmax_root_choice_seconds"] = round(time.perf_counter() - t0, 3)
 
     # The root's pools, where the web and `mepd visualize` look for a channels run's conformers.

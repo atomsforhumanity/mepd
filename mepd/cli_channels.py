@@ -407,6 +407,12 @@ def channels(
         help="--method minmax: mechanisms explored beyond SLAPMapper's for every pair of minima (as "
         "--explore-mechanisms; 0 = SLAPMapper's only).",
     ),
+    minmax_root_as_given: bool = typer.Option(
+        False, "--minmax-root-as-given",
+        help="--method minmax: search --start/--end exactly as given at the root (no conformers sampled or "
+        "built pair chosen there; split pieces still choose). For re-searching one MINMAX decision with another "
+        "of its ranked built pairs.",
+    ),
     output: Path = typer.Option(
         Path("mepd_channels_output"), "--output", "-o",
         help="Directory to write seed pools, per-seed trees, TS-opt+IRC "

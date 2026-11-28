@@ -1023,6 +1023,9 @@ class ChannelsOptions:
     qmmm_md_ps: float = 1.0
     # --method minmax (mepd.minmax): explored mechanisms per pair of minima, in place of explore_mechanisms.
     minmax_explore: int = 5
+    # --method minmax: search the given start/end as they are at the root (no sampling or built-pair choice
+    # there; split pieces still choose): re-searching one MINMAX decision with another of its built pairs.
+    minmax_root_as_given: bool = False
 
     @property
     def sampled_sides(self) -> tuple[str, ...]:
@@ -1041,6 +1044,8 @@ class ChannelsOptions:
                 raise InputsError("--minmax-explore must be 0 or more.")
             if self.built_pairs is not None or self.search_built:
                 raise InputsError("--built-pairs/--search-built are not used by --method minmax.")
+        elif self.minmax_root_as_given:
+            raise InputsError("--minmax-root-as-given is for --method minmax.")
         if self.backend not in ("rdkit", "crest"):
             raise InputsError(f"Unknown --backend '{self.backend}'. Known: 'rdkit', 'crest'.")
         if self.n_conformers < 0:
