@@ -267,7 +267,7 @@ function TsTally({ t }) {
   if (!t.route && !t.offtarget) return null;
   const parts = [t.direct ? `${t.direct} direct` : null, t.multistep ? `${t.multistep} in multi-step routes` : null].filter(Boolean);
   return html`<p class="small muted ts-tally" title="Distinct transition states, by where their IRC leads. Off-target exits are saddles the searches found on the way that lead to other species: expected, not errors.">
-    <b>${t.route}</b> TS${t.route === 1 ? '' : 's'} on routes to the product${parts.length ? ` (${parts.join(', ')})` : ''}${' · '}<b>${t.offtarget}</b> lead${t.offtarget === 1 ? 's' : ''} elsewhere${t.unclassified ? ` · ${t.unclassified} TS search${t.unclassified === 1 ? '' : 'es'} not classified` : ''}${t.searches ? ` · from ${t.searches} converged TS search${t.searches === 1 ? '' : 'es'}` : ''}</p>`;
+    <b>${t.route}</b> TS${t.route === 1 ? '' : 's'} on routes to the product${parts.length ? ` (${parts.join(', ')})` : ''}${' · '}<b>${t.offtarget}</b> lead${t.offtarget === 1 ? 's' : ''} elsewhere${t.unclassified ? ` · ${t.unclassified} TS search${t.unclassified === 1 ? '' : 'es'} not classified` : ''}${t.searches && t.searches >= t.route + t.offtarget ? ` · from ${t.searches} converged TS search${t.searches === 1 ? '' : 'es'}` : ''}</p>`;
 }
 
 function StatsBlock({ stats, job }) {
@@ -615,6 +615,7 @@ function ResultPanel({ job }) {
       <div class="result-more">
         ${['ts', 'tsopt', 'design-tsopt', 'channels'].includes(job.op) && html`<${ConditionsFollowUps} job=${job} />`}
         ${result.vri && html`<${VriFollowUps} job=${job} vri=${result.vri} />`}
+        ${result.minmax_rounds && html`<${MinmaxRounds} rows=${result.minmax_rounds} />`}
         ${job.op === 'channels' && html`<${ChannelsFollowUps} job=${job} built=${result.built_pairs} />`}
         ${job.op === 'nanoreactor' && html`<${NanoreactorFollowUps} job=${job} />`}
         ${job.op === 'ts' && html`<${TsFollowUps} job=${job} />`}
@@ -698,6 +699,26 @@ function VriFollowUps({ job, vri }) {
     </section>`;
 }
 
+// MINMAX rounds (mepd.minmax_rounds): one row per round, what it searched and the best route's highest TS after.
+function MinmaxRounds({ rows }) {
+  const kcal = (x) => (x == null ? '–' : x.toFixed(1));
+  const what = (r) => r.move === 'lead' ? `from ${r.species}`
+    : r.move === 're-choose' ? `${r.alternative} at ${r.decision}${r.score_above_chosen_kcal != null ? ` (scored ${r.score_above_chosen_kcal >= 0 ? '+' : ''}${r.score_above_chosen_kcal.toFixed(1)})` : ''}`
+    : r.move === 'MINMAX' ? 'the MINMAX search' : (r.move || '');
+  return html`
+    <section class="minmax-rounds">
+      <h3 class="section-title">MINMAX rounds</h3>
+      <table class="small">
+        <thead><tr><th>Round</th><th>Searched</th><th title="The lowest TS that round found (kcal/mol)">Lowest new TS</th><th title="The best route's highest TS after the round (kcal/mol)">Best route</th></tr></thead>
+        <tbody>${rows.map((r) => html`<tr class=${r.improved ? 'improved' : ''}>
+          <td>${r.round}</td>
+          <td title=${r.mechanism || ''}>${r.move === 'lead' ? 'Lead ' : r.move === 're-choose' ? 'Re-choice ' : ''}${what(r)}${r.outcome ? ` · ${r.outcome}` : ''}</td>
+          <td>${kcal(r.lowest_new_ts_kcal)}</td>
+          <td>${kcal(r.best_after_kcal)}${r.improved ? ' ↓' : ''}</td></tr>`)}</tbody>
+      </table>
+    </section>`;
+}
+
 // A finished channels run: search more conformer pairs per mechanism, reusing
 // everything it computed (the follow-up reruns it in its own folder). With
 // built endpoints (`built`: result.built_pairs), the next built pairs down
@@ -710,6 +731,18 @@ function ChannelsFollowUps({ job, built = null }) {
     .sort((a, b) => b.created - a.created), [runsKey]);
   const op = operations.find((o) => o.key === 'channels-more' && o.available);
   if (!op || job.status !== 'done' || job.op !== 'channels') return null;
+  if (job.params?.search === 'minmax') {
+    const only = new Set(['path_searches', 'workers']);
+    const props = Object.fromEntries(Object.entries(op.schema.properties).filter(([k]) => only.has(k)));
+    props.path_searches = { ...props.path_searches, title: 'Rounds', description: 'How many more MINMAX rounds (each one more search).' };
+    return html`
+      <section class="followups">
+        <h3 class="section-title">Next steps</h3>
+        <${FollowUpCard} op=${{ ...op, schema: { ...op.schema, properties: props }, summary: 'More rounds: MINMAX again from any species reached below the best route, else from the next pair down a ranked choice above its highest step.' }}
+          job=${job} runs=${runs.filter((r) => r.op === op.key)} initial=${{ path_searches: 3 }}
+          note="A lower route found by a round joins this page as one more channel." />
+      </section>`;
+  }
   if (built) {
     const total = built.entries.length;
     const n = built.entries.filter((e) => e.searched).length;

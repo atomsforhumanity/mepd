@@ -833,6 +833,29 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
         "offtarget": len(offtarget), "searches": n_searches,
         "unclassified": sum(1 for e in raw if e["note"].startswith("unclassified")) if ts_dir.is_dir() else None,
     }
+    # MINMAX rounds (mepd.minmax_rounds): what each looked at and whether the best route came down.
+    rounds = _read_json(out / "rounds" / "network_rounds.json")
+    if rounds and rounds.get("records"):
+        # The rounds measured from their own floor: on this page's (lowest reactant, reactant-side IRC ends).
+        shift = ((rounds["floor"] - floor) * HARTREE_TO_KCAL
+                 if rounds.get("floor") is not None and floor is not None else 0.0)
+        on_page = lambda x: None if x is None else round(x + shift, 2)  # noqa: E731
+        rows = []
+        for r in rounds["records"]:
+            d = r.get("decision")
+            where = None
+            if d:
+                folder = Path(d[0])
+                inner = folder.is_absolute() and folder != out.resolve() and folder.parent.name
+                where = f"node {d[1]}" + (f" of {folder.parent.name}" if inner else "")
+            rows.append({"round": r.get("round"), "move": r.get("move"), "species": r.get("species"),
+                         "decision": where, "alternative": r.get("alternative"), "mechanism": r.get("mechanism"),
+                         "score_above_chosen_kcal": r.get("score_above_chosen_kcal"), "outcome": r.get("outcome"),
+                         "new_ts": r.get("new_ts"), "lowest_new_ts_kcal": on_page(r.get("lowest_new_ts_kcal")),
+                         "best_before_kcal": on_page(r.get("best_peak_before_kcal")),
+                         "best_after_kcal": on_page(r.get("best_peak_after_kcal", r.get("best_peak_kcal"))),
+                         "improved": r.get("improved"), "leads_left": r.get("leads_left"), "seconds": r.get("seconds")})
+        result["minmax_rounds"] = rows
     return result
 
 

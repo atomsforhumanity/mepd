@@ -1026,6 +1026,11 @@ class ChannelsOptions:
     # --method minmax: search the given start/end as they are at the root (no sampling or built-pair choice
     # there; split pieces still choose): re-searching one MINMAX decision with another of its built pairs.
     minmax_root_as_given: bool = False
+    # --method minmax: rounds after the search (mepd.minmax_rounds): follow leads below the best route, else
+    # re-choose a decision above its highest step; stop early once no lead is left and `minmax_patience`
+    # re-choices in a row found nothing lower.
+    minmax_rounds: int = 0
+    minmax_patience: int = 2
 
     @property
     def sampled_sides(self) -> tuple[str, ...]:
@@ -1044,8 +1049,10 @@ class ChannelsOptions:
                 raise InputsError("--minmax-explore must be 0 or more.")
             if self.built_pairs is not None or self.search_built:
                 raise InputsError("--built-pairs/--search-built are not used by --method minmax.")
-        elif self.minmax_root_as_given:
-            raise InputsError("--minmax-root-as-given is for --method minmax.")
+        elif self.minmax_root_as_given or self.minmax_rounds:
+            raise InputsError("--minmax-root-as-given and --minmax-rounds are for --method minmax.")
+        if self.minmax_rounds < 0 or self.minmax_patience < 1:
+            raise InputsError("--minmax-rounds must be 0 or more, --minmax-patience 1 or more.")
         if self.backend not in ("rdkit", "crest"):
             raise InputsError(f"Unknown --backend '{self.backend}'. Known: 'rdkit', 'crest'.")
         if self.n_conformers < 0:

@@ -407,6 +407,18 @@ def channels(
         help="--method minmax: mechanisms explored beyond SLAPMapper's for every pair of minima (as "
         "--explore-mechanisms; 0 = SLAPMapper's only).",
     ),
+    minmax_rounds: int = typer.Option(
+        0, "--minmax-rounds",
+        help="--method minmax: up to this many rounds after the search, each one more MINMAX search looking for a "
+        "route whose highest TS is lower: from a species reached below the best route (an off-target exit's "
+        "far end, mostly), else from the next-ranked built pair at a decision above the best route's highest "
+        "step. A lower route is written as one more (alternate) channel. 0 = none. `mepd minmax-more` adds more.",
+    ),
+    minmax_patience: int = typer.Option(
+        2, "--minmax-patience",
+        help="--method minmax with --minmax-rounds: stop early once no lead is left and this many re-choices in a "
+        "row found nothing lower.",
+    ),
     minmax_root_as_given: bool = typer.Option(
         False, "--minmax-root-as-given",
         help="--method minmax: search --start/--end exactly as given at the root (no conformers sampled or "
@@ -471,3 +483,17 @@ def channels(
     except ChannelSearchError as exc:
         typer.echo(str(exc))
         raise typer.Exit(code=1)
+    if options.method == "minmax" and options.minmax_rounds > 0 and not options.conformers_only:
+        import sys
+
+        from mepd import search_control
+        from mepd.minmax_rounds import run_rounds
+
+        if "channels" not in sys.argv:
+            print("--minmax-rounds: not run (rounds repeat the command line, and this was not one).")
+        elif not search_control.stop_requested():
+            from mepd.cpus import available_cpus
+
+            run_rounds(output, rounds=options.minmax_rounds, patience=options.minmax_patience, args=list(sys.argv),
+                       charge=int(start_node.structure.charge), multiplicity=int(start_node.structure.multiplicity),
+                       workers=int(options.workers) or available_cpus())

@@ -208,6 +208,12 @@ class ChannelsParams(Params):
         5, "Explore mechanisms", "MINMAX: mechanisms explored beyond SLAPMapper's minimal-edit ones for every pair "
         "of minima (relays and exchanges through other molecules; 0 = SLAPMapper's only). Each adds a built pair "
         "per conformer to score.", cli="--minmax-explore", group="Pairs", ge=0, requires="search=minmax")
+    minmax_rounds: int = P(
+        4, "Rounds after MINMAX", "MINMAX: up to this many more searches for a route whose highest TS is lower: "
+        "from a species reached below the best route (an off-target TS's far end, mostly), else from the next "
+        "pair down the ranked list of a choice above the route's highest step. Stops early once nothing below "
+        "is left and two of those re-choices in a row found nothing lower. 0 = none; Sample more paths adds "
+        "more.", cli="--minmax-rounds", group="Pairs", ge=0, requires="search=minmax")
     backend: Literal["rdkit", "crest"] = P("rdkit", "Conformer backend",
                                            "Where the reactant/product conformer pools come from.",
                                            cli="--backend")
@@ -1034,7 +1040,8 @@ class ChannelsMoreParams(Params):
                                  "kept and skipped.", kind="custom", ge=0)
     path_searches: Optional[int] = P(
         None, "Built path searches", "Runs with built endpoints: the new cap on path searches, so the next built "
-        "pairs down the ranked list are searched (empty: 3 more).", kind="custom", ge=1)
+        "pairs down the ranked list are searched (empty: 3 more). MINMAX runs: how many more rounds (empty: 3).",
+        kind="custom", ge=1)
     search_built: Optional[str] = P(
         None, "Built pairs to search", "Runs with built endpoints: search exactly these entries of the ranked list "
         "(comma-separated labels, e.g. built_7).", kind="custom", advanced=True)
@@ -1073,8 +1080,10 @@ def _build_channels_more(ctx: JobContext, p: ChannelsMoreParams) -> list[str]:
     if src is None:
         raise WorkspaceError("Sample more paths follows up on a finished Reaction channels run")
     if is_minmax(src):
-        raise WorkspaceError("that run is a MINMAX search (one path per step, on the best-scoring pair): Sample "
-                             "more paths does not extend it yet; run Reaction channels for more pairs")
+        # More rounds (mepd.minmax_rounds), in the run's own folder: leads below its best route first, then the
+        # next pairs down the ranked lists above the route's highest step.
+        return ["minmax-more", str(src["output_dir"]), "--rounds", str(p.path_searches or 3),
+                "--workers", str(p.workers)]
     built = _channels_more_built(src, p)
     if built is not None:
         return built

@@ -1965,6 +1965,11 @@ from mepd.web.reactor_run import reactor_run as _reactor_run  # noqa: E402
 # page launches when Collide is on (mepd/web/reactor_run.py).
 app.command("reactor-run", hidden=True)(_reactor_run)
 
+from mepd.minmax_rounds import minmax_more as _minmax_more  # noqa: E402
+
+# More rounds after a MINMAX run (Sample more paths on a MINMAX job in mepd web).
+app.command("minmax-more")(_minmax_more)
+
 from mepd.cli_retro import retro_app  # noqa: E402
 
 app.add_typer(retro_app, name="retro")
