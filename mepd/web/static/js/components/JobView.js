@@ -702,7 +702,8 @@ function VriFollowUps({ job, vri }) {
 // MINMAX rounds (mepd.minmax_rounds): one row per round, what it searched and the best route's highest TS after.
 function MinmaxRounds({ rows }) {
   const kcal = (x) => (x == null ? '–' : x.toFixed(1));
-  const what = (r) => r.move === 'lead' ? `from ${r.species}`
+  const what = (r) => r.move === 'pair' ? `${r.species} → ${r.to}${r.via ? ` (${r.via})` : ''}`
+    : r.move === 'lead' ? `from ${r.species} to the product${r.via ? ` (${r.via})` : ''}`
     : r.move === 're-choose' ? `${r.alternative} at ${r.decision}${r.score_above_chosen_kcal != null ? ` (scored ${r.score_above_chosen_kcal >= 0 ? '+' : ''}${r.score_above_chosen_kcal.toFixed(1)})` : ''}`
     : r.move === 'MINMAX' ? 'the MINMAX search' : (r.move || '');
   return html`
@@ -712,7 +713,7 @@ function MinmaxRounds({ rows }) {
         <thead><tr><th>Round</th><th>Searched</th><th title="The lowest TS that round found (kcal/mol)">Lowest new TS</th><th title="The best route's highest TS after the round (kcal/mol)">Best route</th></tr></thead>
         <tbody>${rows.map((r) => html`<tr class=${r.improved ? 'improved' : ''}>
           <td>${r.round}</td>
-          <td title=${r.mechanism || ''}>${r.move === 'lead' ? 'Lead ' : r.move === 're-choose' ? 'Re-choice ' : ''}${what(r)}${r.outcome ? ` · ${r.outcome}` : ''}</td>
+          <td title=${r.mechanism || (r.bound_kcal != null ? `Never searched as a pair; a route through it could peak at ${r.bound_kcal.toFixed(1)} kcal/mol` : '')}>${r.move === 'pair' ? 'Pair ' : r.move === 'lead' ? 'Lead ' : r.move === 're-choose' ? 'Re-choice ' : ''}${what(r)}${r.outcome ? ` · ${r.outcome}` : ''}</td>
           <td>${kcal(r.lowest_new_ts_kcal)}</td>
           <td>${kcal(r.best_after_kcal)}${r.improved ? ' ↓' : ''}</td></tr>`)}</tbody>
       </table>

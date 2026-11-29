@@ -1026,11 +1026,13 @@ class ChannelsOptions:
     # --method minmax: search the given start/end as they are at the root (no sampling or built-pair choice
     # there; split pieces still choose): re-searching one MINMAX decision with another of its built pairs.
     minmax_root_as_given: bool = False
-    # --method minmax: rounds after the search (mepd.minmax_rounds): follow leads below the best route, else
-    # re-choose a decision above its highest step; stop early once no lead is left and `minmax_patience`
-    # re-choices in a row found nothing lower.
+    # --method minmax: rounds after the search (mepd.minmax_rounds): complete pairs of species found that could
+    # make a lower route (`minmax_completion`: linear = each with the reactant and the product, all-to-all = any
+    # two), else re-choose a decision above its highest step; stop early once no pair is left and
+    # `minmax_patience` re-choices in a row found nothing lower.
     minmax_rounds: int = 0
     minmax_patience: int = 2
+    minmax_completion: str = "linear"
 
     @property
     def sampled_sides(self) -> tuple[str, ...]:
@@ -1049,8 +1051,11 @@ class ChannelsOptions:
                 raise InputsError("--minmax-explore must be 0 or more.")
             if self.built_pairs is not None or self.search_built:
                 raise InputsError("--built-pairs/--search-built are not used by --method minmax.")
-        elif self.minmax_root_as_given or self.minmax_rounds:
-            raise InputsError("--minmax-root-as-given and --minmax-rounds are for --method minmax.")
+        elif self.minmax_root_as_given or self.minmax_rounds or self.minmax_completion != "linear":
+            raise InputsError("--minmax-root-as-given, --minmax-rounds and --minmax-completion are for --method "
+                              "minmax.")
+        if self.minmax_completion not in ("linear", "all-to-all"):
+            raise InputsError("--minmax-completion is linear or all-to-all.")
         if self.minmax_rounds < 0 or self.minmax_patience < 1:
             raise InputsError("--minmax-rounds must be 0 or more, --minmax-patience 1 or more.")
         if self.backend not in ("rdkit", "crest"):

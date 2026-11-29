@@ -7,15 +7,19 @@ in 23, the best within the top 5 in 30). Rounds look further, one search at a ti
 * Every TS a search found (route steps and off-target exits, of the MINMAX run and of every round) is an edge
   between the species at its IRC ends; species are molecular graphs without atom labels. The best route is the
   path from the reactant to the product whose highest TS is lowest (a bottleneck shortest path).
-* A round follows a lead when there is one: a species reached without crossing a TS as high as the best route's
-  highest (so a route through it could be lower), not yet searched onward -- an off-target exit's far end,
-  mostly. MINMAX from it to the product. The lead reached lowest goes first. A species reached only across a
-  higher TS can never be on a lower route and is not followed.
-* With no lead, a round re-chooses: the best route's highest step, the MINMAX decisions above it (tree nodes that
+* A round first completes the network, as `mepd run --network-completion` does (Jan, 2026-11-28): one MINMAX
+  search between two species found, never searched as a pair and not joined by a TS. `linear` (the default) pairs
+  every species with the reactant and with the product; `all-to-all` pairs any two. A split route leaves such
+  pairs behind: when A -> B splits at C and A -> C again at D, only C -> B was searched to the product, never
+  D -> B; an off-target exit's far end was never searched onward at all. A pair is searched only if a route
+  through it could be lower: the reactant reached one end and the other reaches the product without crossing a TS
+  as high as the best route's highest. The pair with the lowest such bound goes first, searched from its
+  reactant side.
+* With no such pair, a round re-chooses: the best route's highest step, the MINMAX decisions above it (tree nodes that
   chose a built pair), and the next pair down one decision's ranked list (rank order, taking turns between the
   decisions, the innermost first; a pair scoring exactly as one tried is a duplicate and skipped), searched
   from that pair as given (`--minmax-root-as-given`; pieces below still choose).
-* Rounds stop after `rounds`, or once no lead is left and `patience` re-choices in a row found nothing lower.
+* Rounds stop after `rounds`, or once no pair is left and `patience` re-choices in a row found nothing lower.
 
 Each round's search is a `mepd channels --method minmax` run of its own, in <output>/rounds/round_<k>/out, with the
 first run's settings. A lower route is written into <output> as one more channel (one step) or alternate channel
@@ -42,7 +46,8 @@ STATE = "network_rounds.json"
 _LEAF = re.compile(r"ts_pair_minmax_leaf_(\d+)")
 # Flags a round's own search takes from the round, not from the first run.
 _DROP_WITH_VALUE = {"--start", "--end", "--output", "-o", "--workers", "-j", "--minmax-rounds", "--minmax-patience",
-                    "--reaction", "--start-pool", "--end-pool"}
+                    "--minmax-completion", "--reaction", "--start-pool", "--end-pool"}
+COMPLETION = ("linear", "all-to-all")
 _DROP_FLAG = {"--minmax-root-as-given", "--minimize-ends", "--no-minimize-ends"}
 
 
@@ -143,6 +148,30 @@ def ts_edges(folder: Path, charge: int, multiplicity: int) -> list[dict]:
     return out
 
 
+def pair_key(a: str, b: str) -> list[str]:
+    return sorted((a, b))
+
+
+def searched_pairs(folder: Path, charge: int, multiplicity: int) -> set[tuple[str, str]]:
+    """The species pairs a search in `folder` path-searched: the two ends of every MSMEP piece. A piece split at
+    intermediates searched only its parts: A -> B split at C and A -> C again at D searched (A, B), (A, C), (C, B),
+    (A, D), (D, C), never (D, B)."""
+    tree = Path(folder) / "pairs" / "pair_minmax" / "tree"
+    try:
+        nodes = json.loads((tree / "tree.json").read_text())["nodes"]
+    except (OSError, ValueError, KeyError):
+        return set()
+    out = set()
+    for n in nodes:
+        try:
+            chain = _frames(tree / f"node_{n['index']}.xyz", charge, multiplicity)
+        except Exception:
+            continue                                   # a piece that failed before it had a path
+        if len(chain) >= 2:
+            out.add(tuple(pair_key(species_key(chain[0]), species_key(chain[-1]))))
+    return out
+
+
 def bottleneck(edges: list[dict], source: str) -> dict:
     """For every species reachable from `source`: (the lowest highest-TS energy of a path to it, the edge index it
     is reached by, the species before it)."""
@@ -230,9 +259,11 @@ class Rounds:
         self.output = Path(output).resolve()
         self.state_file = self.output / "rounds" / STATE
         self.state: Optional[dict] = json.loads(self.state_file.read_text()) if self.state_file.exists() else None
+        if self.state is not None:
+            self._recount()
 
     # -- setup
-    def start(self, args: list[str], charge: int, multiplicity: int, workers: int) -> None:
+    def start(self, args: list[str], charge: int, multiplicity: int, workers: int, completion: str = "linear") -> None:
         from mepd.web.results import collect_channels
 
         floor = collect_channels(self.output, charge, multiplicity).get("barrier_floor_hartree")
@@ -241,9 +272,11 @@ class Rounds:
         self.state = {"args": round_args(args), "charge": charge, "multiplicity": multiplicity, "workers": workers,
                       "floor": floor, "reactant": species_key(start), "product": species_key(end),
                       "reactant_label": species_label(start), "product_label": species_label(end),
-                      "product_xyz": end.structure.to_xyz(), "edges": [], "folders": [], "searched_onward": [],
-                      "contexts": {}, "tried": {}, "written": [], "records": []}
-        self._add(self.output, onward_from=self.state["reactant"])
+                      "reactant_xyz": start.structure.to_xyz(), "product_xyz": end.structure.to_xyz(),
+                      "completion": completion, "edges": [], "folders": [], "searched_pairs": [],
+                      "pairs_followed": [pair_key(species_key(start), species_key(end))], "contexts": {}, "tried": {},
+                      "written": [], "records": []}
+        self._add(self.output)
         best, peak = self.best()
         self.state["best_peak"] = peak
         self.state["records"].append({"round": 0, "move": "MINMAX", "best_peak_kcal": self.kcal(peak)})
@@ -258,26 +291,96 @@ class Rounds:
             return None
         return round((e - self.state["floor"]) * HARTREE_TO_KCAL, 2)
 
-    def _add(self, folder: Path, onward_from: Optional[str] = None) -> list[dict]:
+    def _add(self, folder: Path) -> list[dict]:
         edges = ts_edges(folder, self.state["charge"], self.state["multiplicity"])
         self.state["edges"] += edges
         self.state["folders"].append(str(folder))
-        # A searched route's species have had their way onward searched.
-        onward = {k for e in edges if e["kind"] == "route" for k in e["keys"]}
-        if onward_from:
-            onward.add(onward_from)
-        self.state["searched_onward"] = sorted(set(self.state["searched_onward"]) | onward)
+        done = {tuple(x) for x in self.state["searched_pairs"]}
+        done |= searched_pairs(folder, self.state["charge"], self.state["multiplicity"])
+        self.state["searched_pairs"] = sorted(list(x) for x in done)
         return edges
+
+    def _recount(self) -> None:
+        """Which pairs were searched, from the searches themselves. Rounds saved before completion (2026-11-28)
+        counted every species of a route as searched onward (`searched_onward`); their leads were searched to the
+        product, and are recovered from the rounds' start files."""
+        st = self.state
+        charge, mult = st["charge"], st["multiplicity"]
+        st.setdefault("completion", "linear")
+        if "reactant_xyz" not in st:
+            try:
+                st["reactant_xyz"] = _frames(self.output / "conformers" / "start.xyz", charge, mult)[0].structure.to_xyz()
+            except Exception:
+                pass
+        old = st.pop("searched_onward", None)
+        if "pairs_followed" not in st:
+            followed = [pair_key(st["reactant"], st["product"])]
+            if old is not None:
+                for rec in st.get("records", []):
+                    if rec.get("move") != "lead":
+                        continue
+                    try:
+                        node = _frames(self.output / "rounds" / f"round_{rec['round']}" / "start.xyz", charge, mult)[0]
+                    except Exception:
+                        continue
+                    followed.append(pair_key(species_key(node), st["product"]))
+            st["pairs_followed"] = followed
+        done = set()
+        for f in st.get("folders", []):
+            done |= searched_pairs(Path(f), charge, mult)
+        st["searched_pairs"] = sorted(list(x) for x in done)
 
     def best(self) -> tuple[dict, float]:
         b = bottleneck(self.state["edges"], self.state["reactant"])
         p = self.state["product"]
         return b, (b[p][0] if p in b else math.inf)
 
-    def leads(self, b: dict, peak: float) -> list[tuple[float, str]]:
+    def candidates(self, peak: float) -> list[dict]:
+        """Pairs to complete, best first: two species found, not searched as a pair and not joined by a TS, such that
+        the reactant reaches one (`a`) and the other (`b`) reaches the product without crossing a TS within 0.5
+        kcal/mol of `peak`. `bound`: the lowest highest-TS a route through the pair could have."""
+        st = self.state
+        R, P = st["reactant"], st["product"]
+        bR, bP = bottleneck(st["edges"], R), bottleneck(st["edges"], P)
         tol = TOL_KCAL / HARTREE_TO_KCAL
-        return sorted((c, k) for k, (c, _, _) in b.items()
-                      if k not in self.state["searched_onward"] and k != self.state["product"] and c < peak - tol)
+        done = {tuple(x) for x in st["searched_pairs"]} | {tuple(x) for x in st["pairs_followed"]}
+        done |= {tuple(pair_key(*e["keys"])) for e in st["edges"]}
+        inf = (math.inf, None, None)
+        if st.get("completion", "linear") == "all-to-all":
+            species = sorted(set(bR) | set(bP))
+            pairs = [(x, y) for i, x in enumerate(species) for y in species[i + 1:]]
+        else:
+            pairs = [(R, y) for y in sorted(bP) if y not in (R, P)] + [(x, P) for x in sorted(bR) if x not in (R, P)]
+        out = []
+        for x, y in pairs:
+            if tuple(pair_key(x, y)) in done:
+                continue
+            (bound, a, b) = min((max(bR.get(a, inf)[0], bP.get(b, inf)[0]), a, b) for a, b in ((x, y), (y, x)))
+            if bound < peak - tol:
+                out.append({"bound": bound, "a": a, "b": b})
+        out.sort(key=lambda c: (c["bound"], c["a"], c["b"]))
+        # Unique pairs (linear lists (R, y) and (x, P) separately; one pair can be both).
+        seen, uniq = set(), []
+        for c in out:
+            k = tuple(pair_key(c["a"], c["b"]))
+            if k not in seen:
+                seen.add(k)
+                uniq.append(c)
+        return uniq
+
+    def _species(self, key: str, side: str) -> tuple[str, str, str]:
+        """(label, xyz, how it was found) for one end of a pair: `side` "R" for one the reactant reached, "P" for one
+        that reaches the product."""
+        st = self.state
+        if key == st["reactant"]:
+            return st["reactant_label"], st["reactant_xyz"], "the reactant"
+        if key == st["product"]:
+            return st["product_label"], st["product_xyz"], "the product"
+        b = bottleneck(st["edges"], st["reactant"] if side == "R" else st["product"])
+        edge = st["edges"][b[key][1]]
+        i = edge["keys"].index(key)
+        return edge["labels"][i], edge["ends_xyz"][i], ("off-target exit" if edge["kind"] == "offtarget"
+                                                         else "route intermediate")
 
     # -- one search
     def _run(self, sub: Path, start_xyz: str, end_xyz: str, extra: list[str]) -> tuple[int, float, Path]:
@@ -300,19 +403,18 @@ class Rounds:
             k += 1
         sub = self.output / "rounds" / f"round_{k}"
         rec: dict = {"round": k, "best_peak_before_kcal": self.kcal(peak)}
-        leads = self.leads(b, peak)
-        if leads:
-            cost, key = leads[0]
-            edge = self.state["edges"][b[key][1]]
-            side = edge["keys"].index(key)
-            rec.update(move="lead", species=edge["labels"][side], reached_below_kcal=self.kcal(cost),
-                       via="off-target exit" if edge["kind"] == "offtarget" else "route step", n_leads=len(leads))
-            _log(f"MINMAX round {k}: following {edge['labels'][side]} (reached without crossing more than "
-                 f"{self.kcal(cost):.1f} kcal/mol, below the best route's {self.kcal(peak) if peak < math.inf else '-'}): "
-                 "MINMAX from it to the product.")
-            self.state["searched_onward"].append(key)
-            rc, secs, out = self._run(sub, edge["ends_xyz"][side], self.state["product_xyz"], [])
-            onward = key
+        cands = self.candidates(peak)
+        if cands:
+            c = cands[0]
+            la, xa, how_a = self._species(c["a"], "R")
+            lb, xb, how_b = self._species(c["b"], "P")
+            rec.update(move="pair", species=la, to=lb, via=", ".join(h for h in (how_a, how_b) if not h.startswith("the "))
+                       or None, bound_kcal=self.kcal(c["bound"]), n_pairs=len(cands))
+            _log(f"MINMAX round {k}: completing {la} -> {lb}, never searched as a pair (a route through it could peak at "
+                 f"{self.kcal(c['bound']):.1f} kcal/mol, below the best route's "
+                 f"{self.kcal(peak) if peak < math.inf else '-'}).")
+            self.state["pairs_followed"].append(pair_key(c["a"], c["b"]))
+            rc, secs, out = self._run(sub, xa, xb, [])
         else:
             picked = self._next_choice(b, peak)
             if picked is None:
@@ -321,7 +423,7 @@ class Rounds:
             chain, d, e, gap = picked
             rec.update(move="re-choose", decision=d, alternative=e["label"], mechanism=e.get("mechanism_text") or
                        e["mechanism"], score_above_chosen_kcal=round(gap, 2))
-            _log(f"MINMAX round {k}: no lead below the best route; re-choosing at node {d[1]} of "
+            _log(f"MINMAX round {k}: no pair left to complete; re-choosing at node {d[1]} of "
                  f"{Path(d[0]).name}: {e['label']} ({e.get('mechanism_text') or e['mechanism']}; scored "
                  f"{gap:+.1f} kcal/mol from the pair chosen), searched as given.")
             bp = Path(d[0]) / "minmax" / f"n{d[1]}" / "built_pairs"
@@ -331,7 +433,6 @@ class Rounds:
             rc, secs, out = self._run(sub, s.structure.to_xyz(), t.structure.to_xyz(),
                                       ["--minmax-root-as-given", "--no-minimize-ends"])
             self.state["contexts"][str(out)] = chain[:chain.index(d) + 1]
-            onward = None
         rec.update(seconds=secs, returncode=rc)
         try:
             rec["scf_fallbacks"] = (sub / "log.txt").read_text(errors="replace").count("did not converge; converged with")
@@ -341,12 +442,12 @@ class Rounds:
             rec["outcome"] = "the search failed"
             _log(f"MINMAX round {k}: the search failed (exit {rc}); see {sub / 'log.txt'}.")
             return rec
-        new = self._add(out, onward_from=onward)
+        new = self._add(out)
         b2, peak2 = self.best()
         tol = TOL_KCAL / HARTREE_TO_KCAL
         rec.update(new_ts=len(new), lowest_new_ts_kcal=self.kcal(min((x["ts_e"] for x in new), default=None)),
                    best_peak_after_kcal=self.kcal(peak2), improved=bool(peak2 < peak - tol),
-                   leads_left=len(self.leads(b2, peak2)))
+                   pairs_left=len(self.candidates(peak2)))
         if rec["improved"]:
             where = self._write_route(b2, k)
             rec["written_to"] = where
@@ -354,7 +455,7 @@ class Rounds:
                  f"(was {self.kcal(peak) if peak < math.inf else 'no route'}): {where}.")
         else:
             _log(f"MINMAX round {k}: {len(new)} TS(s) found, none making a lower route "
-                 f"(best {self.kcal(peak2) if peak2 < math.inf else 'none'}; {rec['leads_left']} lead(s) left).")
+                 f"(best {self.kcal(peak2) if peak2 < math.inf else 'none'}; {rec['pairs_left']} pair(s) left to complete).")
         self.state["best_peak"] = peak2
         return rec
 
@@ -435,21 +536,28 @@ class Rounds:
 
 
 def run_rounds(output: Path, *, rounds: int, patience: int = 2, args: Optional[list[str]] = None,
-               charge: int = 0, multiplicity: int = 1, workers: int = 1) -> Optional[dict]:
+               charge: int = 0, multiplicity: int = 1, workers: int = 1,
+               completion: Optional[str] = None) -> Optional[dict]:
     """Up to `rounds` rounds after the MINMAX run in `output` (or after the rounds already there). `args`: the
-    run's `mepd channels` arguments, needed the first time only."""
+    run's `mepd channels` arguments, needed the first time only. `completion`: linear or all-to-all (default: what
+    the rounds already there used, else linear)."""
+    if completion is not None and completion not in COMPLETION:
+        raise ValueError(f"completion is one of {', '.join(COMPLETION)}, not {completion!r}")
     from mepd import search_control
 
     r = Rounds(output)
     if r.state is None:
         if args is None:
             raise ValueError(f"{output} has no {STATE} yet: the first rounds need the run's arguments")
-        r.start(args, charge, multiplicity, workers)
-    elif workers:
-        r.state["workers"] = workers
+        r.start(args, charge, multiplicity, workers, completion or "linear")
+    else:
+        if workers:
+            r.state["workers"] = workers
+        if completion:
+            r.state["completion"] = completion
     _log(f"MINMAX rounds: best route's highest TS {r.kcal(r.state['best_peak']) if r.state['best_peak'] < math.inf else '(no route yet)'}"
-         f" kcal/mol; up to {rounds} round(s), stopping early once no lead is left and {patience} re-choice(s) in a "
-         "row find nothing lower.")
+         f" kcal/mol; up to {rounds} round(s) ({r.state['completion']} completion), stopping early once no pair is "
+         f"left to complete and {patience} re-choice(s) in a row find nothing lower.")
     misses = 0
     for _ in range(max(0, int(rounds))):
         if search_control.stop_requested():
@@ -459,11 +567,13 @@ def run_rounds(output: Path, *, rounds: int, patience: int = 2, args: Optional[l
         r.state["records"].append(rec)
         r.save()
         if rec.get("move") == "nothing left":
-            _log("MINMAX rounds: no lead and no untried pair at the decisions above the best route's highest step.")
+            _log("MINMAX rounds: no pair to complete and no untried pair at the decisions above the best route's "
+                 "highest step.")
             break
-        misses = 0 if rec.get("improved") or rec.get("move") == "lead" else misses + 1
-        if misses >= patience and not rec.get("leads_left"):
-            _log(f"MINMAX rounds: {misses} re-choice(s) in a row found nothing lower and no lead is left: done.")
+        misses = 0 if rec.get("improved") or rec.get("move") in ("pair", "lead") else misses + 1
+        if misses >= patience and not rec.get("pairs_left"):
+            _log(f"MINMAX rounds: {misses} re-choice(s) in a row found nothing lower and no pair is left to "
+                 "complete: done.")
             break
     return r.state
 
@@ -473,6 +583,7 @@ def minmax_more(
     rounds: int = 3,
     patience: int = 2,
     workers: int = 0,
+    completion: Optional[str] = None,
 ) -> None:
     """More rounds after a finished MINMAX run (`mepd channels --method minmax`): each one more MINMAX search
     looking for a route whose highest TS is lower (see mepd.minmax_rounds). Continues the rounds already in
@@ -501,5 +612,7 @@ def minmax_more(
                 multiplicity = int(value)
     from mepd.cpus import available_cpus
 
+    if completion is not None and completion not in COMPLETION:
+        raise typer.BadParameter(f"--completion is one of {', '.join(COMPLETION)}")
     run_rounds(output, rounds=rounds, patience=patience, args=args, charge=charge, multiplicity=multiplicity,
-               workers=int(workers) or available_cpus())
+               workers=int(workers) or available_cpus(), completion=completion)

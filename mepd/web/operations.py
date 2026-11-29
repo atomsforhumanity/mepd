@@ -210,10 +210,15 @@ class ChannelsParams(Params):
         "per conformer to score.", cli="--minmax-explore", group="Pairs", ge=0, requires="search=minmax")
     minmax_rounds: int = P(
         4, "Rounds after MINMAX", "MINMAX: up to this many more searches for a route whose highest TS is lower: "
-        "from a species reached below the best route (an off-target TS's far end, mostly), else from the next "
-        "pair down the ranked list of a choice above the route's highest step. Stops early once nothing below "
-        "is left and two of those re-choices in a row found nothing lower. 0 = none; Sample more paths adds "
-        "more.", cli="--minmax-rounds", group="Pairs", ge=0, requires="search=minmax")
+        "between two species found that were never searched as a pair, when a route through them could be lower "
+        "(an intermediate never searched straight to the product, an off-target TS's far end), else from the "
+        "next pair down the ranked list of a choice above the route's highest step. Stops early once no pair is "
+        "left and two of those re-choices in a row found nothing lower. 0 = none; Sample more paths adds more.",
+        cli="--minmax-rounds", group="Pairs", ge=0, requires="search=minmax")
+    minmax_completion: Literal["linear", "all-to-all"] = P(
+        "linear", "Pairs the rounds complete", "MINMAX rounds: linear pairs every species found with the reactant "
+        "and with the product, as Network completion does; all-to-all pairs any two (more searches).",
+        cli="--minmax-completion", group="Pairs", advanced=True, requires="search=minmax")
     backend: Literal["rdkit", "crest"] = P("rdkit", "Conformer backend",
                                            "Where the reactant/product conformer pools come from.",
                                            cli="--backend")
@@ -1080,8 +1085,9 @@ def _build_channels_more(ctx: JobContext, p: ChannelsMoreParams) -> list[str]:
     if src is None:
         raise WorkspaceError("Sample more paths follows up on a finished Reaction channels run")
     if is_minmax(src):
-        # More rounds (mepd.minmax_rounds), in the run's own folder: leads below its best route first, then the
-        # next pairs down the ranked lists above the route's highest step.
+        # More rounds (mepd.minmax_rounds), in the run's own folder: pairs to complete below its best route first
+        # (linear or all-to-all, as the run chose), then the next pairs down the ranked lists above the route's
+        # highest step.
         return ["minmax-more", str(src["output_dir"]), "--rounds", str(p.path_searches or 3),
                 "--workers", str(p.workers)]
     built = _channels_more_built(src, p)

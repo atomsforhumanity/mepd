@@ -274,6 +274,11 @@ def run_minmax(start_node, end_node, run_inputs, options, output: Path, conforme
     workers = int(options.workers) or min(cpu, max(1, int(options.n_conformers or 8)))
     stats["method"] = "minmax"
     stats["workers"] = workers
+    if getattr(options, "minmax_rounds", 0):
+        # Rounds after this search (mepd.minmax_rounds, run once it ends), with these settings.
+        stats["minmax_rounds"] = int(options.minmax_rounds)
+        stats["minmax_patience"] = int(options.minmax_patience)
+        stats["minmax_completion"] = options.minmax_completion
     search = MinmaxSearch(run_inputs, options, output, conformer_inputs, workers)
     # Builds run `workers` conformers at once: each gets its share of the machine for its batch of minimizations.
     engine = run_inputs.engine

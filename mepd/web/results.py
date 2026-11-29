@@ -848,7 +848,8 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
                 folder = Path(d[0])
                 inner = folder.is_absolute() and folder != out.resolve() and folder.parent.name
                 where = f"node {d[1]}" + (f" of {folder.parent.name}" if inner else "")
-            rows.append({"round": r.get("round"), "move": r.get("move"), "species": r.get("species"),
+            rows.append({"round": r.get("round"), "move": r.get("move"), "species": r.get("species"), "to": r.get("to"),
+                         "via": r.get("via"), "bound_kcal": on_page(r.get("bound_kcal")),
                          "decision": where, "alternative": r.get("alternative"), "mechanism": r.get("mechanism"),
                          "score_above_chosen_kcal": r.get("score_above_chosen_kcal"), "outcome": r.get("outcome"),
                          "new_ts": r.get("new_ts"), "lowest_new_ts_kcal": on_page(r.get("lowest_new_ts_kcal")),

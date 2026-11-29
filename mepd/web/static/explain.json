@@ -445,7 +445,7 @@
    "Scores every pair by the GFN2-xTB energy of the highest point of its geodesic interpolation and runs one path search on the lowest.",
    "When that path splits (MSMEP), each piece's two minima go through the same steps again before the piece is searched; a pool already sampled for the same species (same atom numbering) is reused.",
    "TS optimization + IRC for every leaf and the channel classification, as for Reaction channels. minmax.json and minmax/n<k>/ hold what each node sampled, built, scored and chose.",
-   "Rounds after the search (Rounds after MINMAX, default 4; --minmax-rounds): every TS found, off-target ones included, joins one network between the species at its IRC ends, and the best route is the one whose highest TS is lowest. Each round runs MINMAX again from a species reached below that route (an off-target TS's far end, mostly: a branch that may lead to a lower mechanism), else from the next pair down the ranked list of a choice above the route's highest step. Rounds stop early once nothing below is left and two re-choices in a row found nothing lower. A lower route joins the result as one more channel; the MINMAX rounds table says what each round searched."
+   "Rounds after the search (Rounds after MINMAX, default 4; --minmax-rounds): every TS found, off-target ones included, joins one network between the species at its IRC ends, and the best route is the one whose highest TS is lowest. Each round first completes the network as Network completion does: one MINMAX search between two species found that were never searched as a pair, each paired with the reactant and with the product (linear, the default; --minmax-completion all-to-all pairs any two). A split route leaves such pairs: when A to B splits at C and A to C again at D, only C to B was searched to the product, never D to B; an off-target TS's far end was never searched onward. Only pairs a lower route could go through are searched, lowest bound first; else a round searches from the next pair down the ranked list of a choice above the route's highest step. Rounds stop early once no such pair is left and two re-choices in a row found nothing lower. A lower route joins the result as one more channel; the MINMAX rounds table says what each round searched."
   ],
   "default": "5 explored mechanisms per pair of minima; the profile's path method; MSMEP's own split depth and cycle limits.",
   "caveats": [
@@ -462,7 +462,7 @@
    "mepd/built_pair_mapping.py:_path_score",
    "mepd/minmax_rounds.py:run_rounds"
   ],
-  "cli": "mepd channels --start a.xyz --end b.xyz --method minmax --minmax-rounds 4 -i profile.toml",
+  "cli": "mepd channels --start a.xyz --end b.xyz --method minmax --minmax-rounds 4 --minmax-completion linear -i profile.toml",
   "refs": "Reaction channels"
  },
  "param.channels.backend": {

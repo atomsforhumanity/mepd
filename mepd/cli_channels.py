@@ -410,14 +410,21 @@ def channels(
     minmax_rounds: int = typer.Option(
         0, "--minmax-rounds",
         help="--method minmax: up to this many rounds after the search, each one more MINMAX search looking for a "
-        "route whose highest TS is lower: from a species reached below the best route (an off-target exit's "
-        "far end, mostly), else from the next-ranked built pair at a decision above the best route's highest "
-        "step. A lower route is written as one more (alternate) channel. 0 = none. `mepd minmax-more` adds more.",
+        "route whose highest TS is lower: between two species found that were never searched as a pair and could "
+        "make a lower route (see --minmax-completion), else from the next-ranked built pair at a decision above "
+        "the best route's highest step. A lower route is written as one more (alternate) channel. 0 = none. "
+        "`mepd minmax-more` adds more.",
+    ),
+    minmax_completion: str = typer.Option(
+        "linear", "--minmax-completion",
+        help="--method minmax with --minmax-rounds: which pairs of species found the rounds complete, as "
+        "`mepd run --network-completion-mode`: linear = each with the reactant and with the product; all-to-all = "
+        "any two. Only pairs through which a route could be lower than the best are searched.",
     ),
     minmax_patience: int = typer.Option(
         2, "--minmax-patience",
-        help="--method minmax with --minmax-rounds: stop early once no lead is left and this many re-choices in a "
-        "row found nothing lower.",
+        help="--method minmax with --minmax-rounds: stop early once no pair is left to complete and this many "
+        "re-choices in a row found nothing lower.",
     ),
     minmax_root_as_given: bool = typer.Option(
         False, "--minmax-root-as-given",
@@ -496,4 +503,4 @@ def channels(
 
             run_rounds(output, rounds=options.minmax_rounds, patience=options.minmax_patience, args=list(sys.argv),
                        charge=int(start_node.structure.charge), multiplicity=int(start_node.structure.multiplicity),
-                       workers=int(options.workers) or available_cpus())
+                       workers=int(options.workers) or available_cpus(), completion=options.minmax_completion)
