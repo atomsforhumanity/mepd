@@ -297,6 +297,24 @@ def test_neb_inputs_core_runs_the_neb_step_on_neb_core(monkeypatch):
     assert len(res.path["structures"]) == ri.gi_inputs.nimages and len(res.path["energies"]) == ri.gi_inputs.nimages
     assert res.verdict == "elementary" and sorted(res.labels) == ["A", "B"] and res.ts["n_imaginary"] == 1
     assert irc_step.NEB_CORE_SETTINGS == {"optimizer": "fire", "rigid_tangent": True, "freeze": "dyneb", "climb": "during"}
+    rec = res.path["neb_core"]
+    assert rec["n_images"] == ri.gi_inputs.nimages
+    assert rec["band_max_final_eh"] == pytest.approx(max(res.path["energies"]))
+    assert rec["band_max_seen_eh"] >= max(rec["band_max_initial_eh"], rec["band_max_final_eh"]) - 1e-12
+    assert rec["max_image_rise_kcal"] >= 0.0
+
+
+def test_neb_inputs_core_nimages_sets_the_neb_core_bands_image_count_only():
+    """neb_inputs = { core = true, core_nimages = 10 }: the band is the geodesic interpolation at 10 images; the
+    profile's gi nimages (the FSM strings' seed; 20 as in the paper's profile) is unchanged."""
+    ri = RunInputs(path_min_inputs={"step_verdict": "irc", "fallback": "NEB", "neb_inputs": {"core": True, "core_nimages": 10}},
+                   gi_inputs={"nimages": 20})
+    settings = settings_from(ri)
+    assert settings["gi"]["nimages"] == ri.gi_inputs.nimages == 20
+    a, b = _pair("one_step", -1)
+    res = run_step(a, b, ri.engine, settings, path_method="NEB")
+    assert res.path["neb_core"]["n_images"] == 10 and len(res.path["structures"]) == 10
+    assert res.verdict == "elementary" and sorted(res.labels) == ["A", "B"] and res.ts["n_imaginary"] == 1
 
 
 def test_neb_core_is_off_by_default(monkeypatch):

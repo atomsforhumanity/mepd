@@ -144,14 +144,18 @@ NEB_CORE_SETTINGS = {"optimizer": "fire", "rigid_tangent": True, "freeze": "dyne
 def neb_core_band(chain, engine, chain_inputs) -> tuple:
     """The NEB step's string from neb_core (`neb_inputs = { core = true }`): `chain` (the interpolation) relaxed
     with NEB_CORE_SETTINGS and the chain's spring constants, every image's energy and gradient through the
-    engine. Returns (the band as a Chain of the evaluated nodes, a record for the step's `path`)."""
+    engine. Returns (the band as a Chain of the evaluated nodes, a record for the step's `path`). The record also
+    traces the band's energy (a record only; nothing is decided by it): its highest image at the start, at any
+    step and at the end (Eh), and the largest rise of one image in one step (kcal/mol)."""
     from mepd.chain import Chain
+    from mepd.compare import KCAL_MOL_PER_HARTREE
     from mepd.errors import ElectronicStructureError
     from mepd.helper_functions import get_mass
     from mepd.pathminimizers import neb_core
 
     template = chain.nodes[0]
     nodes: dict = {}
+    trace: dict = {"initial": None, "seen": None, "last": {}, "rise": 0.0}
 
     def evaluate(X_list, ids):
         batch = [template.update_coords(np.asarray(x, dtype=float)) for x in X_list]
@@ -160,16 +164,28 @@ def neb_core_band(chain, engine, chain_inputs) -> tuple:
         nodes.update(zip(ids, batch))
         return E, G
 
+    def progress(p):
+        E = [float(e) for e in p["energies"]]
+        trace["initial"] = max(E) if trace["initial"] is None else trace["initial"]
+        trace["seen"] = max(E) if trace["seen"] is None else max(trace["seen"], max(E))
+        for i, e in zip(p["ids"], E):
+            if i in trace["last"]:
+                trace["rise"] = max(trace["rise"], e - trace["last"][i])
+            trace["last"][i] = e
+
     X0 = np.array([np.asarray(n.coords, dtype=float) for n in chain.nodes])
     settings = neb_core.NEBSettings(**NEB_CORE_SETTINGS, k=float(chain_inputs.k), delta_k=float(chain_inputs.delta_k))
     res = neb_core.run(X0, list(range(len(X0))), evaluate, settings, masses=np.array([get_mass(s) for s in template.symbols]),
-                       retry_on=(ElectronicStructureError,))
+                       progress=progress, retry_on=(ElectronicStructureError,))
     band = [nodes[i] for i in res.ids]
     assert all(np.allclose(n.coords, x) for n, x in zip(band, res.X)), "neb_core: band and evaluated images differ"
     converged = res.reason in ("converged", "ts_region")
     info = {"neb_converged": converged, "neb_steps": int(res.steps["band"] + res.steps["climb"]),
             "neb_core": {"reason": res.reason, "steps": dict(res.steps), "evaluations": dict(res.evaluations),
-                         "climb_image": None if res.climb_id is None else res.ids.index(res.climb_id)}}
+                         "climb_image": None if res.climb_id is None else res.ids.index(res.climb_id),
+                         "n_images": len(X0), "band_max_initial_eh": trace["initial"], "band_max_seen_eh": trace["seen"],
+                         "band_max_final_eh": float(np.max(res.E)),
+                         "max_image_rise_kcal": float(trace["rise"] * KCAL_MOL_PER_HARTREE)}}
     if not converged:
         info["neb_stop"] = str(res.reason)
     return Chain.model_validate({"nodes": band, "parameters": chain_inputs}), info
@@ -309,7 +325,9 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
                 path_info["gsm_attempts"] = [dict(a) for a in gsm.gsm_attempts]   # each run's ending (stop label)
             minimizer = gsm
         elif path_method == "NEB" and settings["neb"].get("core"):   # team42's neb_core (neb_inputs core = true)
-            band, info = neb_core_band(initial_chain(seed, chain_inputs, gi_inputs), engine, chain_inputs)
+            # `core_nimages`: the band's own image count (default the profile's gi nimages, which FSM also uses)
+            band, info = neb_core_band(initial_chain(seed, chain_inputs, gi_inputs, nimages=settings["neb"].get("core_nimages")),
+                                       engine, chain_inputs)
             path_info.update(info)
             minimizer = SimpleNamespace(optimized=band, chain_trajectory=[])
         elif path_method == "NEB":   # mepd's NEB (climbing image, the run's optimizer), its own step check off
