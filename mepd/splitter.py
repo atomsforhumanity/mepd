@@ -57,7 +57,8 @@ HONOURED_PATH_KEYS = ("step_verdict", "band_min_drop_kcal", "max_min_iter", "max
                       "barrier_thre", "tangent", "tangent_alpha", "use_xtb_grow", "distance_metric", "min_images",
                       "todd_way", "dist_err", "phi", "drstep", "skip_identical_graphs", "direct_only",
                       "recursive_split_max_depth", "recursive_split_deadline", "max_path_searches",
-                      "path_search_counter", "fallback", "gsm_inputs", "neb_inputs", "step_string")
+                      "path_search_counter", "fallback", "gsm_inputs", "neb_inputs", "step_string",
+                      "grow_interpolation")
 
 
 def enabled(inputs) -> bool:

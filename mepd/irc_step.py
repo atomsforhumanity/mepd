@@ -52,7 +52,8 @@ from mepd.split_rules import band_split_points, interior_minima
 VERDICTS = ("elementary", "split", "band_minima", "unconnected", "failed")
 STAGES = ("path", "band", "ts", "irc", "ends")
 _PATH_KEYS = ("max_min_iter", "max_grow_iter", "verbosity", "grad_tol", "barrier_thre", "tangent", "tangent_alpha",
-              "use_xtb_grow", "distance_metric", "min_images", "todd_way", "dist_err", "phi", "drstep")
+              "use_xtb_grow", "distance_metric", "min_images", "todd_way", "dist_err", "phi", "drstep",
+              "grow_interpolation")
 
 
 @dataclass(frozen=True)

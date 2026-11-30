@@ -23,6 +23,7 @@ PHI = 0.5
 
 
 DISTANCE_METRICS = ["GEODESIC", "RMSD", "LINEAR"]
+GROW_INTERPOLATIONS = ("geodesic", "idpp", "lst")   # [path_min_inputs] grow_interpolation
 
 
 def _valid_tangent(tangent: np.ndarray | None) -> bool:
@@ -420,11 +421,62 @@ class FreezingNEB(PathMinimizer):
         self.optimizer.g_old = None  # reset the conjugate gradient memory
         return chain_opt
 
+    def _growth(self) -> str:
+        """`[path_min_inputs] grow_interpolation`: the interpolation the string grows along between its two frontier
+        nodes, "geodesic" (the default: the geodesic smoother, as before) or "idpp" / "lst" (mepd.interpolation)."""
+        growth = str(getattr(self.parameters, "grow_interpolation", "geodesic") or "geodesic").lower()
+        if growth not in GROW_INTERPOLATIONS:
+            raise ValueError(f"grow_interpolation must be one of {GROW_INTERPOLATIONS}, not {growth!r}")
+        return growth
+
+    def _interpolated_coords(self, node_a, node_b, nimages: int, growth: str) -> np.ndarray:
+        """`nimages` images from node_a to node_b by IDPP or LST, in node_a's frame (no alignment: the string's
+        nodes already share one)."""
+        from mepd.interpolation import idpp_path, lst_path
+
+        return (idpp_path if growth == "idpp" else lst_path)(np.asarray(node_a.coords, float),
+                                                             np.asarray(node_b.coords, float), int(nimages))
+
+    def _grow_on_interpolation(self, sub_chain, dr: float, growth: str):
+        """grow_interpolation "idpp" / "lst": the new nodes sit on that interpolation between the frontier nodes
+        (gi nimages images), at the fraction of its Cartesian arc length at which geodesic growth would place them:
+        dr / L from each end, L = the frontier nodes' distance by distance_metric (the string's own measure,
+        unchanged). Tangents as the geodesic branch gives them: (next - previous) / 2 around the nearest image."""
+        path = self._interpolated_coords(sub_chain[0], sub_chain[1], self.gi_inputs.nimages, growth)
+        flat = path.reshape(len(path), -1)
+        cum = np.concatenate([[0.0], np.cumsum(np.linalg.norm(np.diff(flat, axis=0), axis=1))])
+        L = float(self._distance_function(sub_chain[0], sub_chain[1]))
+        add_two_nodes = not (L <= 2 * dr)
+        if not add_two_nodes:
+            self._log("Less than 2*dr, adding only one node")
+            dr = L / 2
+
+        def at(frac: float, reverse: bool):
+            p, c = (path[::-1], cum[-1] - cum[::-1]) if reverse else (path, cum)
+            s = min(max(frac, 0.0), 1.0) * cum[-1]
+            i = int(np.clip(np.searchsorted(c, s), 1, len(p) - 1))
+            w = 0.0 if c[i] == c[i - 1] else (s - c[i - 1]) / (c[i] - c[i - 1])
+            x = (1 - w) * p[i - 1] + w * p[i]
+            k = int(np.clip(round(i - 1 + w), 1, len(p) - 2))
+            return x, (p[k + 1] - p[k - 1]) / 2
+
+        frac = dr / L if L > 0 else 0.5
+        x1, tan1 = at(frac, False)
+        node1 = sub_chain[0].update_coords(x1)
+        node2 = tan2 = None
+        if add_two_nodes:
+            x2, tan2 = at(frac, True)
+            node2 = sub_chain[1].update_coords(x2)
+        return node1, tan1, node2, tan2, add_two_nodes, dr
+
     def grow_nodes(self, chain: Chain, dr: float, indices: tuple = None):
         sub_chain = [chain[indices[0]], chain[indices[1]]]
         metric = self.parameters.distance_metric.upper()
         tan1 = tan2 = None
-        if metric == "GEODESIC":
+        growth = self._growth()
+        if growth != "geodesic":
+            node1, tan1, node2, tan2, add_two_nodes, dr = self._grow_on_interpolation(sub_chain, dr, growth)
+        elif metric == "GEODESIC":
             _, smoother = ch.run_geodesic(
                 sub_chain, nimages=self.gi_inputs.nimages,
                 nudge=self.gi_inputs.nudge,
@@ -483,18 +535,23 @@ class FreezingNEB(PathMinimizer):
 
     def _max_energy_node(self, chain: Chain, node_a, node_b, nimg: int, nudge: float):
         """The highest-energy node of the geodesic interpolation between two
-        nodes (`get_maxene_node`'s dict), and how many images it had."""
-        _, smoother = ch.run_geodesic([node_a, node_b],
-                                      nimages=nimg, nudge=nudge,
-                                      align=self.gi_inputs.align,
-                                      random_seed=self.gi_inputs.random_seed,
-                                      return_smoother=True)
-        gi = ch.gi_path_to_nodes(
-            xyz_coords=smoother.path,
-            symbols=chain[0].symbols,
-            charge=chain[0].structure.charge,
-            spinmult=chain[0].structure.multiplicity,
-        )
+        nodes (`get_maxene_node`'s dict), and how many images it had. With
+        grow_interpolation "idpp" / "lst", of that interpolation instead."""
+        growth = self._growth()
+        if growth != "geodesic":
+            gi = [node_a.update_coords(x) for x in self._interpolated_coords(node_a, node_b, nimg, growth)]
+        else:
+            _, smoother = ch.run_geodesic([node_a, node_b],
+                                          nimages=nimg, nudge=nudge,
+                                          align=self.gi_inputs.align,
+                                          random_seed=self.gi_inputs.random_seed,
+                                          return_smoother=True)
+            gi = ch.gi_path_to_nodes(
+                xyz_coords=smoother.path,
+                symbols=chain[0].symbols,
+                charge=chain[0].structure.charge,
+                spinmult=chain[0].structure.multiplicity,
+            )
         if self.parameters.use_xtb_grow:
             self._log("Using xtb to select max energy node")
             data = get_maxene_node(gi, engine=RunInputs().engine)

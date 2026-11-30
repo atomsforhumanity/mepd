@@ -333,6 +333,52 @@ def test_neb_core_is_off_by_default(monkeypatch):
     assert res.path_method == "NEB" and "neb_core" not in res.path
 
 
+def test_fsm_grow_interpolation_is_geodesic_by_default(monkeypatch, one_step, ri):
+    """Without `grow_interpolation` the FSM grows along the geodesic as before: IDPP / LST are never called, the key
+    is not in the step's settings, and the step equals the module fixture's (same string, TS and verdict)."""
+    from mepd import interpolation
+
+    def refuse(*a, **k):
+        raise AssertionError("IDPP / LST used without grow_interpolation")
+
+    monkeypatch.setattr(interpolation, "idpp_path", refuse)
+    monkeypatch.setattr(interpolation, "lst_path", refuse)
+    settings = settings_from(ri)
+    assert "grow_interpolation" not in settings["path"]
+    a, b, ref = one_step
+    res = run_step(a, b, ri.engine, settings)
+    assert res.path["energies"] == ref.path["energies"] and res.ts["energy"] == ref.ts["energy"] and res.verdict == ref.verdict
+
+
+@pytest.mark.parametrize("growth", ["idpp", "lst"])
+def test_fsm_grows_along_idpp_or_lst(monkeypatch, growth):
+    """[path_min_inputs] grow_interpolation = "idpp" / "lst": the FSM's new nodes come from that interpolation between
+    the frontier nodes; the step still finds the one-step TS and joins A and B."""
+    from mepd import interpolation
+
+    calls = []
+    fn = getattr(interpolation, f"{growth}_path")
+    monkeypatch.setattr(interpolation, f"{growth}_path", lambda *a, **k: (calls.append(a[2]), fn(*a, **k))[1])
+    ri = RunInputs(path_min_inputs={"step_verdict": "irc", "grow_interpolation": growth})
+    settings = settings_from(ri)
+    assert settings["path"]["grow_interpolation"] == growth
+    a, b = _pair("one_step", -1)
+    res = run_step(a, b, ri.engine, settings)
+    assert calls and all(n == ri.gi_inputs.nimages for n in calls)
+    assert res.verdict == "elementary" and sorted(res.labels) == ["A", "B"] and res.ts["n_imaginary"] == 1
+
+
+def test_fsm_grow_interpolation_refuses_an_unknown_value():
+    from types import SimpleNamespace
+
+    from mepd.pathminimizers.fneb import FreezingNEB
+
+    fsm = FreezingNEB.__new__(FreezingNEB)
+    fsm.parameters = SimpleNamespace(grow_interpolation="cubic")
+    with pytest.raises(ValueError):
+        fsm._growth()
+
+
 def test_three_ts_starts_keep_the_lowest_valid_ts_and_record_every_candidate():
     """[ts_inputs] ts_starts = 3: find_ts from the string's 3 highest interior images; the lowest-energy valid TS
     goes on to the IRC; every candidate's image, outcome, energy and imaginary mode is recorded."""
