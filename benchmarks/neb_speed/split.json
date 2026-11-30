@@ -1,0 +1,53 @@
+{
+ "rule": [
+  "Rule: within each category of sources.json, order the reactions by sha256(\"team42-split:\" + id);",
+  "positions 0, 3, 6, ... of that order are held out (about one third of each category), the rest",
+  "are development. Arms tune on development only; held-out is scored once, at the end.",
+  "A reaction prepare.py drops leaves both sets; nothing is redrawn."
+ ],
+ "split": {
+  "aminolysis_meoac": "dev",
+  "bs00_c2no2": "dev",
+  "bs01_c5ht": "heldout",
+  "bs02_hcn": "heldout",
+  "bs03_cope": "heldout",
+  "bs04_cpht": "heldout",
+  "bs05_cycbut": "dev",
+  "bs06_dacp2": "dev",
+  "bs07_dacp_eth": "dev",
+  "bs08_dfcp": "heldout",
+  "bs09_ene": "dev",
+  "bs10_grignard": "dev",
+  "bs11_h2co": "heldout",
+  "bs12_hf_eth": "heldout",
+  "bs13_hydro": "heldout",
+  "bs14_meoh": "dev",
+  "bs15_oxirane": "heldout",
+  "bs16_oxycope": "dev",
+  "bs17_silane": "heldout",
+  "bs18_sn2": "dev",
+  "bs19_sulfolene": "dev",
+  "claisen_ave": "dev",
+  "hcooh_dehydration": "dev",
+  "isoprene_ma_para": "heldout",
+  "methanolysis_accl": "heldout",
+  "t1x_rxn0440": "dev",
+  "t1x_rxn1641": "dev",
+  "t1x_rxn8095": "heldout",
+  "zm011": "dev",
+  "zm016": "dev",
+  "zm031": "dev",
+  "zm032": "dev",
+  "zm040": "dev",
+  "zm045": "dev",
+  "zm055": "heldout",
+  "zm087": "dev",
+  "zm089": "dev",
+  "zm095": "heldout",
+  "zm101": "dev"
+ },
+ "counts": {
+  "dev": 24,
+  "heldout": 15
+ }
+}

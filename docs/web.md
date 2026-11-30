@@ -32,13 +32,13 @@ The page is one screen:
 | **Top bar** | `mepd` (back to Home), the workspace (switch sessions), **Learn** (manual, references, your tools), the gear (**Settings**: level of theory, profiles, All tools, theme). |
 | **Home** (`#/home`) | The landing, titled Minimum Energy Path Dynamics (MEPD): the three scales mepd works at, in one row from small to large, each a picture of a real run's page (a click opens that page), one line and one action. **Molecule**: the SN2 example's TS in Orbitals › Fragments (chloride's HOMO into bromomethane's LUMO; *Open* turns that view on); *Draw a molecule* opens Design. **Path**: the SN2 example's TS page (`mepd/web/showcase/sn2`: the first search's frontside TS beside the backside one sampled after it); a reaction SMILES and *Find its TSs* add both ends and their edge and run Reaction channels on it. **Network**: glycine, replayed from `mepd/web/showcase/glycine-live`; a molecule (name or SMILES) and *Grow it* start a network expansion at 1000 K, 1 min simulated (hot, so that something forms), opened in its live network view. An example's *Open* opens the copy you made before if it still has that calculation, else a new copy. Below: every example (`mepd/web/showcase/`), *Open the workbench* (every tool on, Explore) and the *All tools* switch. |
 | **Structure list** (left) | Molecules and reactions, one status mark each (● checked minimum, ◌ not optimized, ‡ TS, ✕ failed; the words are the tooltip), *+ Add* (SMILES, xyz, QM/MM system) and *Draw*. |
-| **Canvas** (centre) | Explore (the network map, `NetworkMap.js`: one arrow per step with small molecules as tags, molecules in columns by the easiest way in from the start, a barrier histogram that filters, a molecule's neighbourhood and its easiest route; *Graph* switches to the editable graph, `Graph.js`: connect, arrange, conditions, variants, and after a kinetics run nodes and edges sized by the material that passes; manual page `explore`), Reactions, Kinetics, Landscape (the routes that carry material as one energy diagram), a reaction's page, a calculation's page. |
+| **Canvas** (centre) | Explore (the network map, `NetworkMap.js`: one arrow per step with small molecules as tags, molecules in columns by the easiest way in from the start, a barrier histogram that filters, a molecule's neighbourhood and its easiest route; *Graph* switches to the editable graph, `Graph.js`: connect, arrange, conditions, variants, and after a kinetics run nodes and edges sized by the material that passes; manual page `explore`), Reactions, Kinetics, Landscape (the routes that carry material as one energy diagram), Add a molecule (what one more molecule in the flask does to a product you want more of: [below](#add-a-molecule)), a reaction's page, a calculation's page. |
 | **Inspector** (right) | **Tools** (what you can run on the selection; each card reads as one sentence, settings folded), **Results** (what is known), **Method** (level, pipeline, settings vs defaults, the command that reproduces it). Nothing selected: the workspace's counts and its fastest step. |
 | **Calculations bar** (bottom) | What is running, the level of theory, units; click it for the full list. |
 
 **Design and the Reactor are modes** over the canvas, each with one way out (Done / Exit). Design's Move tool drags atoms into place by hand.
 
-**Addresses:** every page has one: `#/explore`, `#/reactions`, `#/kinetics`, `#/landscape`, `#/reaction/<edge>`, `#/calculations`, `#/calc/<job>[/<tab>]`, `#/design`, `#/reactor/<id>`, `#/home`. Add `?d=settings` or `?d=learn` for a drawer. Back and forward walk them, a reload stays, and a link opens the same page. **Esc** goes up one level: the selection, then a drawer, then the page.
+**Addresses:** every page has one: `#/explore`, `#/reactions`, `#/kinetics`, `#/landscape`, `#/add-molecule`, `#/reaction/<edge>`, `#/calculations`, `#/calc/<job>[/<tab>]`, `#/design`, `#/reactor/<id>`, `#/home`. Add `?d=settings` or `?d=learn` for a drawer. Back and forward walk them, a reload stays, and a link opens the same page. **Esc** goes up one level: the selection, then a drawer, then the page.
 
 **The live network** (`#/network/<job>`, or an example's `#/network/example/<slug>`) replays an explorer run: species as structures sized by the material they held, steps coloured by barrier and as wide as their flux, the reactor's MD events as they happen (the ghosts, also in a replay), corrections, and what forms. Opening the page plays the reactor's events since you last looked all at once, each flying into the species it made: everything on a first visit, then what came since; *All reactions* plays them again. One bar on top (name, clock, size, *How computed*), the network fills the rest: the start in the middle, each species beside the one it was found from, a structure once it holds material or lies on a route; what forms sits beside it, and *Key* is on the network.
 
@@ -144,6 +144,63 @@ A new, empty workspace opens on Home; an empty Explore points there too.
 
 A molecule in explicit solvent (*Put in explicit solvent (QM/MM)*), or a whole system added with *Add › QM/MM system*, becomes one node named by its QM region ("NCC(=O)O · in water"). A structure with exactly that system's atoms joins it automatically. Calculations on it run embedded, at their own level ("… / QM/MM"), and only the operations that work embedded are offered. Every 3D view draws such a structure by region and can colour the environment by motion. Each result path gets *QM/MM checks* (frozen drift, MM bond changes, cut bonds, contacts) and an energy split. See [qmmm.md](qmmm.md).
 
+### Add a molecule
+
+*Add a molecule* (the canvas tab beside Kinetics and Landscape; or select a species in Explore › *Make more of it*)
+is the page over `mepd addmol` ([add-molecule.md](add-molecule.md); manual page `add-molecule`):
+
+1. **Target and conditions** → *What limits it today?* builds the query file. Where every verified step of the
+   workspace belongs to one finished Network expansion (`addpage.source_run`), the query is the exploration's own
+   molecule-level network (`mepd addmol query RUN`, run in a process of its own; measured on a 274-step run with 2
+   processes: 33 s at the run's temperature, 410 s at another, where every thermal correction is recomputed); otherwise
+   the workspace's (`mepd.web.added.query`; the first time it computes the GFN2-xTB Hessians of every species and
+   TS, then seconds). The page says which. It shows the
+   degree-of-rate-control order (lower these, do not lower these, traps), or, where the network makes none of the
+   target, the easiest route with each step's height against what the conditions allow.
+2. **Candidates**: SMILES lines (`SMILES name amount`), a candidates file (JSON), an `.xyz` file, or the molecule
+   in Design; several at once. *Test* queues one hidden operation, `addmol-test` (`mepd addmol test`), for all of
+   them. *Download the query file* gives a model what it needs.
+3. **A test as it runs.** `mepd addmol test` runs quick estimate → verification → scan (the form's *Scans*: how
+   many scans for the molecule taking part; the endpoint also takes `steps` and `verify`). The detail leads with
+   the answer (route peak without and with, the target's amount with its spread interval, the molecule's fate,
+   what was not scanned and why, and *Not a verdict yet* while anything is open), then three stage boxes
+   (`addpage.progress`), the step table (rows keyed and in the order of work while it runs; an estimate hollow and
+   dashed, verified rows *beside* or *takes part*), and the scans (`scan.steps[]`; an entry may name several
+   steps; several may run at once, and so may the stages). Once `target_route_settled` is in the file the answer says
+   *Settled after* its time (and that rows still to come may move the peak); `scan.side_reactions.listed` is a folded
+   list under it, scanned only with the form's *also scan side reactions* (`scan_side_reactions` → `--scan-side-reactions`);
+   *Scans* is an upper bound (`--scan`, default 25). A test takes
+   at most *workers* CPUs in all (`--cores`, 4 by default: the scan lanes and the estimates share them). Building a question
+   from an exploration runs beside the server, one at a time, for at most 30 min. Neither is offered in the public demo (the
+   tab is not shown there). Rows releasing a species flagged `g_fixed_only_together` are
+   marked *shared G* (the query's `fixed_only_together`); a scan's takes-part rows that all lie above its beside row are said
+   so. Rows on the steering level carry *+steer*; rows left out because they could not be steered are counted. A step read
+   as one reaction with others (`reaction_steps`) is marked *·N*. A verified TS is shown from its `ts_file` / `irc_file`
+   (relative to the result file, or taken out of `files.tgz` beside it); where they are gone the page says so. The
+   route peak's history (`route_peak`) is drawn as a step curve. A finished test is replayed by its rows' `t_s`:
+   `GET …/results/{file}?t=<seconds>` is the result as it stood then (`addpage.replay`: the rows in by then, the
+   kinetics run again on them, each scan as far as its arrivals had come). The estimate's uncertainty is read from
+   the quick-estimate layer's `uncertainty`; *led to other species* rows show the `ends` of each pose.
+4. **Results** arrive without a reload: the job rewrites one result file per candidate as layers finish, and the
+   page reads them every 3 s while it runs (and on the job's events). One line per candidate, ranked by the gain of
+   the target (target, how soon, returned or not and where it rests, the largest step change with its spread),
+   every number tagged `est.` or `verified`; the detail has the barrier of each step without and with the molecule
+   in two groups (through the molecule; only because amounts moved), what is new, the layers, what failed and why,
+   and the TS in 3D. Ticked candidates are compared step by step.
+5. **Show on the map** keeps a candidate as a variant of kind `added_molecule` (`mepd.web.added.put`, with what
+   the map marks under `marks`); the network map colours the steps that go through the molecule by the change of
+   their barrier (dashed: an estimate), doubles the border of molecules it binds and fades the rest. The record follows its result
+   file when the job finishes.
+
+Files, all under `<workspace>/addmol/<query id>/`: `query.json`, `results/<name>.json`. A result file from a
+command-line run copied into `results/` is shown like any other. Code: `mepd/web/addpage.py`,
+`static/js/components/AddMolecule.js`, `AddMoleculeMarks.js`, `static/addmol.css`.
+
+Where the variants flow is reused, and where not: the record sits beside the substituent variants and Explore's
+Network picker lists and deletes it; *Update* is not offered for it (nothing to carry), and Kinetics' *Network*
+menu does not list it (its kinetics, on `mepd.addmol`, are on the page; `mepd.web.kinetics.analyze` does not run
+an added-molecule variant).
+
 ### Sessions, cleanup, downloads
 
 - **Sessions.** A session is a workspace directory.
@@ -163,7 +220,7 @@ A molecule in explicit solvent (*Put in explicit solvent (QM/MM)*), or a whole s
 - **Live tab.** Shows the latest status line and the path's energy profile as it optimizes, plus per-branch mini-plots for MSMEP. For `channels` it also shows the stats.json counters.
 - **Optimization tree tab** (`ts`, `channels`, `network-splits`). Shows every MSMEP path search as a tree: why each node split (the criterion) or stopped (elementary, unresolved and why, failed with its error and traceback, skipped). Pick a node to see its optimization step by step: all steps' energy profiles overlaid, a step scrubber with play, the barrier, how far the path moved and the gradient at the highest image per step, and the 3D geometry of any image.
   - While a search runs, MSMEP records each node as it starts and finishes (`mepd/tree_log.py`, into `<job>/live/trees/<stream>/`). So a running search, or one that crashed or was cancelled before writing its tree, can be inspected too; the node that never finished is marked *interrupted*.
-  - Finished trees also write `tree.json` next to `adj_matrix.txt`. Older runs without it get outcomes inferred from their files.
+  - Finished trees also write `tree.json` next to `adj_matrix.txt`. Older runs without it get outcomes inferred from their files. Its `converged` is what the node's path minimizer reports: whether the search reached its own stopping criterion (`false` at a step or iteration limit, `null` when the method cannot tell or no search ran); such a node is marked ⚠.
 - **Cancel** kills the job's whole process group, which includes `--workers` children and CREST.
 - **Resume / Rerun** runs the same command into the same output folder. `channels`, `ts` and `network-splits` skip what is already on disk.
 - **Server restart.** Queued jobs stay queued. Running jobs are marked *interrupted* and can be resumed.
@@ -240,6 +297,11 @@ example, a future `mepd discovery nanoreactor` command becomes one `Params` mode
 | `GET /api/jobs/{id}/archive` | Output folder, inputs and logs as a zip |
 | `GET /api/reactions/{id}/export?format=html\|zip` | One reaction's page (self-contained HTML) or its data |
 | `GET /api/workspace/export?format=html\|csv` | Every reaction Analyze lists: one browsable page, or one CSV row per elementary step (`mepd/web/workspace_export.py`, `CSV_COLUMNS`) |
+| `GET /api/addmol`, `POST /api/addmol/query` `{target, initial, held?, temperature, time_s}` | Add a molecule: the questions asked; ask one (builds or reopens its query file) |
+| `GET /api/addmol/{q}`, `GET /api/addmol/{q}/query.json` | A question: what limits the target, one line per candidate; the query file |
+| `POST /api/addmol/{q}/test` `{text, filename?, amount?, scan?, dry_run?, workers?, steps?, verify?}` | Candidates (SMILES lines, a candidates file or an xyz file as text): read them (`dry_run`), or start one job that tests them |
+| `GET` / `DELETE /api/addmol/{q}/results/{file}`, `POST …/keep` | One candidate's detail; remove its result; keep it as a variant for the map |
+| `GET /api/addmol/{q}/geometry?step=&result=&through=` | A step's ends and TS as xyz frames, with the molecule where the estimate kept it |
 | `GET /api/sessions`, `POST /api/sessions/new` `{name \| path}`, `POST /api/sessions/open` `{path}` | Sessions |
 
 ## Performance notes

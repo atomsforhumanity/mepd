@@ -24,6 +24,8 @@ change** at the bottom of the page.
   molecule's own orbitals and how they overlap (fragment orbitals).
 - [Nanoreactor](nanoreactor): a box of the molecules you choose (SMILES,
   how many, charge, spin), run on its own or steered by hand.
+- [Add a molecule](add-molecule): what one more molecule in the flask (a
+  possible catalyst, an additive) does to a product you want more of.
 - [Network expansion](network-expansion): growing a reaction network in four
   stages -- grow, connect, steer, run -- and what each choice does.
 - [Transition-state conformers](ts-conformers): sampling a TS's other

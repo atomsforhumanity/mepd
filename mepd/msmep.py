@@ -421,6 +421,8 @@ class MSMEP:
     ) -> None:
         if attempt_payload is None:
             return
+        # "converged" here is "optimize_chain returned" (run_minimize_chain sets it), kept under this
+        # key in the persisted payload; it is not the minimizer's `search_converged` (tree.json).
         converged = self._chain_result_converged(neb_obj)
         is_elem_step = bool(getattr(elem_step_results, "is_elem_step", False))
         attempt_payload.update(
@@ -798,8 +800,14 @@ class MSMEP:
             )
             obj = getattr(e, "obj", None)
             if hasattr(obj, "save"):
+                # a file of its own (a fixed /tmp/failed_output.qcio was overwritten by concurrent runs)
                 with contextlib.suppress(Exception):
-                    obj.save("/tmp/failed_output.qcio")
+                    import tempfile
+
+                    fd, failed = tempfile.mkstemp(prefix="mepd-failed-output-", suffix=".qcio")
+                    os.close(fd)
+                    obj.save(failed)
+                    self._say(f"The failed calculation's output is in {failed}")
             return _failed_leaf(
                 tree_node_index, status="electronic_structure_error", exc=e, chain=input_chain
             ), []
@@ -1512,6 +1520,9 @@ class MSMEP:
             n = self._construct_path_minimizer(initial_chain=interpolation)
             with search_control.interruptible():
                 elem_step_results = n.optimize_chain()
+            # This `converged` means "optimize_chain returned": it drives only the attempted-pairs skip
+            # rule (_mark_attempted_pair_result; "already searched with these inputs"). Whether the search
+            # reached its own stopping criterion is the minimizer's `search_converged`, tree.json's key.
             setattr(n, "converged", True)
             out_chain = n.optimized
             from mepd.engines.mean_force import apply_free_energy_profile

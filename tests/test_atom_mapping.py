@@ -510,6 +510,127 @@ def test_explore_puts_proton_shuttles_before_h_moved_through_carbon():
     assert any(ec.carbon_h_changes(m.as_order()) > ec.carbon_h_changes(tied[0].as_order()) for m in tied)
 
 
+def test_explore_searches_once_for_all_conformer_pairs_of_a_reaction(monkeypatch):
+    """Another conformer pair (same bonds, other coordinates) gets the first pair's routes without a new search."""
+    import mepd.atom_mapping as am
+
+    start, end = _scrambled("keto_enol_1water")
+    base = suggest_atom_mapping(start, end)
+    am._EXPLORED.clear()
+    first = am.explore_mechanisms(start, end, [base], max_new=10)
+    assert len(am._EXPLORED) == 1
+    moved = Structure(symbols=start.symbols, geometry=np.asarray(start.geometry) * 1.001, charge=start.charge,
+                      multiplicity=start.multiplicity)
+    monkeypatch.setattr(am, "_explore_routes", lambda *a, **k: pytest.fail("searched again"))
+    again = am.explore_mechanisms(moved, end, [base], max_new=10)
+    assert [(m.as_order(), m.cost, m.n_alternatives, m.explored) for m in again] == \
+        [(m.as_order(), m.cost, m.n_alternatives, m.explored) for m in first]
+    monkeypatch.undo()
+    am._EXPLORED.clear()   # and the memo holds what a fresh search gives
+    fresh = am.explore_mechanisms(start, end, [base], max_new=10)
+    assert [m.as_order() for m in fresh] == [m.as_order() for m in first]
+    assert len(am.explore_mechanisms(start, end, [base], max_new=3)) == 3   # other settings: their own search
+
+
+def test_explore_does_not_list_slapmappers_mechanism_again_through_the_other_methyl():
+    """Acetone's enolisation through its other methyl is SLAPMapper's own mechanism with symmetry-equivalent
+    atoms: it was listed (and searched) again as 'explored: <the same bonds>'. Pruned only with a molecule asked
+    for (--explore-molecule; as on develop otherwise)."""
+    from mepd.atom_mapping import (_EditCount, atoms_of_molecule, explore_mechanisms, mechanism_key,
+                                   suggest_mechanism_candidates)
+
+    start, end = _scrambled("keto_enol_1water")
+    base = suggest_atom_mapping(start, end)
+    own = mechanism_key(start, realign_end_to_start(base, end))
+    # few symmetry variants kept, as when the symmetry group is larger than the cap (acetone beside proline)
+    keys = list(suggest_mechanism_candidates(start, end, explore=10, max_variants_per_mechanism=2,
+                                             explore_molecule="CC(C)=O"))
+    assert keys[0] == own and f"explored: {own}" not in keys
+    ec = _EditCount(start, end)
+    explored = explore_mechanisms(start, end, [base], max_new=10, through=atoms_of_molecule(start, "CC(C)=O"))
+    assert len(explored) == 10 and not any(ec.relabels(base.as_order(), m.as_order()) for m in explored)
+
+
+def test_explore_molecule_keeps_slapmappers_mechanism_and_the_explored_ones_through_that_molecule():
+    from mepd.atom_mapping import _EditCount, atoms_of_molecule, explore_mechanisms, suggest_mechanism_candidates
+
+    start, end = _scrambled("keto_enol_1water")
+    water, acetone = atoms_of_molecule(start, "O"), atoms_of_molecule(start, "CC(C)=O")
+    assert len(water) == 3 and len(acetone) == 10 and not water & acetone
+    assert atoms_of_molecule(start, "CCO") == frozenset()
+    base = suggest_atom_mapping(start, end)
+    ec = _EditCount(start, end)
+    everything = explore_mechanisms(start, end, [base], max_new=1000, through=frozenset(range(len(start.symbols))))
+    through = explore_mechanisms(start, end, [base], max_new=4, through=water)
+    # the best-ranked of the mechanisms with a changed bond on the water, in the ranking's order
+    assert [m.as_order() for m in through] == \
+        [m.as_order() for m in everything if ec.changed_atoms(m.as_order()) & water][:4]
+    assert len(through) == 4 and len(everything) > len([m for m in everything if ec.changed_atoms(m.as_order()) & water])
+    plain = list(suggest_mechanism_candidates(start, end))
+    keys = list(suggest_mechanism_candidates(start, end, explore=4, explore_molecule="O"))
+    assert keys[:len(plain)] == plain and len(keys) > len(plain)        # SLAPMapper's own, water untouched, kept
+    assert all("H2O" in k for k in keys[len(plain):])
+    with pytest.raises(ValueError, match="no molecule of the start"):
+        suggest_mechanism_candidates(start, end, explore=4, explore_molecule="CCO")
+
+
+def test_explore_lists_a_mechanism_once_not_again_through_symmetry_equivalent_atoms():
+    """The water relay from acetone's other methyl is the water relay: one mechanism, listed once, and the
+    place the copy took goes to the next mechanism in the ranking."""
+    import mepd.atom_mapping as am
+
+    start, end = _scrambled("keto_enol_1water")
+    base = suggest_atom_mapping(start, end)
+    ec = am._EditCount(start, end)
+    am._EXPLORED.clear()
+    every_atom = frozenset(range(len(start.symbols)))      # (a molecule asked for: here any atom of the start)
+    explored = [tuple(m.as_order()) for m in am.explore_mechanisms(start, end, [base], max_new=10, through=every_atom)]
+    assert len(explored) == 10
+    assert not any(ec.same_mechanism(a, b) for k, b in enumerate(explored) for a in [base.as_order(), *explored[:k]])
+    assert all(ec.same_mechanism(a, a) for a in explored)
+    # every route found, ranked: the kept ones are its first 10 that repeat no earlier kept one
+    everything = [tuple(m.as_order()) for m in am.explore_mechanisms(start, end, [base], max_new=10_000,
+                                                                     through=every_atom)]
+    assert explored == everything[:10]
+    costs = [(int(ec.cost(o)), ec.carbon_h_changes(o)) for o in everything]
+    assert costs == sorted(costs)                                   # still in the ranking's order
+
+
+def test_without_a_molecule_asked_for_explore_lists_routes_as_on_develop():
+    """Without a molecule asked for, symmetry-equivalent routes are not pruned (as on develop, so that
+    `mepd discovery expand`, which explores 2 mechanisms, is unchanged): the best-ranked new routes by edit count."""
+    import mepd.atom_mapping as am
+
+    start, end = _scrambled("keto_enol_1water")
+    base = suggest_atom_mapping(start, end)
+    ec = am._EditCount(start, end)
+    am._EXPLORED.clear()
+    plain = [tuple(m.as_order()) for m in am.explore_mechanisms(start, end, [base], max_new=10)]
+    pruned = [tuple(m.as_order()) for m in am.explore_mechanisms(start, end, [base], max_new=10,
+                                                                 through=frozenset(range(len(start.symbols))))]
+    assert len(plain) == 10 and plain != pruned
+    assert any(ec.relabels(base.as_order(), o) or any(ec.same_mechanism(a, o) for a in plain[:k])
+               for k, o in enumerate(plain))
+
+
+def test_same_mechanism_sees_equivalent_atoms_of_the_end_too():
+    """HO-CH=CH-OH -> HO-CH2-CH=O: the H of either OH to the far carbon is one mechanism, also when the two H
+    of the new CH2 are numbered the other way round (a symmetry of the end, not of the start)."""
+    from mepd.atom_mapping import _EditCount
+
+    sym = ["C", "C", "O", "O", "H", "H", "H", "H"]
+    xyz = [[0, 0, 0], [2.5, 0, 0], [-1.3, 2.2, 0], [3.8, 2.2, 0], [5.5, 1.9, 0], [-1.0, -1.8, 0], [3.5, -1.8, 0], [-3.0, 1.9, 0]]
+    end = [[0, 0, 0], [2.6, 0.9, 0], [-1.3, 2.4, 0], [3.9, 2.9, 0], [-1.0, -1.2, 1.7], [-1.0, -1.2, -1.7], [3.5, -0.9, 0], [-3.0, 2.1, 0]]
+    start = Structure(symbols=sym, geometry=np.array(xyz, dtype=float), charge=0, multiplicity=1)
+    ec = _EditCount(start, Structure(symbols=sym, geometry=np.array(end, dtype=float), charge=0, multiplicity=1))
+    base, mirror, twisted = (0, 1, 2, 3, 4, 5, 6, 7), (1, 0, 3, 2, 7, 6, 5, 4), (1, 0, 3, 2, 7, 6, 4, 5)
+    if ec.cost(base) != 2:
+        pytest.skip("bond perception did not give the two graphs this test is about")
+    assert ec.relabels(base, mirror) and not ec.relabels(base, twisted)
+    assert ec.same_mechanism(base, mirror) and ec.same_mechanism(base, twisted)
+    assert not ec.same_mechanism(base, (0, 1, 2, 3, 7, 5, 6, 4))    # 4 bond changes: another mechanism
+
+
 def test_explore_finds_the_methyl_relay_through_ch3i():
     from mepd.atom_mapping import catalytic_participants, explore_mechanisms
 
@@ -540,3 +661,43 @@ def test_catalytic_participants_ignores_spectators_and_changed_reactants():
     direct = suggest_atom_mapping(start, end)
     # SLAPMapper's direct transfer leaves the water out of it: nothing catalytic
     assert catalytic_participants(start, realign_end_to_start(direct, end)) == []
+
+
+def test_snap_places_each_mechanism_once_per_pair_and_other_variants_ends_are_not_built(monkeypatch):
+    """Per conformer pair and mechanism, snap ran twice on the same aligned end (for the symmetry variants
+    and again for its picks), and every variant's reordered end was built though snap reads the first."""
+    import qcinf.algorithms.snap as snap_module
+
+    import mepd.atom_mapping as am
+    from mepd.atom_mapping_selection import select_per_mechanism, snap_choice
+    from mepd.inputs import RunInputs
+
+    start, end = _scrambled("keto_enol_1water")
+    run_inputs = RunInputs()
+    run_inputs.atom_mapping_inputs.explore_mechanisms = 3
+    run_inputs.atom_mapping_inputs.explore_molecule = "O"
+    calls, built = [], []
+    real_snap, real_realign, real_once = snap_module.snap_rmsd_align_assign, am.realign_end_to_start, am._once
+    monkeypatch.setattr(snap_module, "snap_rmsd_align_assign", lambda *a, **k: calls.append(1) or real_snap(*a, **k))
+    monkeypatch.setattr(am, "realign_end_to_start", lambda m, e: built.append(1) or real_realign(m, e))
+    am._PER_GEOMETRY.clear()
+    choices = select_per_mechanism(start, end, "snap", run_inputs)
+    groups = am.suggest_mechanism_candidates(start, end, explore=3, explore_molecule="O")
+    assert len(choices) == len(groups) >= 3
+    n_calls = len(calls)
+    monkeypatch.setattr(am, "_once", lambda what, structures, compute: compute())
+    select_per_mechanism(start, end, "snap", run_inputs)
+    assert len(calls) - n_calls == n_calls + len(am.SNAP_SETTINGS) * len(choices)   # the picks' second run
+    monkeypatch.setattr(am, "_once", real_once)
+    assert sum(len(v) for v in groups.values()) > 3 * len(built)
+    # the same choice as with every variant's end built and nothing remembered
+    from mepd.atom_mapping_selection import MappingCandidate
+
+    for choice in choices:
+        am._PER_GEOMETRY.clear()
+        cands = [MappingCandidate(label=f"{choice.key} #{n}", end_structure=real_realign(m, end), atom_map=m)
+                 for n, m in enumerate(groups[choice.key])]
+        score, best, _ = snap_choice(cands, start, run_inputs, use_path=False)
+        assert score == choice.score and best.atom_map.as_order() == choice.winner.atom_map.as_order()
+        assert np.array_equal(best.end_structure.geometry, choice.winner.end_structure.geometry)
+        assert choice.n_variants == len(cands)

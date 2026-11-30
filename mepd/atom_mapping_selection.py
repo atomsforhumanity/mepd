@@ -289,16 +289,21 @@ class MechanismChoice:
     winner: MappingCandidate  # this mechanism's best-scoring symmetry variant
     score: float
     n_variants: int
+    order: int = 0  # its place among the pair's mechanisms: SLAPMapper's first, then explored ones as ranked
 
 
 def _xtb_engine():
-    """GFN2-xTB from whatever xtb `mepd.programs` finds installed (no
-    download), to rank interpolations cheaply whatever the run's own level;
-    None if there is none."""
+    """GFN2-xTB to rank interpolations cheaply whatever the run's own level: axtb's, in this process, in xtb
+    6.7.1's conventions (the program's energies to ~1e-10 Eh, without its ~10 ms start per call: team30 measured
+    the program runs at 6.5 % of a scoreboard run's work); else whatever xtb `mepd.programs` finds installed (no
+    download); None if there is neither."""
     try:
+        from mepd.engines import axtb_backend
         from mepd.engines.gxtb import GXTBCalculator
         from mepd.programs import xtb_executable
 
+        if axtb_backend.version() is not None:
+            return GXTBCalculator(add_gxtb_flag=False, n_parallel=1, backend="axtb")
         exe = xtb_executable(download=False)
         return GXTBCalculator(executable=exe, add_gxtb_flag=False, n_parallel=1) if exe else None
     except Exception:
@@ -595,21 +600,26 @@ def select_per_mechanism(
 
     if not HAS_SLAPMAPPER or len(start_structure.symbols) != len(end_structure.symbols):
         return []
+    ami = getattr(run_inputs, "atom_mapping_inputs", None)
     groups = suggest_mechanism_candidates(
         start_structure, end_structure, max_variants_per_mechanism=max_variants_per_mechanism,
-        explore=int(getattr(getattr(run_inputs, "atom_mapping_inputs", None), "explore_mechanisms", 0) or 0),
+        explore=int(getattr(ami, "explore_mechanisms", 0) or 0),
+        **({"explore_molecule": ami.explore_molecule} if getattr(ami, "explore_molecule", None) else {}),
     )
     if not groups:
         return []
 
     identity_order = tuple(range(len(end_structure.symbols)))
+    # snap reads a mechanism's first variant only (the others only if snap cannot be used): their reordered
+    # ends, up to 200 per mechanism and pair, are built when asked for.
+    by_snap = metric in ("snap", "snap-gi-xtb")
     by_key: dict[str, list[MappingCandidate]] = {}
     for key, atom_maps in groups.items():
         by_key[key] = [
             MappingCandidate(
                 label=f"{key} #{n}",
                 end_structure=end_structure if tuple(m.as_order()) == identity_order
-                else realign_end_to_start(m, end_structure),
+                else None if by_snap and n else realign_end_to_start(m, end_structure),
                 atom_map=None if tuple(m.as_order()) == identity_order else m,
             )
             for n, m in enumerate(atom_maps)
@@ -622,16 +632,21 @@ def select_per_mechanism(
         )
 
     choices = []
-    for key, cands in by_key.items():
+    for order, (key, cands) in enumerate(by_key.items()):
         if only_keys is not None and key not in only_keys:
             continue
-        if metric in ("snap", "snap-gi-xtb"):
-            score, best, _ = snap_choice(cands, start_structure, run_inputs, use_path=metric == "snap-gi-xtb")
-            choices.append(MechanismChoice(key=key, winner=best, score=score, n_variants=len(cands)))
+        if by_snap:
+            picks = _distinct(_snap_picks(cands[0], start_structure))
+            if not picks:
+                for c in cands:
+                    if c.end_structure is None:
+                        c.end_structure = realign_end_to_start(c.atom_map, end_structure)
+            score, best, _ = _rank_picks(picks, cands, start_structure, run_inputs, metric == "snap-gi-xtb")[:3]
+            choices.append(MechanismChoice(key=key, winner=best, score=score, n_variants=len(cands), order=order))
             continue
         pool = lowest_rmsd_variants(cands, start_structure, run_inputs) if metric == "rmsd-geodesic" else cands
         scored = [(score_candidate(c, metric, start_structure, run_inputs)[0], c) for c in pool]
         score, best = min(scored, key=lambda sc: sc[0])
-        choices.append(MechanismChoice(key=key, winner=best, score=score, n_variants=len(cands)))
+        choices.append(MechanismChoice(key=key, winner=best, score=score, n_variants=len(cands), order=order))
     choices.sort(key=lambda ch: ch.score)
     return choices

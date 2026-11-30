@@ -90,13 +90,14 @@ export function CanvasHeader() {
   const runs = useStore((s) => Object.values(s.jobs).some((j) => j.op === 'nanoreactor'));
   if (!WITH_VIEWS.includes(view.tab)) return null;
   const at = view.tab === 'graph' ? 'explore' : view.tab !== 'analyze' ? null
-    : ['kinetics', 'landscape'].includes(analyzeView) ? analyzeView : 'reactions';
+    : ['kinetics', 'landscape', 'addmol'].includes(analyzeView) ? analyzeView : 'reactions';
   const go = (k) => {
     if (k === 'explore') openTab('graph');
     else set({ analyze: { ...(state.analyze || {}), compose: false, view: k }, view: { tab: 'analyze', jobId: null } });
   };
   // Reactions also for anyone with Nanoreactor runs: their one list of what the runs found lives there.
-  const views = [['explore', 'Explore'], ...(map.tab('analyze') ? [['reactions', 'Reactions'], ['kinetics', 'Kinetics'], ['landscape', 'Landscape']]
+  const views = [['explore', 'Explore'], ...(map.tab('analyze') ? [['reactions', 'Reactions'], ['kinetics', 'Kinetics'], ['landscape', 'Landscape'],
+    ...(state.demo ? [] : [['addmol', html`<span class="tab-long">Add a molecule</span><span class="tab-short">+ Mol.</span>`]])]   // (its test is not offered in the demo)
     : runs ? [['reactions', 'Reactions']] : [])];
   return html`<nav class="canvas-tabs" aria-label="Views">
     ${views.map(([k, l]) => html`<button class=${cls(at === k && 'on')} onClick=${() => go(k)}>${l}</button>`)}

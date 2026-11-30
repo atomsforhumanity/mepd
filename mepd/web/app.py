@@ -22,7 +22,7 @@ from concurrent.futures.process import BrokenProcessPool
 from contextlib import asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
@@ -224,6 +224,29 @@ class VariantIn(BaseModel):
     name: str = ""
 
 
+class AddmolQueryIn(BaseModel):
+    target: str                         # a structure id
+    together: bool = True               # count its stereoisomers as one
+    initial: dict[str, Annotated[float, Field(ge=0, allow_inf_nan=False)]]   # structure id -> M
+    source: str = "auto"                # "workspace": the workspace's network even where it is one exploration
+    held: list[str] = []
+    temperature: float = Field(298.15, gt=0)
+    time_s: float = Field(86400.0, gt=0)
+    free_energy: bool = True
+
+
+class AddmolTestIn(BaseModel):
+    text: str = ""                      # SMILES lines, a candidates file (JSON) or an xyz file
+    filename: str = ""
+    amount: Optional[float] = Field(None, gt=0)   # mol/L of every candidate that gives none
+    steps: Optional[int] = Field(None, ge=0)      # quick estimates for the first N steps of the order of work only
+    verify: Optional[int] = Field(None, ge=0)     # verify the first N only (0: none)
+    scan: int = Field(25, ge=0, le=200)           # at most N reactions scanned for the molecule taking part
+    scan_side_reactions: bool = False             # also scan the reactions that could divert material (--scan-side-reactions)
+    workers: int = Field(4, ge=1, le=64)          # CPUs for the whole test (--cores), as for other long jobs
+    dry_run: bool = False               # read the candidates and say what would be tested
+
+
 class ProposeIn(BaseModel):
     reactants: list[str]
     n_break: int = Field(2, ge=0, le=3)
@@ -419,6 +442,11 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
                     bus.publish("workspace", manager.ws.snapshot(), key=str(manager.ws.root))
             if job["op"] == "graph-enumeration" and job["status"] == "done":
                 if await run_in_threadpool(adopt_expansion_steps, manager, job):
+                    bus.publish("workspace", manager.ws.snapshot(), key=str(manager.ws.root))
+            if job["op"] == "addmol-test":
+                from mepd.web import addpage
+
+                if await run_in_threadpool(addpage.after_job, manager, job):
                     bus.publish("workspace", manager.ws.snapshot(), key=str(manager.ws.root))
             if job["op"] == "design-tsopt":
                 try:
@@ -2681,6 +2709,92 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
         publish_ws()
         return {"ok": True}
 
+    # ------------------------------------------------------ add a molecule
+    # (mepd.web.addpage over mepd.web.added and `mepd addmol test`; docs/add-molecule.md)
+    @app.get("/api/addmol")
+    def addmol_queries():
+        from mepd.web import addpage
+
+        return {"queries": addpage.queries(W())}
+
+    @app.post("/api/addmol/query")
+    async def addmol_query(body: AddmolQueryIn):
+        """What limits a target at these conditions (the query file, kept in the workspace)."""
+        from mepd.web import addpage
+
+        if demo is not None:            # (Add a molecule is not offered in the demo: its test is not, so neither is this)
+            demo.check_op("addmol-test", {})
+        try:
+            qid = await run_in_threadpool(
+                addpage.make_query, W(), dict(J().jobs), target=body.target, initial=body.initial, held=body.held,
+                temperature=body.temperature, time_s=body.time_s, free_energy=body.free_energy,
+                together=body.together, source=body.source)
+        except RuntimeError as exc:
+            raise WorkspaceError(str(exc)) from None
+        return addpage.view(J(), qid)
+
+    @app.get("/api/addmol/{qid}")
+    def addmol_view(qid: str):
+        from mepd.web import addpage
+
+        return addpage.view(J(), qid)
+
+    @app.get("/api/addmol/{qid}/query.json")
+    def addmol_query_file(qid: str):
+        from mepd.web import addpage
+
+        fp = addpage.folder(W(), qid) / "query.json"
+        if not fp.exists():
+            raise HTTPException(404, f"unknown query {qid!r}")
+        return FileResponse(fp, media_type="application/json", filename=f"mepd-addmol-query-{qid}.json")
+
+    @app.post("/api/addmol/{qid}/test")
+    async def addmol_test(qid: str, body: AddmolTestIn):
+        """Candidates in (typed, pasted or a file's text); one calculation tests them all, cheapest layer first."""
+        from mepd.web import addpage
+
+        if demo is not None:            # (before anything is parsed)
+            demo.check_text(body.text)
+            demo.check_op("addmol-test", {})
+            demo.check_capacity(J().list())
+        cands = await run_in_threadpool(addpage.parse_candidates, body.text, body.amount, body.filename)
+        if body.dry_run:
+            return {"candidates": [{k: v for k, v in c.items() if k not in ("coordinates", "atoms", "pose", "estimates")}
+                                   for c in cands]}
+        job = addpage.start(J(), qid, cands, steps=body.steps, verify=body.verify, scan=body.scan,
+                             side=body.scan_side_reactions, workers=body.workers)
+        return {"job": job["id"], "candidates": len(cands)}
+
+    @app.get("/api/addmol/{qid}/results/{name}")
+    async def addmol_detail(qid: str, name: str, t: Optional[float] = None):
+        """One candidate's result; `t` (seconds into its test): as it stood then (a replay of a finished test)."""
+        from mepd.web import addpage
+
+        return await run_in_threadpool(addpage.detail, J(), qid, name, t)
+
+    @app.delete("/api/addmol/{qid}/results/{name}")
+    def addmol_remove(qid: str, name: str):
+        from mepd.web import addpage
+
+        addpage.remove(J(), qid, name)
+        return {"ok": True}
+
+    @app.get("/api/addmol/{qid}/geometry")
+    def addmol_geometry(qid: str, step: str, result: Optional[str] = None, through: Optional[str] = None):
+        """A step's two ends and TS as xyz frames, with a candidate beside them where its layer kept that."""
+        from mepd.web import addpage
+
+        return addpage.geometry(W(), qid, step, result, through)
+
+    @app.post("/api/addmol/{qid}/results/{name}/keep")
+    async def addmol_keep(qid: str, name: str):
+        """The candidate as a variant of the network: Explore's Network picker lists it, the map marks it."""
+        from mepd.web import addpage
+
+        rec = await run_in_threadpool(addpage.keep, W(), qid, name)
+        publish_ws()
+        return {"variant": rec["id"], "name": rec["name"]}
+
     @app.post("/api/reactions/propose")
     async def reactions_propose(body: ProposeIn):
         """What these species could become together (bond rules on their complex)."""
@@ -3068,8 +3182,9 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
     def mixture_network(jid: str):
         """A reacting mixture as it stands (`discovery mixture` rewrites mixture.json after each merge): its
         molecules with their concentrations, its reactions with barriers and extents, the seeds' progress,
-        and everyday names where molecules have them."""
-        from mepd.web.live_network import names_of
+        and everyday names where molecules have them. Before the first merge: the seeds started so far, and
+        the feed and conditions from the job's command (`feed`, `settings`)."""
+        from mepd.web.live_network import _formula_of, drawable, isomer_labels, mixture_feed, names_of
 
         job = J().jobs.get(jid)
         if job is None:
@@ -3080,7 +3195,9 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
             data = json.loads((out / "mixture.json").read_text())
         except (OSError, ValueError):
             pass
-        seeds = []
+        seeds, feed = [], None
+        if data is None:
+            feed = mixture_feed(J().job_dir(jid), job)
         if data is None and (out / "seeds").is_dir():   # before the first merge: the seeds started so far
             for d in sorted((out / "seeds").iterdir()):
                 if d.is_dir():
@@ -3102,16 +3219,25 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
                     rx.append(kept[key])
             data["channels"] = len(data.get("reactions") or [])
             data["reactions"] = rx
-            # the feed by the names its structures have in the workspace, not the snapshot file the run was given
-            targets = (job.get("targets") or {}).get("structures") or []
-            for i, f in enumerate(data.get("feed") or []):
-                if i < len(targets) and (f.get("name") or "").endswith(".xyz"):
-                    try:
-                        f["name"] = W().structure(targets[i]).get("name") or f["molecule"]
-                    except Exception:   # noqa: BLE001 -- a structure deleted since: its SMILES then
-                        f["name"] = f["molecule"]
-        smiles = {m["molecule"]: m["molecule"].split("|")[0] for m in (data or {}).get("molecules") or []}
-        return {"mixture": data, "seeds": seeds, "status": job.get("status"), "names": names_of(smiles)}
+        # the feed by the names its structures have in the workspace, not the snapshot file the run was given
+        targets = (job.get("targets") or {}).get("structures") or []
+        for i, f in enumerate((data or {}).get("feed") or feed or []):
+            if i < len(targets) and (f.get("name") or "").endswith(".xyz"):
+                try:
+                    f["name"] = W().structure(targets[i]).get("name") or f["molecule"]
+                except Exception:   # noqa: BLE001 -- a structure deleted since: its SMILES then
+                    f["name"] = f["molecule"]
+        smiles = {m["molecule"]: m["molecule"].split("|")[0] for m in (data or {}).get("molecules") or feed or []}
+        params = job.get("params") or {}
+        before = {"feed": feed, "settings": {"temperature_K": params.get("temperature"), "time_s": params.get("time_s"),
+                                             "standard_state": params.get("standard_state")}} if data is None else {}
+        names = names_of(smiles)
+        # molecules without an everyday name: their formula, and what tells apart those that share one
+        plain = {m: s for m, s in smiles.items() if m not in names and drawable(s)}
+        told = isomer_labels(sorted(set(plain.values())))
+        labels = {m: {"formula": _formula_of(s), **({"label": told[s][0], "tell": told[s][1]} if told.get(s, (0, 0))[1] else {})}
+                  for m, s in plain.items()}
+        return {"mixture": data, "seeds": seeds, "status": job.get("status"), "names": names, "labels": labels, **before}
 
     @app.get("/api/jobs/{jid}/network-timeline")
     def network_timeline(jid: str, since: Optional[int] = None):

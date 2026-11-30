@@ -358,11 +358,30 @@ def _symmetry_colors(structure: Structure) -> list:
     return [f"{x}{r}" for x, r in zip(structure.symbols, ranks)]
 
 
+_PER_GEOMETRY: dict = {}
+
+
+def _once(what: str, structures: tuple, compute):
+    """`compute()`, kept per process for these exact structures (symbols and coordinates): a conformer pair's
+    mapping asks for the start's bonds, symmetry colours and automorphisms, and for snap's placement of one
+    aligned end, once per mechanism or more, and the answer depends on nothing else."""
+    key = (what, *((tuple(x.symbols), np.asarray(x.geometry, dtype=float).tobytes(), x.charge) for x in structures))
+    if key not in _PER_GEOMETRY:
+        if len(_PER_GEOMETRY) >= 256:
+            _PER_GEOMETRY.clear()
+        _PER_GEOMETRY[key] = compute()
+    return _PER_GEOMETRY[key]
+
+
 def _automorphism_generators(structure: Structure) -> list[list[int]]:
     """Generators (nauty) of the bond graph's automorphism group, keeping
     every bond and every atom's `_symmetry_colors`: g[i] is where atom i
     goes. The graph is the one SLAPMapper sees (`structure_to_molecule`).
     [] if there is no symmetry or nauty can't be used."""
+    return _once("automorphism generators", (structure,), lambda: _automorphism_generators_of(structure))
+
+
+def _automorphism_generators_of(structure: Structure) -> list[list[int]]:
     n = len(structure.symbols)
     try:
         import pynauty
@@ -409,21 +428,28 @@ def _snap_variants(atom_map: "AtomMapping", start_structure: Structure, end_stru
     try:
         from qcinf.algorithms.snap import snap_rmsd_align_assign
 
-        conn = [(int(u), int(v), 1.0) for u, v in structure_to_molecule(start_structure).edges()]
-        colors = _symmetry_colors(start_structure)
+        conn, colors = _once("bonds and colours", (start_structure,), lambda: (
+            [(int(u), int(v), 1.0) for u, v in structure_to_molecule(start_structure).edges()],
+            _symmetry_colors(start_structure)))
         aligned = realign_end_to_start(atom_map, end_structure)
     except Exception:
         return []
-    out = []
-    for settings in SNAP_SETTINGS:
-        try:
-            _, _, p = snap_rmsd_align_assign(start_structure, aligned, a_connectivity=conn, b_connectivity=conn,
-                                             a_coloring=colors, b_coloring=colors, **settings)
-        except Exception:
-            continue
-        out.append(AtomMapping(mapping={i: atom_map.mapping[int(p[i])] for i in range(len(p))},
-                               cost=atom_map.cost, n_alternatives=atom_map.n_alternatives))
-    return out
+
+    def snap():
+        found = []
+        for settings in SNAP_SETTINGS:
+            try:
+                _, _, p = snap_rmsd_align_assign(start_structure, aligned, a_connectivity=conn, b_connectivity=conn,
+                                                 a_coloring=colors, b_coloring=colors, **settings)
+            except Exception:
+                continue
+            found.append([int(x) for x in p])
+        return found
+
+    # the same aligned end is asked for twice per mechanism: for its symmetry variants and for snap's picks
+    return [AtomMapping(mapping={i: atom_map.mapping[p[i]] for i in range(len(p))},
+                        cost=atom_map.cost, n_alternatives=atom_map.n_alternatives)
+            for p in _once("snap", (start_structure, aligned), snap)]
 
 
 def expand_mapping_fully(
@@ -508,7 +534,7 @@ def mechanism_key(start_structure: Structure, aligned_end_structure: Structure) 
 
 def suggest_mechanism_candidates(
     struct_start: Structure, struct_end: Structure, *, binary: bool = True,
-    max_variants_per_mechanism: int = 200, explore: int = 0,
+    max_variants_per_mechanism: int = 200, explore: int = 0, explore_molecule: Optional[str] = None,
 ) -> dict[str, list["AtomMapping"]]:
     """SLAPMapper's equal-minimal-cost mappings, grouped by the mechanism
     they imply (`mechanism_key`), each fully expanded into its symmetry
@@ -524,7 +550,9 @@ def suggest_mechanism_candidates(
     minimal-edit ones (`explore_mechanisms`: relays and exchanges through
     other molecules), each expanded into its symmetry variants the same way.
     Their keys start with "explored:", and name any molecule that takes
-    part but is regenerated ("[catalytic: H2O]").
+    part but is regenerated ("[catalytic: H2O]"). `explore_molecule` (a
+    SMILES): only explored mechanisms in which that molecule of the start
+    takes part (a bond that breaks or forms has one of its atoms).
 
     Returns {} when `suggest_atom_mapping_candidates` would return []."""
     _require_slapmapper()
@@ -568,7 +596,11 @@ def suggest_mechanism_candidates(
     keys = _route_keys(struct_start, struct_end, [b for b, _ in routes])
     out = dict(zip(keys, (v for _, v in routes)))
     if explore > 0 and routes:
-        for base in explore_mechanisms(struct_start, struct_end, [b for b, _ in routes], max_new=explore):
+        through = atoms_of_molecule(struct_start, explore_molecule) if explore_molecule else frozenset()
+        if explore_molecule and not through:
+            raise ValueError(f"no molecule of the start is {explore_molecule}")
+        for base in explore_mechanisms(struct_start, struct_end, [b for b, _ in routes], max_new=explore,
+                                       through=through):
             aligned = realign_end_to_start(base, struct_end)
             key = f"explored: {mechanism_key(struct_start, aligned)}"
             cats = catalytic_participants(struct_start, aligned)
@@ -600,6 +632,7 @@ class _EditCount:
         self.adj0 = {i: {int(k) for k in g0.neighbors(i)} for i in range(self.n)}
         self.adj1 = {j: {int(k) for k in g1.neighbors(j)} for j in range(self.n)}
         # terminal neighbours by element: what a group swap carries along
+        self._layers: dict = {}
         self.terminal = {i: {} for i in range(self.n)}
         for i in range(self.n):
             for k in sorted(self.adj0[i]):
@@ -666,6 +699,45 @@ class _EditCount:
                         if b > j and inv[b] not in self.adj0[inv[j]])
         return tuple(broken), tuple(formed)
 
+    def changed_atoms(self, order) -> set:
+        """The atoms of the bonds broken and formed."""
+        inv = {int(v): a for a, v in enumerate(order)}
+        return ({a for i in range(self.n) for k in self.adj0[i] if order[k] not in self.adj1[order[i]] for a in (i, k)}
+                | {a for j in range(self.n) for b in self.adj1[j] if inv[b] not in self.adj0[inv[j]]
+                   for a in (inv[j], inv[b])})
+
+    def relabels(self, base, order) -> bool:
+        """Whether `order` is `base` with the start's atoms renamed by a symmetry of the start's bond graph
+        (the other methyl of an acetone, say): the same mechanism through equivalent atoms, which the
+        caller's symmetry variants of `base` already cover (`expand_mapping_fully`, snap's picks)."""
+        inv = {int(v): a for a, v in enumerate(base)}
+        sigma = [inv[int(v)] for v in order]
+        return all(sigma[k] in self.adj0[sigma[i]] for i in range(self.n) for k in self.adj0[i])
+
+    def same_mechanism(self, a, b) -> bool:
+        """Whether mappings `a` and `b` are one mechanism through symmetry-equivalent atoms: some renaming of
+        the start's atoms that keeps its elements and bonds turns the bonds `a` gives the end into those `b`
+        gives it. Covers `relabels` (a symmetry of the start alone) and equivalent atoms of the end as well
+        (which of a new CH2's two H came from where)."""
+        import networkx as nx
+
+        def layers(order):
+            if order not in self._layers:
+                g = nx.Graph()
+                g.add_nodes_from((i, {"el": self.sym[i]}) for i in range(self.n))
+                inv = {int(v): i for i, v in enumerate(order)}
+                after = {(min(inv[j], inv[k]), max(inv[j], inv[k])) for j in range(self.n) for k in self.adj1[j]}
+                before = {(i, k) for i in range(self.n) for k in self.adj0[i] if i < k}
+                g.add_edges_from((i, k, {"kind": (pair in before, pair in after)})
+                                 for pair in before | after for i, k in [pair])
+                self._layers[order] = (g, nx.weisfeiler_lehman_graph_hash(g, node_attr="el", edge_attr="kind"))
+            return self._layers[order]
+
+        a, b = tuple(int(v) for v in a), tuple(int(v) for v in b)
+        (ga, ha), (gb, hb) = layers(a), layers(b)
+        return ha == hb and nx.is_isomorphic(ga, gb, node_match=lambda x, y: x["el"] == y["el"],
+                                             edge_match=lambda x, y: x["kind"] == y["kind"])
+
     def group_swaps(self, order):
         """Two same-element atoms swapped together with their same-element
         terminal neighbours (a CH3's three H, not its halide): one move for
@@ -689,7 +761,7 @@ class _EditCount:
 
 def explore_mechanisms(
     struct_start: Structure, struct_end: Structure, bases: list["AtomMapping"], *,
-    max_new: int = 20, rounds: int = 5, step: int = 2, per_round: int = 400,
+    max_new: int = 20, rounds: int = 5, step: int = 2, per_round: int = 400, through: frozenset = frozenset(),
 ) -> list["AtomMapping"]:
     """Mechanisms beyond SLAPMapper's minimal-edit ones, for an unbiased look
     at routes that involve more atoms -- a proton or methyl relayed through
@@ -709,10 +781,33 @@ def explore_mechanisms(
     O, S, P or a halogen), fewest first: a proton shuttled between
     heteroatoms (a catalyst's N-H or O-H) before an H handed on through a
     C-H bond, which the edit count alone can't tell apart. Which of them
-    are actually low in energy is for the caller's scoring to decide."""
+    are actually low in energy is for the caller's scoring to decide.
+    `through` (atom indices of the start): only routes in which a bond that
+    breaks or forms has one of these atoms, the `max_new` best of those."""
     if not bases or max_new <= 0:
         return []
     ec = _EditCount(struct_start, struct_end)
+    # The search reads the two bond graphs and the bases only, so every conformer pair of one reaction
+    # asks the same question: answered once per process (1.2 s of a 34-atom pair's 1.8 s of mapping).
+    memo = (tuple(ec.sym), tuple(sorted((i, tuple(sorted(a))) for i, a in ec.adj0.items())),
+            tuple(sorted((i, tuple(sorted(a))) for i, a in ec.adj1.items())),
+            tuple(tuple(int(v) for v in b.as_order()) for b in bases), max_new, rounds, step, per_round,
+            tuple(sorted(through)))
+    if memo not in _EXPLORED:
+        if len(_EXPLORED) >= 64:
+            _EXPLORED.clear()
+        _EXPLORED[memo] = _explore_routes(ec, bases, max_new, rounds, step, per_round, through)
+    ranked, n_routes = _EXPLORED[memo]
+    return [AtomMapping(mapping=dict(enumerate(o)), cost=float(c), n_alternatives=n_routes, explored=True)
+            for c, o in ranked]
+
+
+_EXPLORED: dict = {}
+
+
+def _explore_routes(ec: "_EditCount", bases: list, max_new: int, rounds: int, step: int, per_round: int,
+                    through: frozenset = frozenset()) -> tuple:
+    """`explore_mechanisms`' search: ([(edit count, order)], number of new routes found)."""
     pairs = [(i, j) for i in range(ec.n) for j in range(i + 1, ec.n) if ec.sym[i] == ec.sym[j]]
     seen = {}
     frontier = []
@@ -747,15 +842,35 @@ def explore_mechanisms(
         if not frontier:
             break
 
-    known = {ec.route(tuple(int(v) for v in b.as_order())) for b in bases}
+    base_orders = [tuple(int(v) for v in b.as_order()) for b in bases]
+    known = {ec.route(o) for o in base_orders}
     best: dict[tuple, tuple[int, tuple]] = {}
+    if not through:
+        # (as on develop: no molecule asked for, no other filter and no symmetry pruning)
+        for order, c in seen.items():
+            key = ec.route(order)
+            if key not in known and (key not in best or c < best[key][0]):
+                best[key] = (c, order)
+        ranked = sorted(best.values(), key=lambda t: (t[0], ec.carbon_h_changes(t[1]), t[1]))[:max_new]
+        return ranked, len(best)
     for order, c in seen.items():
         key = ec.route(order)
-        if key not in known and (key not in best or c < best[key][0]):
+        if key in known or any(ec.relabels(o, order) for o in base_orders):
+            continue   # a base, or one written with other, symmetry-equivalent atoms: not a new mechanism
+        if not ec.changed_atoms(order) & through:
+            continue
+        if key not in best or c < best[key][0]:
             best[key] = (c, order)
-    ranked = sorted(best.values(), key=lambda t: (t[0], ec.carbon_h_changes(t[1]), t[1]))[:max_new]
-    return [AtomMapping(mapping=dict(enumerate(o)), cost=float(c), n_alternatives=len(best), explored=True)
-            for c, o in ranked]
+    # In ranked order, leaving out a route that is an earlier one through symmetry-equivalent atoms (a relay
+    # from acetone's other methyl): one mechanism, which the first one's symmetry variants and snap's picks
+    # cover; its place goes to the next in the ranking.
+    ranked: list = []
+    for c, order in sorted(best.values(), key=lambda t: (t[0], ec.carbon_h_changes(t[1]), t[1])):
+        if len(ranked) == max_new:
+            break
+        if not any(ec.same_mechanism(kept, order) for kept in [*base_orders, *(o for _, o in ranked)]):
+            ranked.append((c, order))
+    return ranked, len(best)
 
 
 def catalytic_participants(struct_start: Structure, aligned_end_structure: Structure) -> list[str]:
@@ -766,6 +881,48 @@ def catalytic_participants(struct_start: Structure, aligned_end_structure: Struc
     passes a proton on and takes another, or a CH3I hands over its methyl
     and gains one. Formulas, e.g. ['H2O', 'C5H9NO2']: a catalyst, or solvent
     acting as one."""
+    sym = [str(s) for s in struct_start.symbols]
+    out = []
+    for mol in molecules_taking_part(struct_start, aligned_end_structure):
+        if mol["returned"]:
+            counts = {}
+            for i in mol["atoms"]:
+                counts[sym[i]] = counts.get(sym[i], 0) + 1
+            order = sorted(counts, key=lambda e: (e != "C", e != "H", e))
+            out.append("".join(f"{e}{counts[e] if counts[e] > 1 else ''}" for e in order))
+    return sorted(out)
+
+
+def atoms_of_molecule(structure: Structure, smiles: str) -> frozenset:
+    """The atom indices of every molecule of `structure` whose bond graph (elements included, hydrogens
+    too; no bond orders, charges or stereochemistry) is that of `smiles`. Empty if there is none."""
+    import networkx as nx
+
+    def labelled(g):
+        return nx.Graph([(u, v) for u, v in g.edges()]), {i: d.get("element") for i, d in g.nodes(data=True)}
+
+    want, want_el = labelled(Molecule.from_smiles(smiles))
+    want.add_nodes_from(want_el)
+    nx.set_node_attributes(want, want_el, "el")
+    mol = structure_to_molecule(structure)
+    sym = [str(x) for x in structure.symbols]
+    atoms: set = set()
+    for comp in nx.connected_components(mol):
+        if len(comp) != want.number_of_nodes():
+            continue
+        h = nx.Graph(mol.subgraph(comp).edges())
+        h.add_nodes_from(comp)
+        nx.set_node_attributes(h, {i: sym[i] for i in comp}, "el")
+        if nx.is_isomorphic(h, want, node_match=lambda a, b: a["el"] == b["el"]):
+            atoms |= {int(i) for i in comp}
+    return frozenset(atoms)
+
+
+def molecules_taking_part(struct_start: Structure, aligned_end_structure: Structure) -> list[dict]:
+    """The molecules of the start with an atom in a bond that breaks or forms on the way to
+    `aligned_end_structure` (same atom order), each as {"atoms": its atom indices, "smiles": its SMILES
+    (from the bond graph: no stereochemistry), "returned": whether the end holds a molecule with the same
+    bond graph (elements included) and at least one of its atoms (`catalytic_participants`' test)}."""
     import networkx as nx
 
     g0 = structure_to_molecule(struct_start)
@@ -775,22 +932,22 @@ def catalytic_participants(struct_start: Structure, aligned_end_structure: Struc
     nx.set_node_attributes(g1, {i: sym[i] for i in g1.nodes}, "el")
     ends = [set(c) for c in nx.connected_components(g1)]
     out = []
-    for comp in nx.connected_components(g0):
+    for comp in sorted(nx.connected_components(g0), key=min):
         comp = set(comp)
         touched = any(g0.has_edge(i, k) != g1.has_edge(i, k)
                       for i in comp for k in set(g0.neighbors(i)) | set(g1.neighbors(i)))
         if not touched:
             continue
         h0 = g0.subgraph(comp)
-        if any(e & comp and len(e) == len(comp)
-               and nx.is_isomorphic(h0, g1.subgraph(e), node_match=lambda a, b: a["el"] == b["el"])
-               for e in ends):
-            counts = {}
-            for i in comp:
-                counts[sym[i]] = counts.get(sym[i], 0) + 1
-            order = sorted(counts, key=lambda e: (e != "C", e != "H", e))
-            out.append("".join(f"{e}{counts[e] if counts[e] > 1 else ''}" for e in order))
-    return sorted(out)
+        try:
+            smiles = h0.copy().force_smiles()
+        except Exception:
+            smiles = ""
+        out.append({"atoms": sorted(int(i) for i in comp), "smiles": smiles,
+                    "returned": any(e & comp and len(e) == len(comp)
+                                    and nx.is_isomorphic(h0, g1.subgraph(e), node_match=lambda a, b: a["el"] == b["el"])
+                                    for e in ends)})
+    return out
 
 
 def _route_keys(struct_start: Structure, struct_end: Structure, bases: list["AtomMapping"]) -> list[str]:
