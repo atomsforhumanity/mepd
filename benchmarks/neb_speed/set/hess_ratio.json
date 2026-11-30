@@ -1,0 +1,348 @@
+{
+ "what": [
+  "Gradient equivalents of one Hessian, per benchmark molecule: median wall time of one axtb analytic",
+  "Hessian over median wall time of one gradient, both at the benchmark level, 1 thread, at the reactant",
+  "and the product (fresh geometries: small random displacements, Hessian cache cleared). The score adds",
+  "hessians x ratio to the gradient count (score.py); finite-difference Hessians are already gradients."
+ ],
+ "host": "melodi",
+ "cpu": "",
+ "level": {
+  "engine": "gxtb",
+  "backend": "axtb",
+  "axtb_conventions": "gxtb",
+  "n_threads": 1,
+  "n_parallel": 1
+ },
+ "epoch": {
+  "epoch": "3825a00839/axtb-0.1.0/gxtb",
+  "mepd_commit": "3825a00839225f290f117e4f6adfa4d1d27653fa",
+  "mepd_diff_sha": null,
+  "mepd_file": "/home/user/astera/data/worktrees/team42-bench/mepd/__init__.py",
+  "axtb_version": "0.1.0",
+  "level": {
+   "engine": "gxtb",
+   "backend": "axtb",
+   "axtb_conventions": "gxtb",
+   "n_threads": 1,
+   "n_parallel": 1
+  },
+  "gsm_binary": "/home/user/.local/opt/gsm/bin/gsm",
+  "gsm_sha256": "28a376fb8a88bad6",
+  "image": null
+ },
+ "ratios": {
+  "bs00_c2no2": {
+   "natoms": 9,
+   "grad_s": 0.002483739983290434,
+   "hess_s": 0.052885064389556646,
+   "ratio": 21.29251239877978,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs01_c5ht": {
+   "natoms": 13,
+   "grad_s": 0.0036870415788143873,
+   "hess_s": 0.09854360949248075,
+   "ratio": 26.72701334823803,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs02_hcn": {
+   "natoms": 3,
+   "grad_s": 0.0005157644627615809,
+   "hess_s": 0.005647880956530571,
+   "ratio": 10.950504279201144,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs03_cope": {
+   "natoms": 16,
+   "grad_s": 0.005110488040372729,
+   "hess_s": 0.1558127774624154,
+   "ratio": 30.488825378613218,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs04_cpht": {
+   "natoms": 11,
+   "grad_s": 0.0029733050614595413,
+   "hess_s": 0.07322736701462418,
+   "ratio": 24.628272410997813,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs05_cycbut": {
+   "natoms": 10,
+   "grad_s": 0.0023838335182517767,
+   "hess_s": 0.05563899141270667,
+   "ratio": 23.340133019654175,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs06_dacp2": {
+   "natoms": 22,
+   "grad_s": 0.010419339523650706,
+   "hess_s": 0.39556443004403263,
+   "ratio": 37.96444382546002,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs07_dacp_eth": {
+   "natoms": 17,
+   "grad_s": 0.0060771884163841605,
+   "hess_s": 0.19143823045305908,
+   "ratio": 31.501118171182533,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs08_dfcp": {
+   "natoms": 9,
+   "grad_s": 0.0024371494073420763,
+   "hess_s": 0.051497861510142684,
+   "ratio": 21.13036704069185,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs09_ene": {
+   "natoms": 15,
+   "grad_s": 0.004329554154537618,
+   "hess_s": 0.12465333088766783,
+   "ratio": 28.791262665469624,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs10_grignard": {
+   "natoms": 37,
+   "grad_s": 0.04184380895458162,
+   "hess_s": 2.7050344579620287,
+   "ratio": 64.64599006505705,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs11_h2co": {
+   "natoms": 4,
+   "grad_s": 0.0006948559312149882,
+   "hess_s": 0.008953271084465086,
+   "ratio": 12.885075426800878,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs12_hf_eth": {
+   "natoms": 8,
+   "grad_s": 0.0017850490985438228,
+   "hess_s": 0.03470527252648026,
+   "ratio": 19.442194926062,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs13_hydro": {
+   "natoms": 20,
+   "grad_s": 0.008168653002940118,
+   "hess_s": 0.27866016107145697,
+   "ratio": 34.11335516041135,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs14_meoh": {
+   "natoms": 6,
+   "grad_s": 0.0009659630013629794,
+   "hess_s": 0.015745064825750887,
+   "ratio": 16.299863248938635,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs15_oxirane": {
+   "natoms": 27,
+   "grad_s": 0.017298836377449334,
+   "hess_s": 0.7757548174122348,
+   "ratio": 44.84433521918876,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs16_oxycope": {
+   "natoms": 14,
+   "grad_s": 0.004493316519074142,
+   "hess_s": 0.1254488539416343,
+   "ratio": 27.918988882511066,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs17_silane": {
+   "natoms": 5,
+   "grad_s": 0.0008099655387923121,
+   "hess_s": 0.011097928858362138,
+   "ratio": 13.701729674708817,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs18_sn2": {
+   "natoms": 6,
+   "grad_s": 0.001482927124015987,
+   "hess_s": 0.024619910982437432,
+   "ratio": 16.602239303414354,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "bs19_sulfolene": {
+   "natoms": 13,
+   "grad_s": 0.005331709515303373,
+   "hess_s": 0.15121429797727615,
+   "ratio": 28.361315923767478,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "zm011": {
+   "natoms": 14,
+   "grad_s": 0.003702518530189991,
+   "hess_s": 0.09890651900786906,
+   "ratio": 26.713308306601178,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "zm016": {
+   "natoms": 11,
+   "grad_s": 0.003093295847065747,
+   "hess_s": 0.07374834397342056,
+   "ratio": 23.841348393292908,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "zm031": {
+   "natoms": 18,
+   "grad_s": 0.008355651516467333,
+   "hess_s": 0.26548412709962577,
+   "ratio": 31.77300137235369,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "zm032": {
+   "natoms": 7,
+   "grad_s": 0.0013934080488979816,
+   "hess_s": 0.025873995386064053,
+   "ratio": 18.56885741870608,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "zm040": {
+   "natoms": 8,
+   "grad_s": 0.0016896320739760995,
+   "hess_s": 0.033588664373382926,
+   "ratio": 19.879277205208908,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "zm045": {
+   "natoms": 13,
+   "grad_s": 0.003827757900580764,
+   "hess_s": 0.10108161007519811,
+   "ratio": 26.407524378660828,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "zm055": {
+   "natoms": 10,
+   "grad_s": 0.002464152523316443,
+   "hess_s": 0.059366215486079454,
+   "ratio": 24.091940301722843,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "zm087": {
+   "natoms": 20,
+   "grad_s": 0.008481010096147656,
+   "hess_s": 0.2870286675170064,
+   "ratio": 33.84368893127293,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "zm089": {
+   "natoms": 17,
+   "grad_s": 0.01063431310467422,
+   "hess_s": 0.33149768598377705,
+   "ratio": 31.172458692989782,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "zm095": {
+   "natoms": 20,
+   "grad_s": 0.009339646087028086,
+   "hess_s": 0.3321992540732026,
+   "ratio": 35.56871973281696,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "zm101": {
+   "natoms": 21,
+   "grad_s": 0.00933712045662105,
+   "hess_s": 0.3363886105362326,
+   "ratio": 36.027018404554894,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "t1x_rxn0440": {
+   "natoms": 12,
+   "grad_s": 0.003839076147414744,
+   "hess_s": 0.09621276194229722,
+   "ratio": 25.06143620180273,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "t1x_rxn1641": {
+   "natoms": 14,
+   "grad_s": 0.004484217613935471,
+   "hess_s": 0.1287400150904432,
+   "ratio": 28.709582400809822,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "t1x_rxn8095": {
+   "natoms": 17,
+   "grad_s": 0.006184770027175546,
+   "hess_s": 0.19064251706004143,
+   "ratio": 30.824511860969526,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "hcooh_dehydration": {
+   "natoms": 5,
+   "grad_s": 0.0010396495927125216,
+   "hess_s": 0.0158984144218266,
+   "ratio": 15.292089309001199,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "claisen_ave": {
+   "natoms": 14,
+   "grad_s": 0.004473548382520676,
+   "hess_s": 0.12298316298983991,
+   "ratio": 27.49118875529933,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "isoprene_ma_para": {
+   "natoms": 25,
+   "grad_s": 0.013203044072724879,
+   "hess_s": 0.552660959889181,
+   "ratio": 41.85860145925585,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "aminolysis_meoac": {
+   "natoms": 15,
+   "grad_s": 0.004907532478682697,
+   "hess_s": 0.14619998005218804,
+   "ratio": 29.790934789988743,
+   "n_grad": 60,
+   "n_hess": 10
+  },
+  "methanolysis_accl": {
+   "natoms": 13,
+   "grad_s": 0.0047965190606191754,
+   "hess_s": 0.1263221645494923,
+   "ratio": 26.336216525570432,
+   "n_grad": 60,
+   "n_hess": 10
+  }
+ }
+}
