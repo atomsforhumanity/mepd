@@ -82,6 +82,7 @@ def _expand_pairs_by_mechanism(
     pairs_per_mechanism: int = 0,
     workers: int = 1,
     output: Optional[Path] = None,
+    mirrors: frozenset = frozenset(),
 ) -> tuple[list, list[tuple[int, int]], dict]:
     """--atom-mapping for conformer pairs: turn every (reactant, product)
     conformer pair into one path search PER MECHANISM.
@@ -96,7 +97,10 @@ def _expand_pairs_by_mechanism(
     mechanisms, nothing is thrown away (`select_per_mechanism`).
 
     `pairs_per_mechanism` > 0 then keeps, for each mechanism, only the pairs
-    it scores best on, instead of every pair x every mechanism.
+    it scores best on, instead of every pair x every mechanism -- that many
+    of the pairs with a conformer in `mirrors` (indices into `structures`: mirror
+    images added to one end, see run_channels) and that many of the others, as
+    the mirror half scores worse yet is a different approach.
 
     Each kept (pair, mechanism) gets its own product entry appended to
     `structures` (the conformer pools on disk stay as sampled), and the
@@ -133,8 +137,8 @@ def _expand_pairs_by_mechanism(
             )
         except Exception as exc:
             return pair, None, f"{type(exc).__name__}: {exc}"
-        return pair, [(c.key, c.score, c.n_variants, c.winner.end_structure, c.winner.atom_map is None)
-                      for c in choices], None
+        return pair, [(c.key, c.score, c.n_variants, c.winner.end_structure, c.winner.atom_map is None,
+                       getattr(c, "order", 0)) for c in choices], None
 
     rows = []  # one per (pair, mechanism)
     n_failed = 0
@@ -146,18 +150,28 @@ def _expand_pairs_by_mechanism(
             rows.append({"i": i, "j": j, "key": "unmapped", "score": None,
                          "n_variants": 0, "structure": None})
             continue
-        for key, score, n_variants, end_structure, is_identity in choices:
+        for key, score, n_variants, end_structure, is_identity, *order in choices:
             rows.append({"i": i, "j": j, "key": key, "score": score, "n_variants": n_variants,
-                         "structure": None if is_identity else end_structure})
+                         "structure": None if is_identity else end_structure, "order": order[0] if order else 0})
 
-    keys = sorted({r["key"] for r in rows})
+    if getattr(run_inputs.atom_mapping_inputs, "explore_molecule", None):
+        # With a molecule asked for (--explore-molecule): the mechanisms in the order they were ranked
+        # (SLAPMapper's own, then the explored ones: fewest bond changes, a proton passed between heteroatoms
+        # before an H handed on through a C-H), which is the order their path searches are queued in: an order
+        # of work, every mechanism is still searched. Otherwise by name, as on develop.
+        first = {}
+        for r in rows:
+            first[r["key"]] = min(first.get(r["key"], r.get("order", 0)), r.get("order", 0))
+        keys = sorted(first, key=lambda k: (first[k], k))
+    else:
+        keys = sorted({r["key"] for r in rows})
     if filtered:
         rows = _gi_near_lowest_rmsd(rows, keys, _one, workers, rmsd_window(run_inputs),
                                     max(1, pairs_per_mechanism), near_lowest)
     if pairs_per_mechanism > 0:
         kept = []
-        for key in keys:
-            mine = [r for r in rows if r["key"] == key]
+        for key, half in ((k, h) for k in keys for h in ((False, True) if mirrors else (False,))):
+            mine = [r for r in rows if r["key"] == key and ((r["i"] in mirrors or r["j"] in mirrors) == half)]
             # a start from the wrong face goes after every right-face one, whatever its score (see _wrong_face)
             wrong = {id(r): len(mine) > pairs_per_mechanism and r["score"] is not None and _wrong_face(
                 structures[r["i"]].structure, r["structure"] or structures[r["j"]].structure) for r in mine}
@@ -170,7 +184,7 @@ def _expand_pairs_by_mechanism(
         _log(f"Choosing each kept pair's numbering among snap's picks by GI + xtb ({len(todo)} pair(s))...")
         for r, (_, choices, _) in zip(todo, _fork_map(lambda r: _one((r["i"], r["j"]), "snap-gi-xtb", {r["key"]}),
                                                      todo, workers)):
-            for key, score, _, end_structure, is_identity in choices or []:
+            for key, score, _, end_structure, is_identity, *_ in choices or []:
                 if key == r["key"]:
                     r["structure"] = None if is_identity else end_structure
 
@@ -179,32 +193,47 @@ def _expand_pairs_by_mechanism(
     # finished pair is found -- and skipped -- by its folder name, and a label
     # re-used for a different pair would attach its results to the wrong one.
     # Earlier rows keep their product slots; new rows go after them.
-    prior = {}
+    # A label is never given to another search: `taken` holds every label an earlier run used (also
+    # the retired ones, see below) with the search(es) it named (mechanisms whose numbering is the
+    # input's own share the pair's label).
+    prior, taken = {}, {}
     if output is not None and (output / "pair_mechanisms.json").exists():
         import json as _json
 
         try:
             for row in _json.loads((output / "pair_mechanisms.json").read_text()):
                 pj = int(str(row["pair"]).rsplit("_", 1)[1])
-                prior[(int(row["start_conformer"]), int(row["end_structure"]), row["mechanism"])] = pj
+                search = (int(row["start_conformer"]), int(row["end_structure"]), row["mechanism"])
+                taken.setdefault(str(row["pair"]), []).append(search)
+                if not row.get("retired"):
+                    prior[search] = pj
         except Exception as exc:
             _warn(f"--atom-mapping: could not read the earlier pair table ({exc}); numbering afresh.")
-            prior = {}
+            prior, taken = {}, {}
     new_structures = list(structures)
-    slots = sorted(pj for pj in prior.values() if pj >= len(structures))
+    slots = sorted(int(label.rsplit("_", 1)[1]) for label in taken
+                   if int(label.rsplit("_", 1)[1]) >= len(structures))
     if slots:
         # Hold the earlier product slots (a placeholder until filled below).
         new_structures += [structures[0]] * (slots[-1] - len(structures) + 1)
     new_candidates = []
     for r in rows:
-        earlier = prior.get((r["i"], r["j"], r["key"]))
-        if r["structure"] is None:
+        search = (r["i"], r["j"], r["key"])
+        earlier = prior.get(search)
+        if (r["structure"] is None and earlier in (None, r["j"])
+                and all(named[:2] == search[:2] for named in taken.get(f"pair_{r['i']}_{r['j']}", ()))):
             r["pair_j"] = r["j"]
         elif earlier is not None and earlier >= len(structures):
-            new_structures[earlier] = StructureNode(structure=r["structure"])
+            # its earlier slot (for a pair in the input's own numbering: one it got in the next branch)
+            new_structures[earlier] = (structures[r["j"]] if r["structure"] is None
+                                       else StructureNode(structure=r["structure"]))
             r["pair_j"] = earlier
         else:
-            new_structures.append(StructureNode(structure=r["structure"]))
+            # A new slot: a renumbered product; or a pair whose own label an earlier run gave to
+            # another search (the pools grew past an earlier product slot), or whose earlier slot
+            # now lies inside the pools. The earlier label is retired, never re-used.
+            new_structures.append(structures[r["j"]] if r["structure"] is None
+                                  else StructureNode(structure=r["structure"]))
             r["pair_j"] = len(new_structures) - 1
         if (r["i"], r["pair_j"]) not in new_candidates:
             # Mechanisms whose chosen numbering is the input's own share one search: run twice, the
@@ -241,6 +270,12 @@ def _expand_pairs_by_mechanism(
             if (i, j, key) not in kept_keys:
                 table.append({"pair": f"pair_{i}_{pj}", "start_conformer": i, "end_structure": j,
                               "mechanism": key, "score": None, "n_symmetry_variants": 0, "not_in_this_run": True})
+        # Labels whose search now runs under another label (retired): listed, so they are never given out again.
+        now = {row["pair"] for row in table}
+        for label, named in taken.items():
+            for i, j, key in ([] if label in now else named):
+                table.append({"pair": label, "start_conformer": i, "end_structure": j, "mechanism": key,
+                              "score": None, "n_symmetry_variants": 0, "not_in_this_run": True, "retired": True})
         (output / "pair_mechanisms.json").write_text(json.dumps(table, indent=2) + "\n")
 
     summary = {"n_mechanisms": len(keys), "path_searches_per_mechanism": counts}
@@ -303,7 +338,7 @@ def _gi_near_lowest_rmsd(rows: list[dict], keys: list, score_pair, workers: int,
     tasks = [(pair, set(by_key)) for pair, by_key in chosen.items()]
     results = _fork_map(lambda t: score_pair(t[0], "rmsd-geodesic", t[1]), tasks, workers)
     for (pair, by_key), (_, choices, error) in zip(chosen.items(), results):
-        got = {key: (score, nv, st, is_id) for key, score, nv, st, is_id in (choices or [])}
+        got = {key: (score, nv, st, is_id) for key, score, nv, st, is_id, *_ in (choices or [])}
         for key, row in by_key.items():
             if key in got:
                 score, nv, st, is_id = got[key]
@@ -747,6 +782,17 @@ def _ts_opt_failed(ts_dir: Path, label: str) -> bool:
     return _ts_opt_failed_path(ts_dir, label).exists()
 
 
+def _irc_owed(ts_dir: Path, label: str) -> bool:
+    """A TS on disk whose IRC is still to run: no IRC file and no failure
+    note that stands (`_irc_failure_is_current`: written under today's IRC
+    numerics)."""
+    from mepd.cli_common import _irc_failure_is_current
+
+    if not (ts_dir / f"{label}.xyz").exists() or (ts_dir / f"{label}_irc.xyz").exists():
+        return False
+    return not _irc_failure_is_current(ts_dir / f"{label}_irc_failed.txt")
+
+
 def _ts_and_irc_once(node, label: str, ts_dir: Path, run_inputs: RunInputs, charge: int, multiplicity: int):
     """A leaf's TS and IRC: from disk if done before, else computed (and
     written). A TS optimization that failed is recorded, so a rerun into the
@@ -754,6 +800,11 @@ def _ts_and_irc_once(node, label: str, ts_dir: Path, run_inputs: RunInputs, char
     again; None then."""
     result = _load_ts_and_irc_from_disk(ts_dir, label, charge, multiplicity)
     if result is not None:
+        if result.irc_chain is None and _irc_owed(ts_dir, label):
+            # The TS is on disk, its IRC is not: the run was stopped between the two, or the IRC failed
+            # under other numerics. Run the IRC on the stored TS.
+            return _optimize_ts_and_irc(result.ts_node, run_inputs, ts_dir, run_irc=True, label=label,
+                                        already_optimized=True) or result
         return result
     if _ts_opt_failed(ts_dir, label):
         return None
@@ -762,6 +813,138 @@ def _ts_and_irc_once(node, label: str, ts_dir: Path, run_inputs: RunInputs, char
         ts_dir.mkdir(parents=True, exist_ok=True)
         _ts_opt_failed_path(ts_dir, label).write_text("transition-state optimization failed\n")
     return result
+
+
+class _SearchTable:
+    """<output>/searches.json: every path search of a run in the order it is queued, and what each has found
+    so far, rewritten (atomically) whenever a search or a transition state's IRC finishes, so a reader can
+    poll it and a stopped run leaves it. Per search: its conformer pair, the mechanism it was started for,
+    the molecules of the start that mechanism changes bonds in, and its status; per transition state found:
+    its files, its energy above the lowest start conformer (electronic), whether its IRC joins the start
+    and the end, the bonds that differ between its IRC ends (atom indices of the start), the molecules
+    those bonds touch and whether each is returned, and whether that is the mechanism searched for."""
+
+    def __init__(self, output: Path, structures: list, n_start: int, candidates: list, start_node, end_node,
+                 charge: int, multiplicity: int):
+        self.output, self.start, self.end, self.q, self.m = output, start_node, end_node, charge, multiplicity
+        self.floor = None
+        try:
+            self.floor = min(float(n.energy) for n in structures[:n_start] if n.energy is not None)
+        except Exception:
+            pass
+        mechanisms = {}
+        if (output / "pair_mechanisms.json").exists():
+            mechanisms = {r["pair"]: r["mechanism"] for r in json.loads((output / "pair_mechanisms.json").read_text())
+                          if not r.get("not_in_this_run")}
+        self.rows, self.molecules = [], None
+        if mechanisms:   # an atom-mapped search of molecules (not a QM/MM system)
+            from mepd.atom_mapping import molecules_taking_part
+            from mepd.qcdata_structure_helpers import structure_to_molecule
+
+            try:
+                pieces = structure_to_molecule(start_node.structure).separate_graph_in_pieces()
+                self.molecules = [{"atoms": sorted(int(i) for i in g.nodes), "smiles": g.force_smiles()}
+                                  for g in sorted(pieces, key=lambda g: min(g.nodes))]
+            except Exception:
+                pass
+        for i, j in candidates:
+            row = {"pair": f"pair_{i}_{j}", "start_conformer": i, "mechanism": mechanisms.get(f"pair_{i}_{j}")}
+            if row["mechanism"]:
+                try:
+                    row["molecules"] = molecules_taking_part(structures[i].structure, structures[j].structure)
+                except Exception:
+                    row["molecules"] = None
+            self.rows.append(row)
+        self.steps: dict = {}    # pair -> its transition states' labels, once its search is done
+        self.final: dict = {}    # label -> its entry, once nothing more will be written for it
+        # What is known to be written whole: the pairs and follow-ups the run has seen finish (`done`), and what
+        # an earlier run into this folder left (nothing is being written yet). A tree or an IRC file a worker
+        # is still writing is not read: its adj_matrix.txt comes before its nodes, an IRC is written frame by frame.
+        self.searched = {row["pair"] for row in self.rows
+                         if (output / "pairs" / row["pair"] / "tree" / "adj_matrix.txt").exists()}
+        self.complete = {fp.name[:-len("_irc.xyz")] for fp in (output / "ts").glob("*_irc.xyz")} \
+            if (output / "ts").is_dir() else set()
+
+    def done(self, kind: str, item) -> None:
+        """A pair's search or a follow-up (TS optimization and IRC) finished: its files are whole."""
+        if kind == "pair":
+            self.searched.add(f"pair_{item[0]}_{item[1]}")
+        elif kind == "task":
+            self.complete.add(item[0])
+        self.write()
+
+    def _step(self, label: str, mechanism: Optional[str], finished: bool = False) -> dict:
+        ts_dir = self.output / "ts"
+        entry: dict = {"label": label}
+        if _ts_opt_failed(ts_dir, label):
+            return {**entry, "status": "ts_failed"}
+        if not (ts_dir / f"{label}.xyz").exists() or not (finished or label in self.complete):
+            return {**entry, "status": "ts_pending"}
+        irc_fp = ts_dir / f"{label}_irc.xyz"
+        if not irc_fp.exists():
+            failed = (ts_dir / f"{label}_irc_failed.txt").exists()
+            return {**entry, "status": "irc_failed" if failed else "irc_pending", "ts": f"ts/{label}.xyz"}
+        result = _load_ts_and_irc_from_disk(ts_dir, label, self.q, self.m)
+        entry.update(status="verified", ts=f"ts/{label}.xyz", irc=f"ts/{label}_irc.xyz")
+        try:
+            entry["ts_energy_hartree"] = float(result.ts_node.energy)
+            if self.floor is not None:
+                entry["barrier_kcal"] = round((entry["ts_energy_hartree"] - self.floor) * 627.5094740631, 2)
+        except Exception:
+            pass
+        try:
+            from mepd.atom_mapping import mechanism_key, molecules_taking_part
+            from mepd.qcdata_structure_helpers import structure_to_molecule
+
+            a, b = result.irc_chain[0], result.irc_chain[-1]
+            if not _connectivity_matches(a, self.start) and (
+                    _connectivity_matches(b, self.start) or _connectivity_matches(a, self.end)):
+                a, b = b, a   # the IRC ran from the end's side
+            entry["joins_start_and_end"] = bool(_connectivity_matches(a, self.start) and _connectivity_matches(b, self.end))
+            entry["irc_ends"] = [_species_label(a), _species_label(b)]
+            if entry["irc_ends"][0] == entry["irc_ends"][1] and (ts_dir / f"{label}_check_failed.txt").exists():
+                entry["status"] = "not_a_reaction"
+            before, after = ({tuple(sorted((int(u), int(v)))) for u, v in structure_to_molecule(x.structure).edges()}
+                             for x in (a, b))
+            entry["bonds_broken"], entry["bonds_formed"] = sorted(before - after), sorted(after - before)
+            entry["molecules"] = molecules_taking_part(a.structure, b.structure)
+            entry["mechanism_found"] = mechanism_key(a.structure, b.structure)
+            if mechanism:
+                entry["is_searched_mechanism"] = entry["mechanism_found"] == mechanism.removeprefix("explored: ").split(" [")[0]
+        except Exception as exc:
+            entry["note"] = f"IRC ends not compared ({type(exc).__name__}: {exc})"
+        return entry
+
+    def write(self, finished: bool = False) -> None:
+        groups = {}
+        if finished:   # which channel folder each transition state went to
+            for kind in ("channels", "alternate-channels", "offtarget-exit-channels"):
+                for fp in sorted((self.output / kind).glob("**/members.txt")):
+                    for label in fp.read_text().split():
+                        groups.setdefault(label, str(fp.parent.relative_to(self.output)))
+        searches = []
+        for row in self.rows:
+            pair_dir = self.output / "pairs" / row["pair"]
+            done = (pair_dir / "tree" / "adj_matrix.txt").exists() and (finished or row["pair"] in self.searched)
+            if done and row["pair"] not in self.steps:
+                self.steps[row["pair"]] = [label for label, _ in _pair_ts_guess_tasks(pair_dir, self.q, self.m)]
+            steps = []
+            for label in self.steps.get(row["pair"], []):
+                if label not in self.final:
+                    entry = self._step(label, row["mechanism"], finished)
+                    if not entry["status"].endswith("_pending"):
+                        self.final[label] = entry
+                else:
+                    entry = self.final[label]
+                steps.append({**entry, **({"channel": groups[label]} if label in groups else {})})
+            status = "searched" if done else ("failed" if finished else "running") if pair_dir.exists() else \
+                ("not_run" if finished else "queued")
+            searches.append({**row, "status": status, "transition_states": steps})
+        doc = {"finished": finished, "barrier_reference": "lowest start conformer, electronic energy",
+               "lowest_start_conformer_hartree": self.floor, "start_molecules": self.molecules, "searches": searches}
+        tmp = self.output / "searches.json.tmp"
+        tmp.write_text(json.dumps(doc, indent=1) + "\n")
+        tmp.replace(self.output / "searches.json")
 
 
 def _discover_channels(
@@ -835,8 +1018,8 @@ def _discover_channels(
     # reads everything back from disk, so it is identical either way.
     pending = [
         (label, node) for label, node in tasks
-        if _load_ts_and_irc_from_disk(ts_dir, label, tree_charge, tree_multiplicity) is None
-        and not _ts_opt_failed(ts_dir, label)
+        if (_load_ts_and_irc_from_disk(ts_dir, label, tree_charge, tree_multiplicity) is None
+            and not _ts_opt_failed(ts_dir, label)) or _irc_owed(ts_dir, label)
     ]
     if workers > 1 and len(pending) > 1:
         _log(
@@ -918,6 +1101,13 @@ def _discover_channels(
         if len(keys) > 1:
             multistep_routes.append((path, keys))
 
+    # The classification is written afresh: what an earlier run into this folder classified
+    # otherwise (a step that was an off-target exit and is now part of a route) must not stay beside it.
+    import shutil
+
+    for name in ("channels", "alternate-channels", "offtarget-exit-channels"):
+        shutil.rmtree(output / name, ignore_errors=True)
+
     direct_key = frozenset((start_cls, end_cls))
     channel_clusters = [] if degenerate_pair else edge_steps.get(direct_key, [])
     for k, cluster in enumerate(channel_clusters):
@@ -977,6 +1167,7 @@ class ChannelsOptions:
     debug_dump: bool = False
     atom_mapping_candidates: int = 3
     explore_mechanisms: int = 0
+    explore_molecule: Optional[str] = None
     relax_mechanisms: Optional[int] = None
     relax_margin: Optional[float] = None
     atom_mapping_metric: str = 'snap-gi-xtb'
@@ -1076,10 +1267,13 @@ class ChannelsOptions:
             raise InputsError("--rdkit-ewin must be positive.")
         if self.atom_mapping_metric not in _ATOM_MAPPING_METRICS:
             raise InputsError(
-                f"--atom-mapping-metric must be one of {', '.join(_OFFERED_METRICS)}."
+                f"--atom-mapping-metric must be one of {', '.join(_OFFERED_METRICS)} (also accepted, for older "
+                f"profiles: {', '.join(m for m in _ATOM_MAPPING_METRICS if m not in _OFFERED_METRICS)})."
             )
         if self.atom_mapping_rmsd_window is not None and self.atom_mapping_rmsd_window < 0:
             raise InputsError("--atom-mapping-rmsd-window must be 0 or more (standard deviations).")
+        if isinstance(self.explore_molecule, str) and self.explore_molecule and not self.explore_mechanisms > 0:
+            raise InputsError("--explore-molecule chooses among the explored mechanisms: give --explore-mechanisms N too.")
         if self.atom_mapping_candidates <= 0:
             raise InputsError("--atom-mapping-candidates must be a positive integer.")
         if self.search_built and self.built_pairs is None:
@@ -1126,6 +1320,7 @@ def apply_options(run_inputs: RunInputs, options: ChannelsOptions) -> None:
     run_inputs.atom_mapping_inputs.veto_margin = options.atom_mapping_veto_margin
     run_inputs.atom_mapping_inputs.recheck_on_split = options.atom_mapping_recheck_splits
     run_inputs.atom_mapping_inputs.explore_mechanisms = max(0, options.explore_mechanisms) if isinstance(options.explore_mechanisms, int) else 0
+    run_inputs.atom_mapping_inputs.explore_molecule = options.explore_molecule if isinstance(options.explore_molecule, str) and options.explore_molecule else None
     if isinstance(options.relax_mechanisms, int):
         run_inputs.atom_mapping_inputs.relax_top = max(0, options.relax_mechanisms)
     if isinstance(options.relax_margin, (int, float)):
@@ -1191,7 +1386,7 @@ def run_channels(
 
     from mepd.conformers import (
         ConformerInputs, CrestInputs, _subselect_conformers,
-        merge_degenerate_complex_conformers, merge_mirror_images,
+        is_own_mirror_molecule, merge_degenerate_complex_conformers, merge_mirror_images, mirror_images_missing,
     )
     from mepd.sampling import generate_seed_pairs
     from mepd.nodes.node import StructureNode
@@ -1210,6 +1405,17 @@ def run_channels(
             _log("QM/MM system: the ends share their atom order, so no atom mapping (as --no-atom-mapping).")
         atom_mapping = False
         run_inputs.atom_mapping_inputs.explore_mechanisms = 0
+
+    molecule = run_inputs.atom_mapping_inputs.explore_molecule
+    if molecule and run_inputs.atom_mapping_inputs.explore_mechanisms:
+        from mepd.atom_mapping import atoms_of_molecule
+
+        try:
+            found = atoms_of_molecule(start_node.structure, molecule)
+        except Exception as exc:
+            raise InputsError(f"--explore-molecule: could not read {molecule!r} as SMILES ({exc}).")
+        if not found:
+            raise InputsError(f"--explore-molecule: no molecule of the start is {molecule}.")
 
     if minimize_ends and endpoints_are_guesses:
         _log(
@@ -1400,8 +1606,26 @@ def run_channels(
     # the other. Merging one pool drops exactly the redundant pairs; pick
     # whichever leaves fewer.
     # (Not on QM/MM: the environment is not achiral, so no conformer has a mirror twin.)
-    merged = {label: merge_mirror_images(pools[label], rmsd_cutoff) if region is None else list(pools[label])
-              for label in pools}
+    #
+    # When only one end is achiral (isoprene + methyl acrylate -> a chiral adduct), its
+    # pool must hold every conformer's mirror image instead: (R*, P) is the mirror of
+    # (R, P*), a pair with the other enantiomer, which no pool holds -- without R* one
+    # approach (one face of the reactant to the other) is never searched. That pool is
+    # then not merged (the other end has no twins to merge).
+    closed, added = None, []
+    if region is None and pair_from == "both":
+        achiral = {label: is_own_mirror_molecule(endpoints[label]) for label in pools}
+        if achiral["start"] != achiral["end"]:
+            closed = "start" if achiral["start"] else "end"
+            added = mirror_images_missing(pools[closed], rmsd_cutoff)
+            if added:
+                pools[closed] = pools[closed] + added
+                _log(f"Added the mirror images of {len(added)} {'reactant' if closed == 'start' else 'product'} "
+                     f"conformer(s): that end is achiral and the other is not, so pairs from mirror-image "
+                     f"conformers are different approaches.")
+            stats["conformers"][closed]["n_mirror_images_added"] = len(added)
+    merged = {label: merge_mirror_images(pools[label], rmsd_cutoff)
+              if region is None and label != closed else list(pools[label]) for label in pools}
     n_if = {
         "start": len(merged["start"]) * len(pools["end"]),
         "end": len(pools["start"]) * len(merged["end"]),
@@ -1525,6 +1749,7 @@ def run_channels(
 
     structures = start_confs + end_confs
     n_start = len(start_confs)
+    mirrors = frozenset(k for k, n in enumerate(structures) if any(n is m for m in added))
     candidates = [
         (i, n_start + j) for i in range(n_start) for j in range(len(end_confs))
     ] if pair_from == "both" else [(i, n_start + i) for i in (built_chosen if built_chosen is not None
@@ -1562,7 +1787,7 @@ def run_channels(
     # --pair-from: each pair was built from one atom correspondence already.
     structures, candidates, mechanism_summary = _expand_pairs_by_mechanism(
         structures, candidates, atom_mapping and pair_from == "both", run_inputs,
-        pairs_per_mechanism=pairs_per_mechanism, workers=workers, output=output,
+        pairs_per_mechanism=pairs_per_mechanism, workers=workers, output=output, mirrors=mirrors,
     )
     stats["pair_atom_mapping_seconds"] = round(time.perf_counter() - t0, 3)
     stats.update(mechanism_summary)
@@ -1618,6 +1843,24 @@ def run_channels(
     # searches were given (pairs x branches x images), not just --workers.
     q, m = int(start_node.structure.charge), int(start_node.structure.multiplicity)
     ts_dir = output / "ts"
+    # searches.json (what each search found, as it comes): with a molecule asked for (--explore-molecule) only,
+    # which is what a scan for an added molecule reads; a table that cannot be written never stops the run
+    table = None
+    if getattr(run_inputs.atom_mapping_inputs, "explore_molecule", None):
+        try:
+            table = _SearchTable(output, structures, n_start, candidates, start_node, end_node, q, m)
+        except Exception as exc:
+            _log(f"searches.json will not be written ({type(exc).__name__}: {exc})")
+
+    def write_table(kind=None, item=None, finished=False):
+        if table is None:
+            return
+        try:
+            table.done(kind, item) if kind else table.write(finished=finished)
+        except Exception as exc:
+            _log(f"searches.json not written this time ({type(exc).__name__}: {exc})")
+
+    write_table()
     search_procs = workers * (parallel_workers if parallel else 1) * max(1, int(stats.get("engine_parallel") or 1))
     analysis_width = max(workers, min(search_procs, cpu_count))
     follow_up = PairFollowUp(
@@ -1625,7 +1868,8 @@ def run_channels(
                                 if _load_ts_and_irc_from_disk(ts_dir, t[0], q, m) is None
                                 and not _ts_opt_failed(ts_dir, t[0])],
         run=lambda task: _ts_and_irc_once(task[1], task[0], ts_dir, run_inputs, q, m) and None,
-        during=workers, after=analysis_width,
+        during=workers, after=analysis_width, done=write_table if table is not None else None,
+        share_lanes=table is not None,
     )
     from mepd.network_aware import resolve_cutoff
 
@@ -1668,6 +1912,7 @@ def run_channels(
         stats["direct_only"] = direct_only_counts(pairs_dir)
     _write_stats()
 
+    write_table()
     tree_dirs = _completed_tree_dirs(pairs_dir)
     if not tree_dirs:
         if (stats.get("direct_only") or {}).get("pairs_not_characterized"):
@@ -1704,6 +1949,7 @@ def run_channels(
     if mismatch_warnings:
         stats["endpoint_mismatch_warnings"] = mismatch_warnings
     stats["ts_discovery_seconds"] = round(time.perf_counter() - t0, 3)
+    write_table(finished=True)
     _write_stats()
 
 

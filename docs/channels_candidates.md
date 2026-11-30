@@ -19,9 +19,10 @@ every heavy atom has one; otherwise SLAPMapper maps it, and hydrogens (and
 ties between mappings) go to the smallest endpoint RMSD. `--atom-mapping`
 still weighs the alternatives, as for any other input.
 
-The defaults are: `--atom-mapping` on, `--backend rdkit`, `--n-conformers 0`
-(no cap), `--n-embed 0` (automatic), `--max-pairs 0` (no cap),
-`--pairs-per-mechanism 3`, `--rmsd-cutoff 0.5` bohr. Every run writes
+The defaults are: `--atom-mapping` on, `--backend rdkit`, `--n-conformers 50`
+(at most 50 conformers per endpoint; 0 = no cap), `--n-embed 0` (automatic),
+`--max-pairs 0` (no cap), `--pairs-per-mechanism 3`, `--rmsd-cutoff 0.1` bohr.
+(The web form starts from `n_conformers` 0, no cap.) Every run writes
 `stats.json` (how many candidates survive each stage, and the time spent in
 each) and `pair_mechanisms.json` (what each path search is).
 
@@ -88,11 +89,19 @@ The input geometry is always the first conformer.
 1. **snap-RMSD** (`qcinf.snap_rmsd`): permutation-aware and rotationally
    aligned. A conformer is kept only if it is at least `--rmsd-cutoff`
    (0.1 bohr) from every conformer already kept, walking from lowest
-   energy up. A candidate that doesn't perceive as the same molecule is
+   energy up (the backend's energy: MMFF or CREST's; the input geometry
+   first). A candidate that doesn't perceive as the same molecule is
    rejected, and the count goes to `n_rejected_not_isomorphic` in
-   `stats.json`.
+   `stats.json`. If more than `--n-conformers` (50) are left, that many
+   are picked by farthest-point selection (each new pick the one furthest
+   from those already picked), before the engine minimization.
 2. **Engine minimization, then snap-RMSD again**, because distinct
-   starting geometries often relax into the same minimum.
+   starting geometries often relax into the same minimum. This second pass
+   walks the pool in the order of step 1 (it is not sorted again by the
+   engine's energies): of two conformers that relaxed into one minimum, the
+   one earlier in the pool is kept. The result depends on that order: with
+   three conformers in a row, each within the cutoff of the next, either
+   two or one survive.
 
 3. **Complexes only, compared molecule by molecule** (`--complex-energy-tol`,
    default 0.5 kcal/mol; 0 turns it off). Two conformers of a multi-molecule
@@ -114,7 +123,7 @@ The input geometry is always the first conformer.
   energy-degenerate. If two arrangements with the same energy lead to
   different chemistry, only one of them is searched.
 
-## 4. Mirror images: merged in one pool only
+## 4. Mirror images: merged in one pool, or added to one
 
 For an achiral molecule, mirror-image conformers (gauche+/gauche−) have
 equal energies and give mirror-image paths, but snap-RMSD (rotation only)
@@ -129,6 +138,22 @@ one of them.
 For a molecule with stereocentres, a conformer can't match another's mirror
 image unless it is the enantiomer, so this step can't merge a genuine
 conformer away.
+
+**When exactly one end is achiral** (isoprene + methyl acrylate → a chiral
+adduct), nothing is merged in that end's pool. Instead the mirror image of
+every one of its conformers that has no mirror twin in the pool is **added**
+(`n_mirror_images_added` in `stats.json`). (R\*, P) is the mirror of (R, P\*),
+a pair with the other enantiomer of the product, which no pool holds; without
+R\* one approach (the other face of the reactant) would never be searched.
+Step 7 then selects pairs in two halves: those with an added mirror image
+and those without.
+
+*Limitation:* a pool that keeps a conformer that is its own mirror image
+(anti butane) still gives mirror-image pairs with the other pool's
+gauche+/gauche−: (anti, gauche+) and (anti, gauche−) both stay.
+
+Not applied to QM/MM runs (the environment is not achiral), nor with
+`--pair-from` other than `both`.
 
 ## 5. Pairing
 
@@ -148,8 +173,10 @@ For each conformer pair (`select_per_mechanism`, parallel over `--workers`):
    therefore get the same key.
 3. Each mechanism is **fully expanded** into every relabeling of its
    symmetry-equivalent atoms: its relabelings by the reactant's symmetries
-   (`expand_mapping_fully`; snap's picks first), capped at
-   `--atom-mapping-candidates` (200) per mechanism.
+   (`expand_mapping_fully`; snap's picks first), capped at 200 per mechanism
+   (a fixed limit, `mepd.inputs.MAPPING_CANDIDATE_LIMIT`, not an option;
+   `--atom-mapping-candidates`, default 3, is something else: the most path
+   searches of a `--pair-from` run).
 4. Every variant is scored against **this pair's geometry** with
    `--atom-mapping-metric` (default: snap + GI + xtb, below). The best variant
    **within each mechanism** is kept. A bad hydrogen assignment can force a
@@ -183,13 +210,76 @@ For each conformer pair (`select_per_mechanism`, parallel over `--workers`):
   minima. Mechanisms that break and form the same bonds but differ in
   stereochemistry (e.g. conrotatory versus disrotatory) get the **same key**.
 
+### Beyond the minimum: `--explore-mechanisms N`
+
+SLAPMapper's minimal mappings never touch a molecule that is the same on both
+sides (a catalyst, a solvent molecule): the fewest bond edits leave it out.
+`--explore-mechanisms N` adds up to N mechanisms with more bond edits
+(`atom_mapping.explore_mechanisms`): starting from SLAPMapper's mappings, the
+images of two same-element atoms (or of two groups) are swapped, and a swap is
+kept when it adds at most two bond edits, five swaps deep. There is no rule
+about which atoms may move. One mapping per new route is kept, ranked by
+
+1. the number of bonds broken plus formed, fewest first;
+2. at equal count, the number of those bonds that join an H to a carbon,
+   fewest first: a proton passed between heteroatoms (a catalyst's O–H or
+   N–H) comes before an H handed on through a C–H.
+
+Their keys start with `explored:`; a molecule that takes part and is found
+again at the end adds `[catalytic: <formula>]`.
+
+- **Cost.** Measured on three 31–34-atom steps beside L-proline (512–1800
+  pairs, N = 20): 0.4–0.6 CPU-seconds per pair for all 21 mechanisms (snap's
+  placements, one per mechanism, are most of it): 18–52 s on 32 threads,
+  43–116 s on 8 cores.
+- **The search runs once per reaction.** It reads the two bond graphs and
+  SLAPMapper's mappings only, so every conformer pair gets the same answer;
+  it is computed once per process. On acetone → enol beside acetaldehyde and
+  L-proline (34 atoms, 512 pairs) it was 1.2 s of each pair's 1.8 s.
+- **With `--explore-molecule` only** (an added molecule's scan, `mepd addmol test`), the two prunings below,
+  the queue order of steps 8-9, the shared lanes and `searches.json` apply; without it (`mepd discovery
+  expand`, a plain `mepd channels`) mechanisms are listed and queued as before them (by name).
+- **SLAPMapper's own mechanism is not listed again.** A mapping that is one
+  of SLAPMapper's with the reactant's atoms renamed by a symmetry of its bond
+  graph (the other methyl of an acetone) is the same mechanism and is left
+  out; the symmetry variants of step 3 and snap's picks cover it.
+- **A mechanism is listed once.** A mapping that is one of SLAPMapper's, or
+  an earlier explored one, through symmetry-equivalent atoms of the reactant
+  or the product (the reactant's bonds and the bonds the mapping gives the
+  product, as one two-layer graph, are isomorphic) is left out the same way,
+  and its place goes to the next mechanism in the ranking. (Keys ending `[route 2]` remain where two
+  mechanisms share a name by symmetry class but are not related by a
+  symmetry of the whole reactant.)
+- **`--explore-molecule SMILES`** keeps, of the explored mechanisms, the N
+  best-ranked in which that molecule of the start takes part: a bond that
+  breaks or forms has one of its atoms. SLAPMapper's own mechanisms, in which
+  the molecule may be a bystander, are always kept beside them. The molecule
+  is found by its bond graph (hydrogens included; no stereochemistry); every
+  copy of it in the start counts.
+- *What a mapping cannot express:* a covalent route (an enamine, say). Its
+  net reaction has the bystander's or a relay's atom correspondence; the
+  intermediates are not in one mapping.
+
 ## 7. Pair subselection
 
 For each mechanism, only the `--pairs-per-mechanism` pairs (default **3**)
 with the best step-6 scores get a path search. Every mechanism is tried,
-from the pairs whose geometry suits it best.
+from the pairs whose geometry suits it best. What the score is depends on
+`--atom-mapping-metric`: with the default (snap + GI + xtb, below) pairs are
+ranked by the **endpoint RMSD of snap's pick**, not by a geodesic path; the
+GI paths and xtb profiles only choose each kept pair's numbering.
 
-*Limitation:* geodesic length rewards least motion, and the shortest-path
+- **Twice K when one end got mirror images added** (step 4): per mechanism,
+  the K best pairs with an added mirror image and the K best of the others,
+  because the mirror half scores worse yet is a different approach.
+- **A start from the wrong face goes last.** When a mechanism has more than
+  K pairs, a pair whose start holds the partner of a forming bond on the
+  other side of an atom that the product makes a stereocentre
+  (`_wrong_face`) is ranked after every other pair, whatever its score: its
+  path would have to turn the partner over.
+
+*Limitation:* least motion (endpoint RMSD, or geodesic length with the GI
+metrics) is rewarded, and the closest
 pairs **aren't necessarily the ones leading to the lowest TS**. On the
 Claisen, the 3 best [3,3] pairs all found the boat TS (37.7 kcal/mol). The
 chair (32.8) was reached, but only by one of the [1,3]-mapped searches. The
@@ -265,6 +355,64 @@ paths*) when a missed channel would matter.
 ## 8–9. Path search, TS optimization, classification
 
 - One MSMEP per selected (pair, mechanism), run `--workers` at a time.
+- **A rerun into the same folder** continues it, and checks what it reuses:
+  - A pair folder (`pairs/pair_<i>_<j>/`) is reused only for the two structures it was searched for.
+    `pair_identity.json` in it holds one sha256 of both structures (symbols, charge, multiplicity,
+    geometry rounded to 0.001 bohr, in their atom order, which carries the atom mapping). A folder
+    from before that file is compared by the ends of its stored root path. A folder that holds
+    another pair's search (the pools were sampled differently: another seed, cap or backend) is
+    moved to `pairs-replaced/pair_<i>_<j>.<date-time>/` together with its `ts/` files, a warning
+    says so, and the pair is searched.
+  - A label names one search for good: `pair_mechanisms.json` keeps every label an earlier run
+    gave out (`not_in_this_run`; `retired` when that search now runs under another label because
+    the pools grew past it).
+  - `channels/`, `alternate-channels/` and `offtarget-exit-channels/` are removed and written
+    again whenever a run classifies, so nothing an earlier run classified otherwise stays.
+  - A TS in `ts/` without its IRC gets it, unless `<label>_irc_failed.txt` says the IRC failed under
+    the same numerics (its second line, `irc numerics: ...`, is `mepd.numerics.numerics_epoch("irc")`);
+    a note from other numerics, or without that line, is retried once.
+- **Order.** With `--explore-molecule`, the searches are queued mechanism by mechanism in the order of
+  step 6: SLAPMapper's own mechanisms, then the explored ones as ranked (without it, by mechanism name);
+  within a mechanism, its best-scoring pairs first. The order decides what
+  is searched first (and what a `--search-budget` leaves out), never whether
+  a mechanism is searched.
+- **`searches.json`** (with `--explore-molecule`) is rewritten whenever a search or a TS's IRC finishes,
+  so a reader can poll it and a stopped run leaves it; a search's tree and a TS's IRC are read once their
+  process has finished (never half-written), and a write that fails never stops the run:
+  - `start_molecules`: the molecules of the start, each with its atom indices
+    and SMILES (from the bond graph, no stereochemistry);
+  - `searches`: every path search in queue order with its `pair` folder, the
+    `mechanism` it was started for, the `molecules` that mechanism changes
+    bonds in (`atoms`, `smiles`, `returned`: found again at the end), and
+    its `status` (`queued`, `running`, `searched`; at the end `failed` or
+    `not_run`);
+  - per search, `transition_states`: each TS with its `status`
+    (`ts_pending`, `ts_failed`, `irc_pending`, `irc_failed`, `verified`,
+    `not_a_reaction`), its files (`ts`, `irc`, under `ts/`), `barrier_kcal`
+    (electronic, above the lowest start conformer), `joins_start_and_end`,
+    `irc_ends` (SMILES), `bonds_broken` and `bonds_formed` between the IRC
+    ends (atom indices), the `molecules` those bonds touch with `returned`,
+    `mechanism_found` (the step-6 key of the IRC ends) and
+    `is_searched_mechanism`; once the run has classified, `channel` (its
+    folder, e.g. `channels/channel_0`).
+
+  A TS with `joins_start_and_end` true and a returned molecule among its
+  `molecules` is a verified channel through that molecule. (With
+  `--workers 1` the TS optimizations and IRCs run after the last search, so
+  the transition states appear then.)
+- **Processes.** `--workers` is the number of lanes. Searches and the TS/IRC
+  follow-ups of finished searches share them: a follow-up takes a freed lane
+  before the next queued search, so a TS is verified as soon as it is found
+  and no more than `--workers` processes work while searches are queued or
+  running. Once none are, what is left runs on as many processes as the
+  searches had in all (workers × parallel-workers × the engine's own width).
+  `--parallel-workers` and the engine's width, when left to auto, are sized
+  from the CPUs the run may use (its affinity mask and its container's limit,
+  `mepd.cpus.available_cpus`), not from `--workers`: `--workers 8
+  --parallel-workers 1` on a 24-CPU machine gives each search 3 engine
+  threads and the last pass 24 processes. To hold a run to k cores on a
+  shared machine, start it under `taskset -c` (or in a container limited to
+  k CPUs).
 - A pair whose root NEB fails is skipped instead of stopping the run.
 - Every leaf is TS-optimized and followed by an IRC, also in parallel. A
   TS's classification comes from the **connectivity of its IRC endpoints,
