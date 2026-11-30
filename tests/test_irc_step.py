@@ -276,6 +276,45 @@ def test_an_neb_fallback_step_is_the_same_step_on_mepds_neb():
     assert res.verdict == "elementary" and sorted(res.labels) == ["A", "B"] and res.ts["n_imaginary"] == 1
 
 
+def test_neb_inputs_core_runs_the_neb_step_on_neb_core(monkeypatch):
+    """neb_inputs = { core = true }: the NEB step's band is team42's neb_core (irc_step.NEB_CORE_SETTINGS) from
+    the same interpolation, every image through the engine; then the same TS, IRC and verdict."""
+    from mepd import irc_step
+    from mepd.pathminimizers import neb_core
+
+    seen = []
+    run = neb_core.run
+    monkeypatch.setattr(neb_core, "run", lambda *a, **k: (seen.append(a[3]), run(*a, **k))[1])
+    ri = RunInputs(path_min_inputs={"step_verdict": "irc", "fallback": "NEB", "neb_inputs": {"core": True}})
+    settings = settings_from(ri)
+    assert settings["neb"]["core"] is True
+    a, b = _pair("one_step", -1)
+    res = run_step(a, b, ri.engine, settings, path_method="NEB")
+    s = seen[0]
+    assert (s.optimizer, s.rigid_tangent, s.freeze, s.climb) == ("fire", True, "dyneb", "during")
+    assert (s.k, s.delta_k) == (ri.chain_inputs.k, ri.chain_inputs.delta_k)
+    assert res.path_method == "NEB" and res.path["neb_core"]["reason"] and res.path["neb_steps"] >= 1
+    assert len(res.path["structures"]) == ri.gi_inputs.nimages and len(res.path["energies"]) == ri.gi_inputs.nimages
+    assert res.verdict == "elementary" and sorted(res.labels) == ["A", "B"] and res.ts["n_imaginary"] == 1
+    assert irc_step.NEB_CORE_SETTINGS == {"optimizer": "fire", "rigid_tangent": True, "freeze": "dyneb", "climb": "during"}
+
+
+def test_neb_core_is_off_by_default(monkeypatch):
+    """Without the key the NEB step is mepd's NEB as before: neb_core is never called, no `core` in the settings."""
+    from mepd.pathminimizers import neb_core
+
+    def refuse(*a, **k):
+        raise AssertionError("neb_core ran without neb_inputs core = true")
+
+    monkeypatch.setattr(neb_core, "run", refuse)
+    ri = RunInputs(path_min_inputs={"step_verdict": "irc", "fallback": "NEB", "neb_inputs": {"max_steps": 50}})
+    settings = settings_from(ri)
+    assert "core" not in settings["neb"]
+    a, b = _pair("one_step", -1)
+    res = run_step(a, b, ri.engine, settings, path_method="NEB")
+    assert res.path_method == "NEB" and "neb_core" not in res.path
+
+
 def test_three_ts_starts_keep_the_lowest_valid_ts_and_record_every_candidate():
     """[ts_inputs] ts_starts = 3: find_ts from the string's 3 highest interior images; the lowest-energy valid TS
     goes on to the IRC; every candidate's image, outcome, energy and imaginary mode is recorded."""

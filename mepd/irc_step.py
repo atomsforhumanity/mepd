@@ -136,6 +136,45 @@ def neb_settings(pmi) -> dict:
     return {**NEBInputs().__dict__, **dict(getattr(pmi, "neb_inputs", None) or {})}
 
 
+# team42's portable NEB (mepd/pathminimizers/neb_core.py), their final band (team42/combine d9a5a19): FIRE 2.0
+# with a per-image step cap, rigid-motion-free tangent, DyNEB freezing, climbing image switched on during the run.
+NEB_CORE_SETTINGS = {"optimizer": "fire", "rigid_tangent": True, "freeze": "dyneb", "climb": "during"}
+
+
+def neb_core_band(chain, engine, chain_inputs) -> tuple:
+    """The NEB step's string from neb_core (`neb_inputs = { core = true }`): `chain` (the interpolation) relaxed
+    with NEB_CORE_SETTINGS and the chain's spring constants, every image's energy and gradient through the
+    engine. Returns (the band as a Chain of the evaluated nodes, a record for the step's `path`)."""
+    from mepd.chain import Chain
+    from mepd.errors import ElectronicStructureError
+    from mepd.helper_functions import get_mass
+    from mepd.pathminimizers import neb_core
+
+    template = chain.nodes[0]
+    nodes: dict = {}
+
+    def evaluate(X_list, ids):
+        batch = [template.update_coords(np.asarray(x, dtype=float)) for x in X_list]
+        G = np.asarray(engine.compute_gradients(batch), dtype=float)
+        E = np.asarray(engine.compute_energies(batch), dtype=float)   # cached by the gradient call
+        nodes.update(zip(ids, batch))
+        return E, G
+
+    X0 = np.array([np.asarray(n.coords, dtype=float) for n in chain.nodes])
+    settings = neb_core.NEBSettings(**NEB_CORE_SETTINGS, k=float(chain_inputs.k), delta_k=float(chain_inputs.delta_k))
+    res = neb_core.run(X0, list(range(len(X0))), evaluate, settings, masses=np.array([get_mass(s) for s in template.symbols]),
+                       retry_on=(ElectronicStructureError,))
+    band = [nodes[i] for i in res.ids]
+    assert all(np.allclose(n.coords, x) for n, x in zip(band, res.X)), "neb_core: band and evaluated images differ"
+    converged = res.reason in ("converged", "ts_region")
+    info = {"neb_converged": converged, "neb_steps": int(res.steps["band"] + res.steps["climb"]),
+            "neb_core": {"reason": res.reason, "steps": dict(res.steps), "evaluations": dict(res.evaluations),
+                         "climb_image": None if res.climb_id is None else res.ids.index(res.climb_id)}}
+    if not converged:
+        info["neb_stop"] = str(res.reason)
+    return Chain.model_validate({"nodes": band, "parameters": chain_inputs}), info
+
+
 def gsm_settings(pmi) -> dict:
     """The fallback GSM's settings: GSM's own defaults, then the profile's `gsm_inputs` (as FSM-TS's fallback)."""
     from mepd.inputs import RunInputs
@@ -269,6 +308,10 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
                 path_info["gsm_converged"] = gsm.gsm_converged     # its own -TS- end, not its iteration limit
                 path_info["gsm_attempts"] = [dict(a) for a in gsm.gsm_attempts]   # each run's ending (stop label)
             minimizer = gsm
+        elif path_method == "NEB" and settings["neb"].get("core"):   # team42's neb_core (neb_inputs core = true)
+            band, info = neb_core_band(initial_chain(seed, chain_inputs, gi_inputs), engine, chain_inputs)
+            path_info.update(info)
+            minimizer = SimpleNamespace(optimized=band, chain_trajectory=[])
         elif path_method == "NEB":   # mepd's NEB (climbing image, the run's optimizer), its own step check off
             from mepd.errors import NoneConvergedException
             from mepd.neb import NEB
