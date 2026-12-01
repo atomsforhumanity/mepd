@@ -70,11 +70,10 @@ def test_screen_verdicts_with_min_edit_maps(records):
     assert agree >= 0.98 * total, dict(diff)
 
 
-def test_side_verdicts_follow_the_screen(records):
-    """PaperTest.side, one side at a time as the search asks it (listed endpoint = ref, IRC end = cand, the side's
-    SMILES, the screen's map), never says "same" where the screen's as-is verdict says the side is another species,
-    and says "same" on both sides of every reaction the screen passes as it is (not only through the mirror)."""
-    test = SP.PaperTest()
+def test_side_verdicts_follow_the_screen(records, monkeypatch):
+    """PaperTest.side, the call the search makes (listed endpoint = ref, IRC end = cand, the side's SMILES; min_edit
+    patched to return the screen's own map for the side), never says "same" where the screen fails the reaction, and
+    says "same" on both sides of every reaction the screen passes as it is (not only through the mirror)."""
     bad = []
     for rec in records:
         got = _verdicts(rec, rec["maps"])
@@ -84,31 +83,22 @@ def test_side_verdicts_follow_the_screen(records):
         d = dict(zip(("start", "end"), rec["smiles"].split(">>")))
         sides = {}
         for s in ("start", "end"):
-            R, C = test.st(L[s]), test.st(X[s])
+            test = SP.PaperTest()
             pi = rec["maps"].get(s)
-            sides[s] = _side_with_map(test, R, C, d[s], pi)
+            if isinstance(pi, list):
+                monkeypatch.setattr(SP, "min_edit", lambda P, Q, pi=pi: {k: int(v) for k, v in enumerate(pi)})
+            elif pi == "none":
+                monkeypatch.setattr(SP, "min_edit", lambda P, Q: None)
+            else:
+                monkeypatch.undo()
+            sides[s] = test.side(L[s], X[s], smiles=d[s], atom_map="min_edit")["verdict"]
+        monkeypatch.undo()
         as_is_pass = rec["expected"]["on"] == "pass" and _passes_as_is(rec, got)
         if as_is_pass and not all(v == "same" for v in sides.values()):
             bad.append((rec["id"], rec["stratum"], sides, "screen passes as is"))
         if rec["expected"]["on"] == "fail" and all(v == "same" for v in sides.values()):
             bad.append((rec["id"], rec["stratum"], sides, "screen fails"))
     assert not bad, f"{len(bad)}: {bad[:5]}"
-
-
-def _side_with_map(test, R, C, d, pi):
-    """PaperTest.side with an explicit map (the fixture's), else identity / min_edit as the search chooses."""
-    if pi is None or pi == "none":
-        return test.side(R.node, C.node, smiles=d, atom_map="identity" if R.sym == C.sym else "min_edit")["verdict"]
-    pim = {k: int(v) for k, v in enumerate(pi)}
-    c = SP.compare(C, R)
-    if c.graph:
-        return SP._after_graph(c, R, C, d)[0]
-    rs = SP.rule_side(R, C, pim)
-    if rs["state"] != "artifact":
-        return "other" if rs["state"] == "firm" else "ambiguous"
-    vs = [SP._after_graph(SP.compare(R, C, *SP.readings(R, C, rs)[k]), R, C, d, *SP.readings(R, C, rs)[k])[0]
-          for k in SP.READ]
-    return vs[0] if vs[0] == vs[1] else "ambiguous"
 
 
 def _passes_as_is(rec, got):
