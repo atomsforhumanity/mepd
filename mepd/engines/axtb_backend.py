@@ -194,6 +194,50 @@ def solvation_settings(solvent: str, model: str) -> dict:
 
 _RUNG_COUNTS: dict = {}
 
+#: The engine-call cap of one search (`mepd channels --max-engine-calls`, `work_cap`): every energy-and-gradient
+#: call of this module counts 1, every Hessian HESSIAN_CALLS_PER_ATOM x the atoms (its 3N gradient-equivalents
+#: by one-sided finite differences); a call that would pass the cap raises WorkCapReached before it runs. The
+#: count is of calls made, so the same inputs stop at the same call on any machine. Off (None) unless a search
+#: arms it; this process only (a forked worker counts its own).
+HESSIAN_CALLS_PER_ATOM = 3
+_WORK: dict = {"cap": None, "units": 0, "points": 0, "hessians": 0, "pid": None}
+
+
+def _work(kind: str, n_atoms: int) -> None:
+    if _WORK["cap"] is None or _WORK["pid"] != os.getpid():
+        return
+    units = 1 if kind == "point" else HESSIAN_CALLS_PER_ATOM * int(n_atoms)
+    if _WORK["units"] + units > _WORK["cap"]:
+        from mepd.errors import WorkCapReached
+
+        raise WorkCapReached(f"the search's engine-call cap ({_WORK['cap']}) is reached: {_WORK['units']} used "
+                             f"({_WORK['points']} energy-and-gradient calls, {_WORK['hessians']} Hessians)")
+    _WORK["units"] += units
+    _WORK["points" if kind == "point" else "hessians"] += 1
+
+
+def work_done() -> dict:
+    """The armed cap's count so far: {"cap", "units", "points", "hessians"} (units = points + Hessians x 3N)."""
+    return {k: _WORK[k] for k in ("cap", "units", "points", "hessians")}
+
+
+class work_cap:
+    """`with work_cap(n):` arms the engine-call cap for the block (n falsy: nothing armed), counting from 0."""
+
+    def __init__(self, cap):
+        self.cap = int(cap) if cap else None
+
+    def __enter__(self):
+        if self.cap is not None:
+            _WORK.update(cap=self.cap, units=0, points=0, hessians=0, pid=os.getpid())
+        return self
+
+    def __exit__(self, *exc):
+        if self.cap is not None:
+            self.used = work_done()
+            _WORK.update(cap=None, pid=None)
+        return False
+
 
 def _warn_rungs(res: dict, what: str) -> dict | None:
     """The retry rungs a composite's parts converged on ({part: rung}); None if none.
@@ -239,6 +283,7 @@ def point(node, *, threads: int = 1, conventions: str | None = None, settings: d
     if solvation:
         settings.update(solvation_settings(solvation["solvent"], solvation.get("model", "alpb")))
     numbers, positions, charge, uhf = _molecule(node)
+    _work("point", len(numbers))
     ladder = [settings]
     if "etemp" not in settings and "solvation_correction" not in settings:
         ladder += [{**settings, **fb} for fb in FALLBACKS]
@@ -291,6 +336,7 @@ def hessian(node, *, threads: int = 1, conventions: str | None = None, settings:
            (np.round(positions, 10) + 0.0).tobytes())
     if key in _HESSIANS:
         return _copied(_HESSIANS[key])
+    _work("hessian", len(numbers))
     t0, c0 = time.time(), time.thread_time()
     try:
         calc = _calculator(numbers, positions, charge, uhf, threads, conventions, settings, method)

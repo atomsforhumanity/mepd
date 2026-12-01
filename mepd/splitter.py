@@ -58,7 +58,7 @@ HONOURED_PATH_KEYS = ("step_verdict", "band_min_drop_kcal", "max_min_iter", "max
                       "todd_way", "dist_err", "phi", "drstep", "skip_identical_graphs", "direct_only",
                       "recursive_split_max_depth", "recursive_split_deadline", "max_path_searches",
                       "path_search_counter", "fallback", "gsm_inputs", "neb_inputs", "step_string",
-                      "grow_interpolation")
+                      "grow_interpolation", "species_test", "species_smiles")
 
 
 def enabled(inputs) -> bool:
@@ -80,6 +80,9 @@ def check_profile(inputs, given_keys=()) -> None:
     from mepd.errors import InputsError
 
     pmi = inputs.path_min_inputs
+    from mepd.species_paper import test_name
+
+    test_name(inputs)                      # species_test "mepd" (default) or "paper"; anything else is refused
     value = str(getattr(pmi, "step_verdict", "band") or "band").lower()
     if value not in ("band", "irc"):
         raise InputsError(f'[path_min_inputs] step_verdict must be "band" or "irc", not {value!r}.')
@@ -557,6 +560,7 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
     from mepd.compare import same_molecule
     from mepd.compute import energies
     from mepd.irc_step import fallback_method, is_identity_pair, run_step, settings_from
+    from mepd.species_paper import from_inputs as paper_species_test
 
     if isinstance(input_chain, list):
         input_chain = Chain.model_validate({"nodes": input_chain, "parameters": inputs.chain_inputs})
@@ -575,11 +579,24 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
             nodes[id(s)] = (s, structure_node(s))
         return nodes[id(s)][1]
 
-    def same(a: dict, b: dict, stereo: bool = True) -> bool:
-        return a is b or bool(same_molecule(as_node(a), as_node(b), stereo=stereo))
-
     a, b = plain_structure(start), plain_structure(end)
     nodes[id(a)], nodes[id(b)] = (a, start), (b, end)
+    # [path_min_inputs] species_test = "paper": the paper's species test decides (mepd/species_paper.py); the
+    # convention reads the dataset's SMILES of a side only against this pair's own ends, the search's species
+    species = paper_species_test(inputs)
+    side_smiles = species.side_smiles if species is not None else {}
+
+    def smiles_of(x: dict):
+        return side_smiles.get("start") if x is a else side_smiles.get("end") if x is b else None
+
+    def same(x: dict, y: dict, stereo: bool = True) -> bool:
+        if x is y:
+            return True
+        if species is not None and stereo:
+            if y is a or y is b:
+                x, y = y, x           # a pair end plays the listed endpoint
+            return species.same(as_node(x), as_node(y), smiles=smiles_of(x))
+        return bool(same_molecule(as_node(x), as_node(y), stereo=stereo))
     direct_only = bool(getattr(pmi, "direct_only", False))
     step_string = step_string_method(pmi)
     fallback = fallback_method(pmi)            # "GSM" (default), "NEB" or None
@@ -599,7 +616,14 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
             pass
 
     def identity(x: dict, y: dict) -> bool:
+        if species is not None:
+            return x is not y and species.identity(as_node(x), as_node(y))
         return x is not y and is_identity_pair(as_node(x), as_node(y))
+
+    paper = {} if species is None else {"species": species}
+
+    def ends_smiles(x: dict, y: dict) -> dict:
+        return {} if species is None else {"end_smiles": (smiles_of(x), smiles_of(y))}
 
     if same(a, b) and not identity(a, b):
         e_floor = 0.0                      # nothing is searched: the root is "identical_endpoints", as today
@@ -607,14 +631,17 @@ def run_tree(inputs, input_chain, tree_node_index: int = 0):
         e_floor = float(np.min(energies([start, end], engine)))
     root, summary = split_route(
         a, b, step=lambda x, y, band_split: run_step(as_node(x), as_node(y), engine, settings, band_split=band_split,
-                                                     path_method=step_string),
+                                                     path_method=step_string, **paper, **ends_smiles(x, y)),
         same=same, e_floor=e_floor, params=params, over=lambda: search_control.search_over(pmi),
         started=lambda: search_control.count_path_search(pmi), on_target=on_target, on_piece=on_piece,
         first_index=int(tree_node_index),
         fallback_step=(lambda x, y, band_split: run_step(as_node(x), as_node(y), engine, settings, band_split=band_split,
-                                                         path_method=fallback)) if fallback else None,
+                                                         path_method=fallback, **paper, **ends_smiles(x, y)))
+        if fallback else None,
         identity=identity, fallback_name=fallback or "GSM")
     tree = tree_node(root, parameters)
+    if species is not None:
+        summary["species_test"] = species.summary()      # how the paper's test decided (a record)
     tree.irc_split_summary = summary
     if tree.data is not None:
         tree.data.irc_step["route"] = summary          # into node_<root>_step.json and tree.json

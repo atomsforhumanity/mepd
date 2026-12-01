@@ -376,6 +376,12 @@ def channels(
         "wall-clock budget, the same inputs stop at the same search on any machine (with one pair at a "
         "time: --workers 1, --no-parallel). 0 (default) = no cap.",
     ),
+    max_engine_calls: int = typer.Option(
+        0, "--max-engine-calls",
+        help="A cap on the search's work, counted in engine calls (axtb only): each energy and gradient counts 1, "
+        "each Hessian 3 x the atoms. The call that would pass it ends the search at once, with nothing "
+        "classified, as a wall-clock kill would, but at the same call on any machine. 0 (default) = no cap.",
+    ),
     direct_only: Optional[bool] = typer.Option(
         None, "--direct-only/--allow-multistep",
         help="--direct-only: focus compute on the queried pair. When a path search splits, only the pieces "

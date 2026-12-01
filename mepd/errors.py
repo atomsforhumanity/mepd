@@ -205,3 +205,9 @@ def extract_electronic_structure_error_details(obj: Any, *, limit: int = 8) -> l
             break
 
     return details
+
+
+class WorkCapReached(BaseException):
+    """The search's engine-call cap (`mepd channels --max-engine-calls`) was reached. A BaseException, as the
+    task runner's SIGTERM is turned into one: every `except Exception` on the way (a failed stage, a dropped
+    conformer) lets it through, so the search ends where it is, whatever it was doing, the same on any machine."""

@@ -589,6 +589,23 @@ def _register_route_class(known: list, node) -> int:
     return len(known) - 1
 
 
+def _paper_route_class(paper, start_node, end_node):
+    """`_register_route_class` with the paper's species test (`species_test = "paper"`): the --start and --end
+    classes are read with their side of the dataset's SMILES (the convention); --start shares the pairs' atom
+    numbering (the identity map), --end's is its own (min_edit's map); any other class is a species the search
+    found, in the pairs' numbering, compared without the convention."""
+
+    def register(known: list, node) -> int:
+        for i, rep in enumerate(known):
+            side = "start" if rep is start_node else "end" if rep is end_node else None
+            if paper.same(rep, node, smiles=paper.side_smiles.get(side) if side else None,
+                          atom_map="min_edit" if rep is end_node else "identity"):
+                return i
+        known.append(node)
+        return len(known) - 1
+    return register
+
+
 def _cluster_by_ts_identity(candidates: list[tuple]) -> list[list[tuple]]:
     """Sort `(ts_node, irc_chain, label)` candidates into classes of the same
     transition state: the connected groups under
@@ -1091,12 +1108,18 @@ def _discover_channels(
     # every IRC endpoint is then registered against the same list, which is
     # what lets a multi-leg route be recognized as reaching the real product.
     species: list = []
-    start_cls = _register_route_class(species, start_node)
-    end_cls = _register_route_class(species, end_node)
+    # [path_min_inputs] species_test = "paper": the classes are the paper's species (mepd/species_paper.py)
+    from mepd.species_paper import from_inputs as paper_species_test
+
+    paper = paper_species_test(run_inputs)
+    register = _register_route_class if paper is None else _paper_route_class(paper, start_node, end_node)
+    bonded = _same_atoms_bonded if paper is None else paper.same_atoms_bonded
+    start_cls = register(species, start_node)
+    end_cls = register(species, end_node)
     degenerate_pair = start_cls == end_cls
     # An identity reaction: one species at both ends, other atoms bonded (Cl- + CH3Cl -> ClCH3 + Cl-).
     # Its channels are the steps whose IRC ends are that species with other atoms bonded.
-    identity_pair = degenerate_pair and not _same_atoms_bonded(start_node, end_node)
+    identity_pair = degenerate_pair and not bonded(start_node, end_node)
     if identity_pair:
         _log(
             "--start and --end are one species with other atoms bonded (an identity reaction): a step whose "
@@ -1151,8 +1174,8 @@ def _discover_channels(
             continue
 
         irc_first, irc_last = result.irc_chain[0], result.irc_chain[-1]
-        i = _register_route_class(species, irc_first)
-        j = _register_route_class(species, irc_last)
+        i = register(species, irc_first)
+        j = register(species, irc_last)
         if start_irc_ends is not None:
             for cls, node, which in ((i, irc_first, "first"), (j, irc_last, "last")):
                 try:
@@ -1160,7 +1183,7 @@ def _discover_channels(
                         start_irc_ends.append((float(node.energy), label, which))
                 except Exception:
                     pass   # an end without an energy cannot be the zero
-        if i == j and not (identity_pair and i == start_cls and not _same_atoms_bonded(irc_first, irc_last)):
+        if i == j and not (identity_pair and i == start_cls and not bonded(irc_first, irc_last)):
             # IRC collapsed to the same minimum on both sides -- not a
             # genuine two-minima step. (A step of an identity reaction is
             # kept: the same species, other atoms bonded. Its key below is
@@ -1279,6 +1302,8 @@ def _discover_channels(
     )
     for reason, n in sorted(irc_failed_reasons.items(), key=lambda kv: -kv[1]):
         _log(f"  {n} IRC(s) failed: {reason}")
+    if stage_yield is not None and paper is not None:
+        stage_yield["species_test"] = paper.summary()          # how the paper's test decided (a record)
     if stage_yield is not None:
         n_steps = sum(len(c) for c in edge_candidates.values())
         stage_yield.update(
@@ -1341,6 +1366,7 @@ class ChannelsOptions:
     workers: int = 0
     search_budget: float = 0.0
     max_path_searches: int = 0
+    max_engine_calls: int = 0
     direct_only: Optional[bool] = None
     validate_minima_with_hessian: bool = True
     hessian_minimum_frequency_cutoff: float = -20.0
@@ -1371,6 +1397,8 @@ class ChannelsOptions:
             raise InputsError("--pair-from must be both, start, end or start+end.")
         if self.rmsd_cutoff <= 0:
             raise InputsError("--rmsd-cutoff must be a positive number.")
+        if self.max_engine_calls < 0:
+            raise InputsError(f"--max-engine-calls must be >= 0 (0 = no cap), got {self.max_engine_calls}.")
         if self.max_pairs < 0:
             raise InputsError("--max-pairs must be a non-negative integer (0 = no cap).")
         if self.rdkit_ewin is not None and self.rdkit_ewin <= 0:
@@ -1439,6 +1467,36 @@ def apply_options(run_inputs: RunInputs, options: ChannelsOptions) -> None:
 
 
 def run_channels(
+    start_node,
+    end_node,
+    run_inputs: RunInputs,
+    options: ChannelsOptions,
+    output: Path,
+    *,
+    endpoints_are_guesses: bool = False,
+    numbering_from_atom_maps: bool = False,
+) -> None:
+    """`_run_channels` (below), within the search's engine-call cap when `options.max_engine_calls` is set: every
+    energy-and-gradient call of the axtb engine counts 1 and every Hessian 3 x the atoms, and the call that
+    would pass the cap raises mepd.errors.WorkCapReached (a BaseException, like the task runner's SIGTERM), so
+    the search ends there with nothing classified, the same on any machine. axtb only."""
+    if not options.max_engine_calls:
+        return _run_channels(start_node, end_node, run_inputs, options, output,
+                             endpoints_are_guesses=endpoints_are_guesses,
+                             numbering_from_atom_maps=numbering_from_atom_maps)
+    from mepd.engines.axtb_backend import work_cap
+    from mepd.errors import InputsError
+
+    if getattr(run_inputs.engine, "backend", None) != "axtb":
+        raise InputsError("--max-engine-calls counts the axtb engine's calls; this profile's engine is not "
+                          "g-xTB through axtb.")
+    with work_cap(options.max_engine_calls):
+        return _run_channels(start_node, end_node, run_inputs, options, output,
+                             endpoints_are_guesses=endpoints_are_guesses,
+                             numbering_from_atom_maps=numbering_from_atom_maps)
+
+
+def _run_channels(
     start_node,
     end_node,
     run_inputs: RunInputs,

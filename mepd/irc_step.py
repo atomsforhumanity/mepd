@@ -265,10 +265,14 @@ def _frequency_summary(freqs, cutoff_cm: float) -> dict:
 
 
 # ---------------------------------------------------------------- the step
-def run_step(start, end, engine, settings: dict, *, band_split: bool = False, path_method: str = "FSM") -> StepResult:
+def run_step(start, end, engine, settings: dict, *, band_split: bool = False, path_method: str = "FSM",
+             species=None, end_smiles: tuple = (None, None)) -> StepResult:
     """One step for the pair (`start`, `end`: StructureNodes in the same atom order). See the module docstring.
     `path_method`: "FSM" (the freezing string), "geodesic" (the interpolation itself, no optimization: the string
-    the other methods start from; `[path_min_inputs] step_string = "geodesic"`) or "GSM" (with `settings["gsm"]`)."""
+    the other methods start from; `[path_min_inputs] step_string = "geodesic"`) or "GSM" (with `settings["gsm"]`).
+    `species`: a mepd.species_paper.PaperTest (`species_test = "paper"`) labels the ends with the paper's species
+    test instead of same_molecule; `end_smiles`: the dataset's SMILES of the start's and the end's side when the
+    piece end is the search's --start / --end species (the convention reads it), else None."""
     from mepd.chain import Chain
     from mepd.compare import same_molecule
     from mepd.compute import IMAGINARY_CUTOFF_CM, energies, find_ts, irc, minimize
@@ -292,12 +296,24 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
     def energy(node) -> float:
         return float(energies(node, engine)[0])
 
-    identity = is_identity_pair(start, end)
+    if species is None:
+        same = lambda node, ref: bool(same_molecule(node, ref))  # noqa: E731
+        bonded = _same_atoms_bonded
+        identity = is_identity_pair(start, end)
+    else:   # the paper's test: `ref` plays the listed endpoint, with its side's SMILES at the search's ends
+        smiles_of = {id(start): end_smiles[0], id(end): end_smiles[1]}
+
+        def same(node, ref) -> bool:
+            if node is start or node is end:   # a key compared the other way round (band minima)
+                node, ref = ref, node
+            return species.same(ref, node, smiles=smiles_of.get(id(ref)))
+        bonded = species.same_atoms_bonded
+        identity = species.identity(start, end)
 
     def as_end(node, ref) -> bool:
         """`node` is the piece end `ref`: the same molecule; for an identity piece (team47 A1) also the same
         atoms bonded, which tells its start from its end."""
-        return bool(same_molecule(node, ref)) and (not identity or _same_atoms_bonded(node, ref))
+        return same(node, ref) and (not identity or bonded(node, ref))
 
     def label(node) -> str:
         return "A" if as_end(node, start) else "B" if as_end(node, end) else "new"
@@ -381,8 +397,8 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
                     found.append((i, m, label(m), energy(m)))
                 except Exception:
                     found.append((i, None, None, None))
-            keys = [None if m is None else _Key(m, same_molecule) for _, m, _, _ in found]
-            news = band_split_points(keys, _Key(start, same_molecule), _Key(end, same_molecule))
+            keys = [None if m is None else _Key(m, same) for _, m, _, _ in found]
+            news = band_split_points(keys, _Key(start, same), _Key(end, same))
             return [{"image": int(found[k][0]), "structure": plain_structure(found[k][1]), "energy": found[k][3]}
                     for k in news]
 
@@ -474,6 +490,9 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
                 rec["lowest_cm"] = freqs.lowest(3)
             try:
                 rec["energy"], rec["label"] = energy(node), label(node)
+                if species is not None:   # the paper's verdict against each piece end (a record)
+                    rec["species_paper"] = {k: species.side(ref, node, smiles=smiles_of.get(id(ref)))
+                                            for k, ref in (("A", start), ("B", end))}
                 if rec["label"] == "new":
                     rec["stereo_undetermined"] = undetermined(node)
             except Exception as exc:
@@ -485,8 +504,9 @@ def run_step(start, end, engine, settings: dict, *, band_split: bool = False, pa
     out["irc"]["ends"] = [rec for rec, _ in ends]
     if all(node is not None for _, node in ends):
         try:
-            out["irc"]["ends_same_molecule"] = bool(same_molecule(ends[0][1], ends[1][1])) and (
-                not identity or _same_atoms_bonded(ends[0][1], ends[1][1]))     # identity piece: also the same bonds
+            out["irc"]["ends_same_molecule"] = (bool(same_molecule(ends[0][1], ends[1][1])) if species is None else
+                                                species.same(ends[0][1], ends[1][1])) and (
+                not identity or bonded(ends[0][1], ends[1][1]))     # identity piece: also the same bonds
         except Exception:
             pass
     bad = [f"the IRC's {side} end: {rec['problem'] or 'no label'}" for side, (rec, _) in zip(("first", "last"), ends)
