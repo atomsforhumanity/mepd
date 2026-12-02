@@ -1,0 +1,210 @@
+[
+ {
+  "id": "ms_imine",
+  "status": "kept",
+  "seed": 13,
+  "natoms": 14,
+  "e_reactant": -249.68115013896778,
+  "e_product": -249.6866579070354,
+  "dE_kcal": -3.4561766430239165,
+  "bonds_changed": 6,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.91,
+  "seeds": [
+   {
+    "seed": 11,
+    "status": "kept",
+    "e_reactant": -249.68014832732013,
+    "e_product": -249.68665790493702,
+    "reason": null
+   },
+   {
+    "seed": 12,
+    "status": "kept",
+    "e_reactant": -249.68027183230487,
+    "e_product": -249.6866579051507,
+    "reason": null
+   },
+   {
+    "seed": 13,
+    "status": "kept",
+    "e_reactant": -249.68115013896778,
+    "e_product": -249.6866579070354,
+    "reason": null
+   },
+   {
+    "seed": 14,
+    "status": "kept",
+    "e_reactant": -249.6802718254678,
+    "e_product": -249.68378814511217,
+    "reason": null
+   },
+   {
+    "seed": 15,
+    "status": "kept",
+    "e_reactant": -249.68115013431466,
+    "e_product": -249.68665790559422,
+    "reason": null
+   }
+  ]
+ },
+ {
+  "id": "ms_aldol_enol",
+  "status": "kept",
+  "seed": 15,
+  "natoms": 11,
+  "e_reactant": -268.3512886530856,
+  "e_product": -268.3711564171468,
+  "dE_kcal": -12.467210175592852,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.41,
+  "seeds": [
+   {
+    "seed": 11,
+    "status": "kept",
+    "e_reactant": -268.3512886565409,
+    "e_product": -268.3702707411747,
+    "reason": null
+   },
+   {
+    "seed": 12,
+    "status": "kept",
+    "e_reactant": -268.35223002424766,
+    "e_product": -268.36991991417256,
+    "reason": null
+   },
+   {
+    "seed": 13,
+    "status": "kept",
+    "e_reactant": -268.3516001053885,
+    "e_product": -268.37025234614146,
+    "reason": null
+   },
+   {
+    "seed": 14,
+    "status": "kept",
+    "e_reactant": -268.3516001054617,
+    "e_product": -268.3692973188794,
+    "reason": null
+   },
+   {
+    "seed": 15,
+    "status": "kept",
+    "e_reactant": -268.3512886530856,
+    "e_product": -268.3711564171468,
+    "reason": null
+   }
+  ]
+ },
+ {
+  "id": "ms_acetal",
+  "status": "kept",
+  "seed": 12,
+  "natoms": 16,
+  "e_reactant": -345.9832787766233,
+  "e_product": -345.99476320607556,
+  "dE_kcal": -7.206588284773198,
+  "bonds_changed": 5,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 1.52,
+  "seeds": [
+   {
+    "seed": 11,
+    "status": "kept",
+    "e_reactant": -345.97634937900557,
+    "e_product": -345.9904544904687,
+    "reason": null
+   },
+   {
+    "seed": 12,
+    "status": "kept",
+    "e_reactant": -345.9832787766233,
+    "e_product": -345.99476320607556,
+    "reason": null
+   },
+   {
+    "seed": 13,
+    "status": "kept",
+    "e_reactant": -345.9790368496254,
+    "e_product": -345.9904544955318,
+    "reason": null
+   },
+   {
+    "seed": 14,
+    "status": "kept",
+    "e_reactant": -345.97712656927143,
+    "e_product": -345.9947632063303,
+    "reason": null
+   },
+   {
+    "seed": 15,
+    "status": "kept",
+    "e_reactant": -345.97265401983185,
+    "e_product": -345.9943226641902,
+    "reason": null
+   }
+  ]
+ },
+ {
+  "id": "ms_staudinger",
+  "status": "kept",
+  "seed": 14,
+  "natoms": 10,
+  "e_reactant": -247.2528863180534,
+  "e_product": -247.29602137514212,
+  "dE_kcal": -27.067656984693116,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.57,
+  "seeds": [
+   {
+    "seed": 11,
+    "status": "kept",
+    "e_reactant": -247.2518848519158,
+    "e_product": -247.2960213751422,
+    "reason": null
+   },
+   {
+    "seed": 12,
+    "status": "kept",
+    "e_reactant": -247.2528863164824,
+    "e_product": -247.29602137514215,
+    "reason": null
+   },
+   {
+    "seed": 13,
+    "status": "kept",
+    "e_reactant": -247.2528863179814,
+    "e_product": -247.2960213751421,
+    "reason": null
+   },
+   {
+    "seed": 14,
+    "status": "kept",
+    "e_reactant": -247.2528863180534,
+    "e_product": -247.29602137514212,
+    "reason": null
+   },
+   {
+    "seed": 15,
+    "status": "kept",
+    "e_reactant": -247.25288631633833,
+    "e_product": -247.29602137514217,
+    "reason": null
+   }
+  ]
+ }
+]

@@ -1,0 +1,772 @@
+[
+ {
+  "id": "bs00_c2no2",
+  "status": "kept",
+  "seed": null,
+  "natoms": 9,
+  "e_reactant": -263.27250571697084,
+  "e_product": -263.2790495172445,
+  "dE_kcal": -4.106296667695179,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   1,
+   0
+  ],
+  "wall_s": 1.4
+ },
+ {
+  "id": "bs01_c5ht",
+  "status": "kept",
+  "seed": null,
+  "natoms": 13,
+  "e_reactant": -195.27104904734517,
+  "e_product": -195.27104904752176,
+  "dE_kcal": -1.1080818359124578e-07,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.74
+ },
+ {
+  "id": "bs02_hcn",
+  "status": "kept",
+  "seed": null,
+  "natoms": 3,
+  "e_reactant": -93.43563747131992,
+  "e_product": -93.42425240251842,
+  "dE_kcal": 7.144238535084349,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.41
+ },
+ {
+  "id": "bs03_cope",
+  "status": "kept",
+  "seed": null,
+  "natoms": 16,
+  "e_reactant": -234.57339069332653,
+  "e_product": -234.57339069600056,
+  "dE_kcal": -1.6779779727987715e-06,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 1.24
+ },
+ {
+  "id": "bs04_cpht",
+  "status": "kept",
+  "seed": null,
+  "natoms": 11,
+  "e_reactant": -194.0835267661937,
+  "e_product": -194.08352676608257,
+  "dE_kcal": 6.97344274652778e-08,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.66
+ },
+ {
+  "id": "bs05_cycbut",
+  "status": "kept",
+  "seed": null,
+  "natoms": 10,
+  "e_reactant": -155.94956861145303,
+  "e_product": -155.9636539710514,
+  "dE_kcal": -8.838696592673093,
+  "bonds_changed": 1,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.89
+ },
+ {
+  "id": "bs06_dacp2",
+  "status": "kept",
+  "seed": null,
+  "natoms": 22,
+  "e_reactant": -388.173777766696,
+  "e_product": -388.2092307562617,
+  "dE_kcal": -22.24708683411653,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   1,
+   0
+  ],
+  "wall_s": 3.29
+ },
+ {
+  "id": "bs07_dacp_eth",
+  "status": "kept",
+  "seed": null,
+  "natoms": 17,
+  "e_reactant": -272.6588437360351,
+  "e_product": -272.7001862775359,
+  "dE_kcal": -25.942836470987928,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 1.35
+ },
+ {
+  "id": "bs08_dfcp",
+  "status": "kept",
+  "seed": null,
+  "natoms": 9,
+  "e_reactant": -316.33414586870276,
+  "e_product": -316.41084365529446,
+  "dE_kcal": -48.1285877211183,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.44
+ },
+ {
+  "id": "bs09_ene",
+  "status": "kept",
+  "seed": null,
+  "natoms": 15,
+  "e_reactant": -196.49177761138506,
+  "e_product": -196.45403850912226,
+  "dE_kcal": 23.681644210164745,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.6
+ },
+ {
+  "id": "bs10_grignard",
+  "status": "kept",
+  "seed": null,
+  "natoms": 37,
+  "e_reactant": -3582.5019844249523,
+  "e_product": -3582.477569366282,
+  "dE_kcal": 15.3206806239772,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 8.0
+ },
+ {
+  "id": "bs11_h2co",
+  "status": "kept",
+  "seed": null,
+  "natoms": 4,
+  "e_reactant": -114.4968829036188,
+  "e_product": -114.51434751899147,
+  "dE_kcal": -10.959211606119021,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.1
+ },
+ {
+  "id": "bs12_hf_eth",
+  "status": "kept",
+  "seed": null,
+  "natoms": 8,
+  "e_reactant": -179.04799703531276,
+  "e_product": -179.0619781532269,
+  "dE_kcal": -8.7732839482351,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.2
+ },
+ {
+  "id": "bs13_hydro",
+  "status": "kept",
+  "seed": null,
+  "natoms": 20,
+  "e_reactant": -460.60272243711256,
+  "e_product": -460.6064591767053,
+  "dE_kcal": -2.3448394963146324,
+  "bonds_changed": 6,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 2.43
+ },
+ {
+  "id": "bs14_meoh",
+  "status": "kept",
+  "seed": null,
+  "natoms": 6,
+  "e_reactant": -115.67814902123544,
+  "e_product": -115.72393074671456,
+  "dE_kcal": -28.728466474212873,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.24
+ },
+ {
+  "id": "bs15_oxirane",
+  "status": "kept",
+  "seed": null,
+  "natoms": 27,
+  "e_reactant": -652.7430613882834,
+  "e_product": -652.7129778843724,
+  "dE_kcal": 18.877683715260407,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 3.8
+ },
+ {
+  "id": "bs16_oxycope",
+  "status": "kept",
+  "seed": null,
+  "natoms": 14,
+  "e_reactant": -270.492048783093,
+  "e_product": -270.5249161195609,
+  "dE_kcal": -20.624565018727427,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.68
+ },
+ {
+  "id": "bs17_silane",
+  "status": "kept",
+  "seed": null,
+  "natoms": 5,
+  "e_reactant": -291.7544710643046,
+  "e_product": -291.84360416734825,
+  "dE_kcal": -55.93186660690886,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   2,
+   0
+  ],
+  "wall_s": 0.36
+ },
+ {
+  "id": "bs18_sn2",
+  "status": "kept",
+  "seed": null,
+  "natoms": 6,
+  "e_reactant": -599.988658568397,
+  "e_product": -600.0265289183459,
+  "dE_kcal": -23.76400337662343,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.16
+ },
+ {
+  "id": "bs19_sulfolene",
+  "status": "kept",
+  "seed": null,
+  "natoms": 13,
+  "e_reactant": -704.6548547045358,
+  "e_product": -704.6245506429983,
+  "dE_kcal": 19.016085715419905,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.79
+ },
+ {
+  "id": "zm011",
+  "status": "kept",
+  "seed": null,
+  "natoms": 14,
+  "e_reactant": -165.22618301474662,
+  "e_product": -165.21948176966117,
+  "dE_kcal": 4.20509477871707,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.93
+ },
+ {
+  "id": "zm016",
+  "status": "kept",
+  "seed": null,
+  "natoms": 11,
+  "e_reactant": -268.33723289487574,
+  "e_product": -268.38442721431113,
+  "dE_kcal": -29.614882564690312,
+  "bonds_changed": 5,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.46
+ },
+ {
+  "id": "zm031",
+  "status": "kept",
+  "seed": null,
+  "natoms": 18,
+  "e_reactant": -662.07283454268,
+  "e_product": -662.0696117291648,
+  "dE_kcal": 2.0223460137283538,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 1.37
+ },
+ {
+  "id": "zm032",
+  "status": "kept",
+  "seed": null,
+  "natoms": 7,
+  "e_reactant": -153.83050111483118,
+  "e_product": -153.8138114343824,
+  "dE_kcal": 10.472932599649509,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.13
+ },
+ {
+  "id": "zm040",
+  "status": "kept",
+  "seed": null,
+  "natoms": 8,
+  "e_reactant": -171.0716644705903,
+  "e_product": -171.08629180783973,
+  "dE_kcal": -9.178792703414393,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.36
+ },
+ {
+  "id": "zm045",
+  "status": "kept",
+  "seed": null,
+  "natoms": 13,
+  "e_reactant": -232.43688734567974,
+  "e_product": -232.39314605083683,
+  "dE_kcal": 27.44807691894884,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.55
+ },
+ {
+  "id": "zm055",
+  "status": "kept",
+  "seed": null,
+  "natoms": 10,
+  "e_reactant": -230.24660394919857,
+  "e_product": -230.25879581161013,
+  "dE_kcal": -7.650509168955325,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.38
+ },
+ {
+  "id": "zm087",
+  "status": "kept",
+  "seed": null,
+  "natoms": 20,
+  "e_reactant": -614.8624037236992,
+  "e_product": -614.8965772669707,
+  "dE_kcal": -21.444222162974945,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 1.63
+ },
+ {
+  "id": "zm089",
+  "status": "kept",
+  "seed": null,
+  "natoms": 17,
+  "e_reactant": -1626.2365389200731,
+  "e_product": -1626.2429516130096,
+  "dE_kcal": -4.024025571484502,
+  "bonds_changed": 6,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 1.64
+ },
+ {
+  "id": "zm095",
+  "status": "kept",
+  "seed": null,
+  "natoms": 20,
+  "e_reactant": -424.14719657416526,
+  "e_product": -424.1571407449261,
+  "dE_kcal": -6.2400613634959265,
+  "bonds_changed": 5,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 1.37
+ },
+ {
+  "id": "zm101",
+  "status": "kept",
+  "seed": null,
+  "natoms": 21,
+  "e_reactant": -461.4469394914046,
+  "e_product": -461.54924197899913,
+  "dE_kcal": -64.19578017935174,
+  "bonds_changed": 5,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 1.58
+ },
+ {
+  "id": "t1x_rxn0440",
+  "status": "kept",
+  "seed": null,
+  "natoms": 12,
+  "e_reactant": -306.4293533406841,
+  "e_product": -306.3508292702569,
+  "dE_kcal": 49.274598130106696,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.54
+ },
+ {
+  "id": "t1x_rxn1641",
+  "status": "kept",
+  "seed": null,
+  "natoms": 14,
+  "e_reactant": -270.4932731099772,
+  "e_product": -270.3901850946951,
+  "dE_kcal": 64.68870624539939,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.8
+ },
+ {
+  "id": "t1x_rxn8095",
+  "status": "kept",
+  "seed": null,
+  "natoms": 17,
+  "e_reactant": -346.9455597896786,
+  "e_product": -346.93190884580355,
+  "dE_kcal": 8.566096610644683,
+  "bonds_changed": 4,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.82
+ },
+ {
+  "id": "hcooh_dehydration",
+  "status": "kept",
+  "seed": 14,
+  "natoms": 5,
+  "e_reactant": -189.79135496851032,
+  "e_product": -189.7745761452262,
+  "dE_kcal": 10.528870573352881,
+  "bonds_changed": 3,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.19,
+  "seeds": [
+   {
+    "seed": 11,
+    "status": "kept",
+    "e_reactant": -189.79135496849278,
+    "e_product": -189.77457614492167,
+    "reason": null
+   },
+   {
+    "seed": 12,
+    "status": "kept",
+    "e_reactant": -189.79135496849037,
+    "e_product": -189.77457614458612,
+    "reason": null
+   },
+   {
+    "seed": 13,
+    "status": "kept",
+    "e_reactant": -189.79135496849642,
+    "e_product": -189.77457614360065,
+    "reason": null
+   },
+   {
+    "seed": 14,
+    "status": "kept",
+    "e_reactant": -189.79135496851032,
+    "e_product": -189.7745761452262,
+    "reason": null
+   },
+   {
+    "seed": 15,
+    "status": "kept",
+    "e_reactant": -189.7913549684812,
+    "e_product": -189.77457613920384,
+    "reason": null
+   }
+  ]
+ },
+ {
+  "id": "claisen_ave",
+  "status": "kept",
+  "seed": 12,
+  "natoms": 14,
+  "e_reactant": -270.49170921446165,
+  "e_product": -270.5249160855617,
+  "dE_kcal": -20.83762621717744,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 0.52,
+  "seeds": [
+   {
+    "seed": 11,
+    "status": "kept",
+    "e_reactant": -270.4881450308486,
+    "e_product": -270.52491608564065,
+    "reason": null
+   },
+   {
+    "seed": 12,
+    "status": "kept",
+    "e_reactant": -270.49170921446165,
+    "e_product": -270.5249160855617,
+    "reason": null
+   },
+   {
+    "seed": 13,
+    "status": "kept",
+    "e_reactant": -270.48814503084225,
+    "e_product": -270.5239994370561,
+    "reason": null
+   },
+   {
+    "seed": 14,
+    "status": "kept",
+    "e_reactant": -270.4881450308476,
+    "e_product": -270.52522755580515,
+    "reason": null
+   },
+   {
+    "seed": 15,
+    "status": "kept",
+    "e_reactant": -270.488145030843,
+    "e_product": -270.5249160856136,
+    "reason": null
+   }
+  ]
+ },
+ {
+  "id": "isoprene_ma_para",
+  "status": "kept",
+  "seed": 15,
+  "natoms": 25,
+  "e_reactant": -501.762377852861,
+  "e_product": -501.82989352960755,
+  "dE_kcal": -42.36672680198309,
+  "bonds_changed": 2,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 2.14,
+  "seeds": [
+   {
+    "seed": 11,
+    "status": "kept",
+    "e_reactant": -501.7624790065737,
+    "e_product": -501.743187646524,
+    "reason": null
+   },
+   {
+    "seed": 12,
+    "status": "kept",
+    "e_reactant": -501.76382615255676,
+    "e_product": -501.74055239261406,
+    "reason": null
+   },
+   {
+    "seed": 13,
+    "status": "kept",
+    "e_reactant": -501.762993485071,
+    "e_product": -501.73364758358906,
+    "reason": null
+   },
+   {
+    "seed": 14,
+    "status": "kept",
+    "e_reactant": -501.7644730084538,
+    "e_product": -501.74318764794987,
+    "reason": null
+   },
+   {
+    "seed": 15,
+    "status": "kept",
+    "e_reactant": -501.762377852861,
+    "e_product": -501.82989352960755,
+    "reason": null
+   }
+  ]
+ },
+ {
+  "id": "aminolysis_meoac",
+  "status": "kept",
+  "seed": 12,
+  "natoms": 15,
+  "e_reactant": -324.9564396366331,
+  "e_product": -324.9632757310013,
+  "dE_kcal": -4.28971398121928,
+  "bonds_changed": 4,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 1.05,
+  "seeds": [
+   {
+    "seed": 11,
+    "status": "kept",
+    "e_reactant": -324.9561178306412,
+    "e_product": -324.96327573091713,
+    "reason": null
+   },
+   {
+    "seed": 12,
+    "status": "kept",
+    "e_reactant": -324.9564396366331,
+    "e_product": -324.9632757310013,
+    "reason": null
+   },
+   {
+    "seed": 13,
+    "status": "kept",
+    "e_reactant": -324.95611783085366,
+    "e_product": -324.9632757272605,
+    "reason": null
+   },
+   {
+    "seed": 14,
+    "status": "kept",
+    "e_reactant": -324.9561178304373,
+    "e_product": -324.9632757300255,
+    "reason": null
+   },
+   {
+    "seed": 15,
+    "status": "kept",
+    "e_reactant": -324.9546675642294,
+    "e_product": -324.9596070911252,
+    "reason": null
+   }
+  ]
+ },
+ {
+  "id": "methanolysis_accl",
+  "status": "kept",
+  "seed": 11,
+  "natoms": 13,
+  "e_reactant": -729.1858970830398,
+  "e_product": -729.187436832814,
+  "dE_kcal": -0.9662075709150586,
+  "bonds_changed": 4,
+  "saddle_escapes": [
+   0,
+   0
+  ],
+  "wall_s": 1.09,
+  "seeds": [
+   {
+    "seed": 11,
+    "status": "kept",
+    "e_reactant": -729.1858970830398,
+    "e_product": -729.187436832814,
+    "reason": null
+   },
+   {
+    "seed": 12,
+    "status": "kept",
+    "e_reactant": -729.1840486778053,
+    "e_product": -729.1874368321255,
+    "reason": null
+   },
+   {
+    "seed": 13,
+    "status": "kept",
+    "e_reactant": -729.1792882801852,
+    "e_product": -729.1874368338725,
+    "reason": null
+   },
+   {
+    "seed": 14,
+    "status": "kept",
+    "e_reactant": -729.1826886434933,
+    "e_product": -729.1842117619841,
+    "reason": null
+   },
+   {
+    "seed": 15,
+    "status": "kept",
+    "e_reactant": -729.1792882569179,
+    "e_product": -729.1874368338998,
+    "reason": null
+   }
+  ]
+ }
+]

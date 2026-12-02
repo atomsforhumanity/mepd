@@ -1,0 +1,20 @@
+{
+  "about": "Multi-step part of the team42 NEB speed set, fixed 2026-11-17 before any multi-step run (Jan: deployment runs this path method inside mepd's recursive splitting on reactions that are surely multistep). Three sources: constructive two-step chains of Zimmerman 2013 reactions sharing a reactant (ms_build.py, its rule in its docstring; intermediate guaranteed at the level), published / textbook multi-step mechanisms from SMILES (ends mapped by mepd, prepare.py's 5-seed rule), and the single-step set's four reactions whose baseline TSs joined one end to a new minimum (they keep their single-set split). Categories assigned here; split by split.py's rule within each category except from_single.",
+  "citations": {
+    "ZM": "P. M. Zimmerman, J. Chem. Theory Comput. 9, 3043 (2013), doi:10.1021/ct400319w (pysisyphus geom_library/zimmerman @a4ce10d)",
+    "HS1998": "N. E. Hall, B. J. Smith, J. Phys. Chem. A 102, 4930 (1998): imine formation via a carbinolamine, ab initio (citation from memory, not re-read)",
+    "C1993": "F. P. Cossio, J. M. Ugalde, X. Lopez, B. Lecea, C. Palomo, J. Am. Chem. Soc. 115, 995 (1993): Staudinger ketene + imine [2+2] through a zwitterionic intermediate (citation from memory, not re-read)",
+    "TEXT": "textbook mechanism; no QM characterization checked"
+  },
+  "chains": "ms_build.py -> set_ms/chains_log.json (10 chains, category zm_chain)",
+  "reactions": [
+    {"id": "ms_imine",    "src": "HS1998", "smiles": "CC=O.CN>>C/C=N/C.O",   "charge": 0, "cat": "lit_smiles", "what": "acetaldehyde + methylamine -> imine + water, via carbinolamine"},
+    {"id": "ms_aldol_enol","src": "ZM",    "smiles": "CC=O.C=O>>O=CCCO",     "charge": 0, "cat": "lit_smiles", "what": "acetaldehyde + formaldehyde -> 3-hydroxypropanal via vinyl alcohol (ZM cases 032 and 016)"},
+    {"id": "ms_acetal",   "src": "TEXT",   "smiles": "C=O.CO.CO>>COCOC.O",   "charge": 0, "cat": "lit_smiles", "what": "formaldehyde + 2 methanol -> dimethoxymethane + water, via the hemiacetal"},
+    {"id": "ms_staudinger","src": "C1993", "smiles": "C=C=O.C=N>>O=C1CCN1",  "charge": 0, "cat": "lit_smiles", "what": "ketene + methanimine -> 2-azetidinone, via a zwitterion"},
+    {"id": "ms_isoprene_ma_para", "from": "isoprene_ma_para", "cat": "from_single", "what": "isoprene + methyl acrylate (para): baseline TSs from one end to a new minimum"},
+    {"id": "ms_t1x_rxn8095",      "from": "t1x_rxn8095",      "cat": "from_single", "what": "Transition1x rxn8095: baseline steps"},
+    {"id": "ms_zm087",            "from": "zm087",            "cat": "from_single", "what": "oxirane + PMe3: baseline steps (source TS joins R to a new minimum at g-xTB)"},
+    {"id": "ms_zm095",            "from": "zm095",            "cat": "from_single", "what": "allyl phenyl ether rearrangement: baseline steps"}
+  ]
+}

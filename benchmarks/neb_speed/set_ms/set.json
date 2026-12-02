@@ -1,0 +1,324 @@
+{
+ "level": {
+  "engine": "gxtb",
+  "backend": "axtb",
+  "axtb_conventions": "gxtb",
+  "n_threads": 1,
+  "n_parallel": 1
+ },
+ "epoch": {
+  "epoch": "23e0c9e079/axtb-0.1.0/gxtb",
+  "mepd_commit": "23e0c9e07985e08804e82e98ac64604479f7a79f",
+  "mepd_diff_sha": null,
+  "mepd_file": "/home/user/astera/data/worktrees/team42-bench/mepd/__init__.py",
+  "axtb_version": "0.1.0",
+  "level": {
+   "engine": "gxtb",
+   "backend": "axtb",
+   "axtb_conventions": "gxtb",
+   "n_threads": 1,
+   "n_parallel": 1
+  },
+  "gsm_binary": "/home/user/.local/opt/gsm/bin/gsm",
+  "gsm_sha256": "28a376fb8a88bad6",
+  "image": null
+ },
+ "citations": {
+  "ZM": "P. M. Zimmerman, J. Chem. Theory Comput. 9, 3043 (2013), doi:10.1021/ct400319w (pysisyphus geom_library/zimmerman @a4ce10d)",
+  "HS1998": "N. E. Hall, B. J. Smith, J. Phys. Chem. A 102, 4930 (1998): imine formation via a carbinolamine, ab initio (citation from memory, not re-read)",
+  "C1993": "F. P. Cossio, J. M. Ugalde, X. Lopez, B. Lecea, C. Palomo, J. Am. Chem. Soc. 115, 995 (1993): Staudinger ketene + imine [2+2] through a zwitterionic intermediate (citation from memory, not re-read)",
+  "TEXT": "textbook mechanism; no QM characterization checked"
+ },
+ "reactions": [
+  {
+   "id": "zmc_001_002",
+   "src": "ZM",
+   "cat": "zm_chain",
+   "charge": 0,
+   "multiplicity": 1,
+   "what": "Zimmerman case_001 product -> shared reactant -> case_002 product",
+   "dataset_intermediates": [
+    "intermediate_dataset.xyz"
+   ],
+   "split": "dev",
+   "natoms": 12,
+   "e_reactant": -164.0687920475814,
+   "e_product": -164.0629069559219,
+   "dE_kcal": 3.6929507716994507,
+   "bonds_changed": 8
+  },
+  {
+   "id": "zmc_016_027",
+   "src": "ZM",
+   "cat": "zm_chain",
+   "charge": 0,
+   "multiplicity": 1,
+   "what": "Zimmerman case_016 product -> shared reactant -> case_027 product",
+   "dataset_intermediates": [
+    "intermediate_dataset.xyz"
+   ],
+   "split": "heldout",
+   "natoms": 11,
+   "e_reactant": -268.38442721431113,
+   "e_product": -268.3472634040328,
+   "dE_kcal": 23.32064303959918,
+   "bonds_changed": 3
+  },
+  {
+   "id": "zmc_042_045",
+   "src": "ZM",
+   "cat": "zm_chain",
+   "charge": 0,
+   "multiplicity": 1,
+   "what": "Zimmerman case_042 product -> shared reactant -> case_045 product",
+   "dataset_intermediates": [
+    "intermediate_dataset.xyz"
+   ],
+   "split": "dev",
+   "natoms": 13,
+   "e_reactant": -232.4328107457666,
+   "e_product": -232.39314605083683,
+   "dE_kcal": 24.8899718517498,
+   "bonds_changed": 3
+  },
+  {
+   "id": "zmc_030_031",
+   "src": "ZM",
+   "cat": "zm_chain",
+   "charge": 0,
+   "multiplicity": 1,
+   "what": "Zimmerman case_030 product -> shared reactant -> case_031 product",
+   "dataset_intermediates": [
+    "intermediate_dataset.xyz"
+   ],
+   "split": "heldout",
+   "natoms": 18,
+   "e_reactant": -662.0732276586807,
+   "e_product": -662.0696117291648,
+   "dE_kcal": 2.269030028571738,
+   "bonds_changed": 5
+  },
+  {
+   "id": "zmc_088_092",
+   "src": "ZM",
+   "cat": "zm_chain",
+   "charge": 0,
+   "multiplicity": 1,
+   "what": "Zimmerman case_088 product -> shared reactant -> case_092 product",
+   "dataset_intermediates": [
+    "intermediate_dataset.xyz"
+   ],
+   "split": "dev",
+   "natoms": 17,
+   "e_reactant": -1626.2354814378336,
+   "e_product": -1626.2256909949342,
+   "dE_kcal": 6.143595674048205,
+   "bonds_changed": 3
+  },
+  {
+   "id": "zmc_075_078",
+   "src": "ZM",
+   "cat": "zm_chain",
+   "charge": 0,
+   "multiplicity": 1,
+   "what": "Zimmerman case_075 product -> shared reactant -> case_078 product",
+   "dataset_intermediates": [
+    "intermediate_dataset.xyz"
+   ],
+   "split": "heldout",
+   "natoms": 16,
+   "e_reactant": -234.6014075795825,
+   "e_product": -234.57327109356547,
+   "dE_kcal": 17.655911540765512,
+   "bonds_changed": 4
+  },
+  {
+   "id": "zmc_096_097",
+   "src": "ZM",
+   "cat": "zm_chain",
+   "charge": 0,
+   "multiplicity": 1,
+   "what": "Zimmerman case_096 product -> shared reactant -> case_097 product",
+   "dataset_intermediates": [
+    "intermediate_dataset.xyz"
+   ],
+   "split": "heldout",
+   "natoms": 20,
+   "e_reactant": -424.1574843827105,
+   "e_product": -424.14641811976526,
+   "dE_kcal": 6.944184839910067,
+   "bonds_changed": 4
+  },
+  {
+   "id": "zmc_011_015",
+   "src": "ZM",
+   "cat": "zm_chain",
+   "charge": 0,
+   "multiplicity": 1,
+   "what": "Zimmerman case_011 product -> shared reactant -> case_015 product",
+   "dataset_intermediates": [
+    "intermediate_dataset.xyz"
+   ],
+   "split": "dev",
+   "natoms": 14,
+   "e_reactant": -165.21948176966117,
+   "e_product": -165.19450698874903,
+   "dE_kcal": 15.671911633445905,
+   "bonds_changed": 6
+  },
+  {
+   "id": "zmc_061_071",
+   "src": "ZM",
+   "cat": "zm_chain",
+   "charge": 0,
+   "multiplicity": 1,
+   "what": "Zimmerman case_061 product -> shared reactant -> case_071 product",
+   "dataset_intermediates": [
+    "intermediate_dataset.xyz"
+   ],
+   "split": "dev",
+   "natoms": 11,
+   "e_reactant": -173.23078806917897,
+   "e_product": -173.2150603262959,
+   "dE_kcal": 9.86930766375511,
+   "bonds_changed": 5
+  },
+  {
+   "id": "zmc_039_040",
+   "src": "ZM",
+   "cat": "zm_chain",
+   "charge": 0,
+   "multiplicity": 1,
+   "what": "Zimmerman case_039 product -> shared reactant -> case_040 product",
+   "dataset_intermediates": [
+    "intermediate_dataset.xyz"
+   ],
+   "split": "dev",
+   "natoms": 8,
+   "e_reactant": -171.02328147025352,
+   "e_product": -171.08629180783973,
+   "dE_kcal": -39.539583795282766,
+   "bonds_changed": 4
+  },
+  {
+   "id": "ms_imine",
+   "src": "HS1998",
+   "smiles": "CC=O.CN>>C/C=N/C.O",
+   "charge": 0,
+   "cat": "lit_smiles",
+   "what": "acetaldehyde + methylamine -> imine + water, via carbinolamine",
+   "multiplicity": 1,
+   "split": "heldout",
+   "natoms": 14,
+   "e_reactant": -249.68115013896778,
+   "e_product": -249.6866579070354,
+   "dE_kcal": -3.4561766430239165,
+   "bonds_changed": 6
+  },
+  {
+   "id": "ms_aldol_enol",
+   "src": "ZM",
+   "smiles": "CC=O.C=O>>O=CCCO",
+   "charge": 0,
+   "cat": "lit_smiles",
+   "what": "acetaldehyde + formaldehyde -> 3-hydroxypropanal via vinyl alcohol (ZM cases 032 and 016)",
+   "multiplicity": 1,
+   "split": "dev",
+   "natoms": 11,
+   "e_reactant": -268.3512886530856,
+   "e_product": -268.3711564171468,
+   "dE_kcal": -12.467210175592852,
+   "bonds_changed": 3
+  },
+  {
+   "id": "ms_acetal",
+   "src": "TEXT",
+   "smiles": "C=O.CO.CO>>COCOC.O",
+   "charge": 0,
+   "cat": "lit_smiles",
+   "what": "formaldehyde + 2 methanol -> dimethoxymethane + water, via the hemiacetal",
+   "multiplicity": 1,
+   "split": "heldout",
+   "natoms": 16,
+   "e_reactant": -345.9832787766233,
+   "e_product": -345.99476320607556,
+   "dE_kcal": -7.206588284773198,
+   "bonds_changed": 5
+  },
+  {
+   "id": "ms_staudinger",
+   "src": "C1993",
+   "smiles": "C=C=O.C=N>>O=C1CCN1",
+   "charge": 0,
+   "cat": "lit_smiles",
+   "what": "ketene + methanimine -> 2-azetidinone, via a zwitterion",
+   "multiplicity": 1,
+   "split": "dev",
+   "natoms": 10,
+   "e_reactant": -247.25288631805338,
+   "e_product": -247.29602137514212,
+   "dE_kcal": -27.06765698471095,
+   "bonds_changed": 2
+  },
+  {
+   "id": "ms_isoprene_ma_para",
+   "from": "isoprene_ma_para",
+   "cat": "from_single",
+   "what": "isoprene + methyl acrylate (para): baseline TSs from one end to a new minimum",
+   "src": "MEPD",
+   "charge": 0,
+   "multiplicity": 1,
+   "split": "heldout",
+   "natoms": 25,
+   "e_reactant": -501.762377852861,
+   "e_product": -501.82989352960755,
+   "dE_kcal": -42.36672680198309,
+   "bonds_changed": 2
+  },
+  {
+   "id": "ms_t1x_rxn8095",
+   "from": "t1x_rxn8095",
+   "cat": "from_single",
+   "what": "Transition1x rxn8095: baseline steps",
+   "src": "T1X",
+   "charge": 0,
+   "multiplicity": 1,
+   "split": "heldout",
+   "natoms": 17,
+   "e_reactant": -346.9455597896786,
+   "e_product": -346.93190884580355,
+   "dE_kcal": 8.566096610644683,
+   "bonds_changed": 4
+  },
+  {
+   "id": "ms_zm087",
+   "from": "zm087",
+   "cat": "from_single",
+   "what": "oxirane + PMe3: baseline steps (source TS joins R to a new minimum at g-xTB)",
+   "src": "ZM",
+   "charge": 0,
+   "multiplicity": 1,
+   "split": "dev",
+   "natoms": 20,
+   "e_reactant": -614.8624037236992,
+   "e_product": -614.8965772669707,
+   "dE_kcal": -21.444222162974945,
+   "bonds_changed": 3
+  },
+  {
+   "id": "ms_zm095",
+   "from": "zm095",
+   "cat": "from_single",
+   "what": "allyl phenyl ether rearrangement: baseline steps",
+   "src": "ZM",
+   "charge": 0,
+   "multiplicity": 1,
+   "split": "heldout",
+   "natoms": 20,
+   "e_reactant": -424.14719657416526,
+   "e_product": -424.1571407449261,
+   "dE_kcal": -6.2400613634959265,
+   "bonds_changed": 5
+  }
+ ]
+}
