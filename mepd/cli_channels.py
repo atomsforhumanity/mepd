@@ -370,6 +370,17 @@ def channels(
         "wall-clock budget, the same inputs stop at the same search on any machine (with one pair at a "
         "time: --workers 1, --no-parallel). 0 (default) = no cap.",
     ),
+    search_pairs: Optional[Path] = typer.Option(
+        None, "--search-pairs",
+        help="Search exactly these (reactant conformer, product conformer, mechanism) entries: a JSON list of "
+        '{"start": i, "end": j, "mechanism": key}. start is the conformer\'s index in the reactant pool '
+        "(pair_mechanisms.json's start_conformer), end its index in the product pool (end_conformer; not the "
+        "second number of the pair label, nor end_structure), mechanism that table's mechanism key. Use it with "
+        "the pools the table came from (--start-pool/--end-pool, e.g. an earlier --conformers-only run's "
+        "conformers/start.xyz and end.xyz). Only the listed pairs are mapped, each for its listed mechanisms; one "
+        "that does not give its mechanism, an index outside a pool, or a repeated entry stops the run. "
+        "--pairs-per-mechanism and --max-pairs do not apply. The list is kept as <output>/search_pairs.json.",
+    ),
     direct_only: Optional[bool] = typer.Option(
         None, "--direct-only/--allow-multistep",
         help="--direct-only: focus compute on the queried pair. When a path search splits, only the pieces "
