@@ -260,3 +260,18 @@ def test_the_conformer_step_is_a_pools_only_job_and_the_comparison_keeps_a_choic
     assert json.loads(Path(argv[argv.index("--keep-conformers") + 1]).read_text()) == {"start": [0, 2]}
     argv = _build_channels(ctx, ChannelsParams(conformers_only=True, pools_only=True, reuse_conformers=False))
     assert "--pools-only" in argv and "--conformers-only" in argv
+
+
+def test_a_final_pool_written_without_energies_takes_them_from_its_saved_pool(tmp_path):
+    """Conformers matched to the saved pool by their coordinates get its energies, so the page never shows a whole
+    pool at 0 kcal/mol (Jan's first local run, its final pool written without energies)."""
+    from mepd.web.channel_guide import guide_view
+
+    out = tmp_path / "out"
+    (out / "conformers").mkdir(parents=True)
+    (out / "conformers" / "start.xyz").write_text(_xyz([HCN]))
+    (out / "conformers" / "end.xyz").write_text(_xyz([HNC, HCN]))
+    (out / "conformers" / "end_pool.xyz").write_text(_xyz([HCN, HNC]))
+    (out / "conformers" / "end_pool.energies").write_text("-93.10\n-93.05\n")
+    v = guide_view(out, "done", pools_only=True)
+    assert [c["energy"] for c in v["end"]] == [-93.05, -93.10] and v["start"][0]["energy"] is None
