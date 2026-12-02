@@ -43,6 +43,17 @@ FALLBACKS = ({"etemp": 1000.0, "max_iter": 1000}, {"etemp": 3000.0, "max_iter": 
 # channels paper's IRC points, 250-2000 iterations). It stops below the looser thresholds, on the same surface,
 # where the 1000 and 3000 K rungs move the energy by up to ~1e-3 Eh.
 LOOSE_FALLBACKS = ({"accuracy": 0.1}, {"accuracy": 1.0})
+# The last rung (Jan, 12/2: one last retry): the SCF at the settings' accuracy started from the converged wavefunction
+# of the nearest geometry (RMSD, A, all atoms in order) of the same molecule that this thread converged before, if one
+# lies within WARM_CAP_A. At points where every fresh start wanders (residual 1e-5 to 1e-3 at every rung) the
+# neighbour's wavefunction converged 8 of 9 in 11-17 iterations, on the neighbour's own SCF state (the channels paper's
+# screen, review/rerun_v001fix.md). Each thread keeps the last WARM_KEEP converged wavefunctions per molecule, in call
+# order, so the rung depends only on what that thread computed before (deterministic for a deterministic caller).
+# Every firing is logged and written as one JSON line to $OUT_DIR/scf_warm_restarts.jsonl when OUT_DIR is set (the
+# afh runner's output folder), so it reaches the task's kept files; $MEPD_CONTEXT, when a caller sets it (e.g. the
+# reaction id of a multi-reaction task), is part of the record.
+WARM_CAP_A = 0.05
+WARM_KEEP = 64
 # xtb command-line options axtb takes (as Calculator keywords); anything else raises.
 _OPTIONS = {"--etemp": ("etemp", float), "--acc": ("accuracy", float), "--iterations": ("max_iter", int)}
 # SCF accuracy (xtb --acc) unless extra_args set one. At the program's default (1.0) the SCF stops loosely
@@ -273,6 +284,58 @@ def _warn_rungs(res: dict, what: str) -> dict | None:
     return rungs or None
 
 
+def _wfn_store() -> dict:
+    """This thread's converged wavefunctions: {(method, numbers, charge, uhf, conventions): [(positions, state, rung)]}."""
+    store = _LOCAL.__dict__.setdefault("wfn", {})
+    if _LOCAL.__dict__.get("wfn_pid") != os.getpid():
+        store.clear()
+        _LOCAL.wfn_pid = os.getpid()
+    return store
+
+
+def _keep_wfn(key, positions: np.ndarray, calc, rung: str) -> None:
+    try:
+        state = calc.guess_state()
+    except Exception:  # noqa: BLE001  (an older axtb without guess states: no last rung)
+        return
+    if state is None:
+        return
+    kept = _wfn_store().setdefault(key, [])
+    kept.append((np.array(positions, dtype=float), state, rung))
+    del kept[:-WARM_KEEP]
+
+
+def _nearest_wfn(key, positions: np.ndarray):
+    """(RMSD in A, state, rung) of the nearest kept wavefunction within WARM_CAP_A, the latest on a tie; else None."""
+    best = None
+    for x, state, rung in _wfn_store().get(key, ()):
+        d = float(np.sqrt(((x - positions) ** 2).sum(axis=1).mean())) * 0.529177210903
+        if d <= WARM_CAP_A and (best is None or d <= best[0]):
+            best = (d, state, rung)
+    return best
+
+
+def warm_restarts() -> list:
+    """This thread's records of the last rung (a copy)."""
+    return list(_LOCAL.__dict__.get("warm_log", []))
+
+
+def _record_warm(rec: dict) -> None:
+    import logging
+
+    _LOCAL.__dict__.setdefault("warm_log", []).append(rec)
+    logging.getLogger(__name__).warning("axtb %s SCF: last rung from the converged wavefunction %.4f A away: %s",
+                                        rec["method"], rec["source_rmsd_A"], "converged in %s iterations"
+                                        % rec["iterations"] if rec["ok"] else "failed: " + rec["error"][:200])
+    folder = os.environ.get("OUT_DIR")
+    if folder:
+        try:
+            with open(Path(folder) / "scf_warm_restarts.jsonl", "a") as fh:
+                fh.write(json.dumps(rec) + "\n")
+        except OSError:
+            pass
+
+
 def point(node, *, threads: int = 1, conventions: str | None = None, settings: dict | None = None,
           molden: bool = False, solvation: dict | None = None, method: str = METHOD) -> dict:
     """Energy (Eh) and gradient (Eh/bohr, (N, 3)) of `node`. An SCF that does not converge is
@@ -292,11 +355,14 @@ def point(node, *, threads: int = 1, conventions: str | None = None, settings: d
     numbers, positions, charge, uhf = _molecule(node)
     _work("point", len(numbers))
     ladder = [settings]
+    warm = "etemp" not in settings and "solvation_correction" not in settings and not solvation
     if "etemp" not in settings and "solvation_correction" not in settings:
         ladder += [{**settings, **fb} for fb in FALLBACKS]
         ladder += [{**settings, **fb} for fb in LOOSE_FALLBACKS if fb["accuracy"] > settings.get("accuracy", 1.0)]
+    key = (method, numbers, charge, uhf, conventions)
     t0, c0 = time.time(), time.thread_time()
     errors = []
+    scf_only = True
     for k, st in enumerate(ladder):
         try:
             calc = _calculator(numbers, positions, charge, uhf, threads, conventions, st, method)
@@ -304,8 +370,11 @@ def point(node, *, threads: int = 1, conventions: str | None = None, settings: d
         except Exception as exc:          # axtb raises on SCF failure (it never returns an unconverged result)
             errors.append(f"{st or 'defaults'}: {exc}")
             if not _scf_failure(exc):
+                scf_only = False
                 break
             continue
+        if warm:
+            _keep_wfn(key, positions, calc, json.dumps(st, sort_keys=True))
         if k:
             import logging
 
@@ -326,6 +395,35 @@ def point(node, *, threads: int = 1, conventions: str | None = None, settings: d
         if molden:
             out["molden"] = res.get("molden")
         return out
+    src = _nearest_wfn(key, positions) if warm and scf_only else None
+    if src is not None:
+        d, state, rung = src
+        rec = {"method": _label(method), "natoms": len(numbers), "numbers": list(numbers),
+               "geometry_sha1": __import__("hashlib").sha1((np.round(positions, 8) + 0.0).tobytes()).hexdigest(),
+               "source_rmsd_A": round(d, 6), "source_rung": rung, "accuracy": settings.get("accuracy"),
+               "context": os.environ.get("MEPD_CONTEXT"), "pid": os.getpid()}
+        try:
+            axtb = _import()
+            kwds = {k: v for k, v in settings.items() if k != "guess"}
+            if conventions:
+                kwds["conventions"] = conventions
+            wc = axtb.Calculator(method, list(numbers), positions, charge=float(charge), uhf=uhf, threads=int(threads),
+                                 **kwds)
+            wc.set_guess_state(state)
+            res = wc.singlepoint(positions, gradient=True, molden=True if molden else None)
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"last rung from a wavefunction {d:.4f} A away: {exc}")
+            rec.update(ok=False, iterations=getattr(exc, "iterations", None), error=str(exc)[:300])
+            _record_warm(rec)
+        else:
+            rec.update(ok=True, iterations=res.get("iterations"), energy=float(res["energy"]), error="")
+            _record_warm(rec)
+            _keep_wfn(key, positions, wc, "last rung")
+            _log("--grad", t0, c0, True, {"retries": len(ladder)})
+            out = {"energy": float(res["energy"]), "gradient": np.asarray(res["gradient"], dtype=float)}
+            if molden:
+                out["molden"] = res.get("molden")
+            return out
     _log("--grad", t0, c0, False)
     raise ElectronicStructureError(msg=f"axtb {_label(method)} calculation failed: " + " | ".join(errors))
 
