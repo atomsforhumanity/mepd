@@ -2390,8 +2390,8 @@ requires-dist = [
     { name = "qcdata", specifier = ">=0.19.0" },
     { name = "qcdata", extras = ["view"], marker = "extra == 'viz'", specifier = ">=0.19.0" },
     { name = "qcinf", specifier = ">=0.4.1" },
-    { name = "qcopt", marker = "python_full_version >= '3.11' and extra == 'ase'", specifier = ">=0.2.0" },
-    { name = "qcopt", marker = "python_full_version >= '3.11' and extra == 'gxtb'", specifier = ">=0.2.0" },
+    { name = "qcopt", marker = "python_full_version >= '3.11' and extra == 'ase'", path = "deploy/wheels/qcopt-0.2.0+irc1-py3-none-any.whl" },
+    { name = "qcopt", marker = "python_full_version >= '3.11' and extra == 'gxtb'", path = "deploy/wheels/qcopt-0.2.0+irc1-py3-none-any.whl" },
     { name = "qcref", specifier = ">=0.3.0" },
     { name = "rdchiral", marker = "extra == 'retro'", specifier = ">=1.1" },
     { name = "rdkit", specifier = ">=2025.3.6" },
@@ -4466,8 +4466,8 @@ wheels = [
 
 [[package]]
 name = "qcopt"
-version = "0.2.0"
-source = { registry = "https://pypi.org/simple" }
+version = "0.2.0+irc1"
+source = { path = "deploy/wheels/qcopt-0.2.0+irc1-py3-none-any.whl" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -4475,10 +4475,20 @@ dependencies = [
     { name = "qcdata", version = "0.23.1", source = { registry = "https://pypi.org/simple" } },
     { name = "qcref", version = "0.5.1", source = { registry = "https://pypi.org/simple" } },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/3d/67/f9f4a2e7ce6dfc997b8133945b64a69bd0fb4d677447b8b4231729e8a9f7/qcopt-0.2.0.tar.gz", hash = "sha256:0d515ed7995072d7fc9be57f0eb9d44312d26accba9d8463ccfea5e081dd9461", size = 181625, upload-time = "2026-11-07T04:16:50.513Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c0/b0/3e75347f0d586957ce792c5a82d8bca4d2522640dc7aad7799458c721864/qcopt-0.2.0-py3-none-any.whl", hash = "sha256:4ad4b21def900575e9e7099eea996f26867776ced3c0878069f1e10f7d33c754", size = 63709, upload-time = "2026-11-07T04:16:48.714Z" },
+    { filename = "qcopt-0.2.0+irc1-py3-none-any.whl", hash = "sha256:9d97ae6aae7a5aed79c89a8c401a5560ea5c2878c012384bdf6596a6ffbb4f35" },
 ]
+
+[package.metadata]
+requires-dist = [
+    { name = "numpy", specifier = ">=1.24.0" },
+    { name = "pydantic", specifier = ">=2.0" },
+    { name = "qccodec", marker = "extra == 'qccompute'", specifier = ">=0.21.0" },
+    { name = "qccompute", marker = "extra == 'qccompute'", specifier = ">=0.22.0" },
+    { name = "qcdata", specifier = ">=0.23.1" },
+    { name = "qcref", specifier = ">=0.5.1" },
+]
+provides-extras = ["qccompute"]
 
 [[package]]
 name = "qcref"

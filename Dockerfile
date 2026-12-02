@@ -307,6 +307,8 @@ WORKDIR /src
 # uv.lock pins every package. --locked: a pyproject.toml change without an
 # updated lock (`uv lock`) fails here, rather than building untested versions.
 COPY pyproject.toml .python-version uv.lock ./
+# Wheels uv.lock takes from the repository (tool.uv.sources), not from an index.
+COPY deploy/wheels ./deploy/wheels
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked --no-dev --no-install-project
 

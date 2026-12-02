@@ -1141,10 +1141,11 @@ class GXTBCalculator(Engine):
         from g-xTB's Hessian at the TS) using local g-xTB energies/gradients.
 
         A qcopt IRC that fails is run again with Sella, and the chain says so: each branch's end code
-        (`chain._irc_branch_ends`, read into the IRC's end checks) is "sella (qcopt: <why>)". qcopt 0.2 ends a
-        branch whose first step already has a gradient below the end criterion, and then fails the IRC because
+        (`chain._irc_branch_ends`, read into the IRC's end checks) is "sella (qcopt: <why>)". qcopt 0.2.0 ended a
+        branch whose first step already has a gradient below the end criterion, and then failed the IRC because
         that branch did not go below the TS: from a saddle as flat as -26 cm^-1 (the channels paper's pilot,
-        RXN_0000108194) it failed every time, where Sella's IRC reaches both minima."""
+        RXN_0000108194) it failed every time, where Sella's IRC reaches both minima. The pinned qcopt
+        (0.2.0+irc1) refines such a TS and runs the IRC once more (tests/test_irc_no_descent.py)."""
         if self._ts_optimizer() == "qcopt":
             from mepd.engines import _qcopt
             from mepd.errors import ElectronicStructureError
