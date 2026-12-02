@@ -242,6 +242,10 @@ class ChannelsParams(Params):
                                   "pools this run uses as they are.", kind="custom", group="Hidden")
     search_pairs: Optional[list[dict]] = P(None, "Paths to search", "Exactly these {start, end, mechanism} "
                                            "entries of the pools' pair table.", kind="custom", group="Hidden")
+    keep_conformers: Optional[dict] = P(None, "Conformers kept", "{start: [...], end: [...]}: the final pools' "
+                                        "conformers to keep (--keep-conformers).", kind="custom", group="Hidden")
+    pools_only: bool = P(False, "Pools only", "Stop once both conformer pools are written (--pools-only).",
+                         cli="--pools-only", kind="switch", group="Hidden")
     built_cap_per_mechanism: bool = P(False, "Built searches per mechanism", "Built endpoints: the path-search "
                                       "cap (Built path searches) applies to each mechanism, not to all built "
                                       "pairs together.", cli="--built-cap-per-mechanism", kind="switch",
@@ -1075,6 +1079,12 @@ def _build_channels(ctx: JobContext, p: ChannelsParams) -> list[str]:
                 if f.exists():
                     shutil.copyfile(f, dst.with_name(dst.stem + suffix))
             argv += [f"--{side}-pool", str(dst)]
+    if p.keep_conformers:
+        keep = {side: sorted({int(i) for i in idx}) for side, idx in p.keep_conformers.items() if side in ("start", "end")}
+        fp = ctx.job_dir / "inputs" / "keep_conformers.json"
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(json.dumps(keep, indent=2) + "\n")
+        argv += ["--keep-conformers", str(fp)]
     if p.search_pairs:
         if p.search == "minmax":
             raise WorkspaceError("chosen paths are for Sample conformers and mappings, not MINMAX")
@@ -2348,7 +2358,7 @@ OPERATIONS: dict[str, Operation] = {op.key: op for op in [
         "pair", PAIR, ChannelsParams, _build_channels, min_structures=2, stoppable=True,
         produces=["transition states per channel", "conformers", "off-target products"],
         cli_extra_flags=("--charge", "--multiplicity", "--inputs", "--output", "--start-pool", "--end-pool",
-                         "--method", "--search-budget", "--search-pairs"),
+                         "--method", "--search-budget", "--search-pairs", "--keep-conformers"),
         family=TS_FAMILY, methods=({
             "label": "Sample conformers and mappings", "rank": 1, "fixed": {"search": "all"},
             "short": "Every mechanism, from several conformer pairs each",

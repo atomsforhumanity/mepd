@@ -2111,7 +2111,7 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
         if job.get("op") != "channels":
             raise HTTPException(400, "not a Reaction channels job")
         return await run_in_threadpool(guide_view, Path(job["output_dir"]), job.get("status") or "",
-                                       int(job.get("charge") or 0))
+                                       int(job.get("charge") or 0), bool((job.get("params") or {}).get("pools_only")))
 
     @app.get("/api/jobs/{jid}/channel-guide/mechanism/{k}.svg")
     async def channel_guide_mechanism(jid: str, k: int, w: int = 200, h: int = 140):

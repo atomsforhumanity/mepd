@@ -236,6 +236,7 @@ export function formatHash(v, analyze = state.analyze) {
   if (v.tab === 'reactor-setup' && v.mix) q.push(`mix=${encodeURIComponent(v.mix)}`);
   if (v.tab === 'channels-setup' && v.rx) q.push(`rx=${encodeURIComponent(v.rx)}`);
   if (v.tab === 'channels-setup' && v.job) q.push(`job=${encodeURIComponent(v.job)}`);
+  if (v.tab === 'channels-setup' && v.cmp) q.push(`cmp=${encodeURIComponent(v.cmp)}`);
   if (v.drawer) q.push(`d=${v.drawer}`);
   return `#${path}${q.length ? `?${q.join('&')}` : ''}`;
 }
@@ -262,7 +263,7 @@ export function parseHash(hash) {
     case 'design': return { ...base, tab: 'design' };
     case 'reactor': return parts[1] === 'new' ? { ...base, tab: 'reactor-setup', mix: q.mix || '' }
       : { ...base, tab: 'sandbox', sandbox: parts[1] ? { id: parts[1] } : null };
-    case 'channels': return parts[1] === 'new' ? { ...base, tab: 'channels-setup', rx: q.rx || '', job: q.job || null } : null;
+    case 'channels': return parts[1] === 'new' ? { ...base, tab: 'channels-setup', rx: q.rx || '', job: q.job || null, cmp: q.cmp || null } : null;
     default: return null;
   }
 }

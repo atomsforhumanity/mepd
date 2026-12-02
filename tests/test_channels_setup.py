@@ -235,3 +235,28 @@ def test_the_page_reads_conformers_mechanisms_and_pairs_in_conformer_terms(tmp_p
 def test_the_guide_endpoint_and_its_drawings(client, tmp_path):
     r = client.get("/api/jobs/j_nope/channel-guide")
     assert r.status_code == 400 and "unknown job" in r.json()["detail"]
+
+
+def test_the_conformer_step_is_a_pools_only_job_and_the_comparison_keeps_a_choice(tmp_path):
+    from mepd.web.channel_guide import guide_view
+    from mepd.web.operations import ChannelsParams, _build_channels
+
+    out = tmp_path / "out"
+    (out / "conformers").mkdir(parents=True)
+    (out / "conformers" / "start.xyz").write_text(_xyz([HCN]))
+    (out / "conformers" / "end.xyz").write_text(_xyz([HNC]))
+    assert guide_view(out, "done", pools_only=True)["stage"] == "pools"      # done: conformers to look at, not compared
+    assert guide_view(out, "running", pools_only=True)["stage"] == "scoring"
+    (out / "keep_conformers.json").write_text(json.dumps({"end": [0]}))
+    assert guide_view(out, "running")["keep"] == {"end": [0]}
+
+    a = {"id": "s_a", "charge": 0, "multiplicity": 1, "name": "A"}
+    b = {"id": "s_b", "charge": 0, "multiplicity": 1, "name": "B"}
+    jdir = tmp_path / "j_cmp"
+    ctx = SimpleNamespace(structures=[a, b], jobs={"j_setup": _setup_job(tmp_path)}, job_dir=jdir, output_dir=jdir / "output",
+                          level=lambda: {"key": "L"}, endpoint_flags=lambda mode: ["--start", "A.xyz", "--end", "B.xyz"],
+                          common_flags=lambda: [])
+    argv = _build_channels(ctx, ChannelsParams(pools_from="j_setup", keep_conformers={"start": [2, 0]}, conformers_only=True))
+    assert json.loads(Path(argv[argv.index("--keep-conformers") + 1]).read_text()) == {"start": [0, 2]}
+    argv = _build_channels(ctx, ChannelsParams(conformers_only=True, pools_only=True, reuse_conformers=False))
+    assert "--pools-only" in argv and "--conformers-only" in argv

@@ -42,6 +42,31 @@ def _energies(path: Path) -> list[Optional[float]]:
     return out
 
 
+def _aligned(pool: list[dict], symbols: list[str]) -> list[dict]:
+    """The pool turned, for display only, onto its lowest-energy conformer (Kabsch on the heavy atoms, all atoms
+    when there are fewer than three), so stepping through conformers does not tumble the molecule."""
+    import numpy as np
+
+    if len(pool) < 2:
+        return pool
+    heavy = [k for k, s in enumerate(symbols) if s != "H"]
+    idx = heavy if len(heavy) >= 3 else list(range(len(symbols)))
+    es = [c["energy"] if c["energy"] is not None else float("inf") for c in pool]
+    ref = np.asarray(pool[min(range(len(es)), key=es.__getitem__)]["xyz"], float)
+    ref_c = ref[idx].mean(axis=0)
+    out = []
+    for c in pool:
+        x = np.asarray(c["xyz"], float)
+        cx = x[idx].mean(axis=0)
+        h = (x[idx] - cx).T @ (ref[idx] - ref_c)
+        u, _, vt = np.linalg.svd(h)
+        d = np.sign(np.linalg.det(vt.T @ u.T))
+        rot = vt.T @ np.diag([1, 1, d]) @ u.T
+        y = (rot @ (x - cx).T).T + ref_c
+        out.append({**c, "xyz": [[round(float(v), 4) for v in row] for row in y]})
+    return out
+
+
 def _pool(output: Path, side: str) -> Optional[list[dict]]:
     """One end's final pool (conformers/<side>.xyz, the numbering pair_mechanisms.json uses), each conformer
     with its energy (Hartree), or None before the pool is written."""
@@ -137,10 +162,13 @@ def mechanism_svg(symbols: list[str], xyz: list[list[float]], atoms: dict, charg
         return None
 
 
-def guide_view(output: Path, status: str, charge: int = 0) -> dict:
-    """What the page shows of a conformers-and-scoring job: its stage ("sampling" until both pools are
-    written, "scoring" until the pair table is, then "ready"; "failed" when the job ended without them), the
-    pools, the mechanisms and the scored pairs [start, end, mechanism index, score, wrong_face]."""
+def guide_view(output: Path, status: str, charge: int = 0, pools_only: bool = False) -> dict:
+    """What the page shows of a conformers job (`pools_only`: --pools-only) or a pair-comparing one: its stage
+    ("sampling" until both pools are written; then "pools" once a pools-only job is done, else "scoring" until
+    the pair table is written, then "ready"; "failed" when the job ended short of that), the pools (turned onto
+    each side's lowest conformer for display), the mechanisms, the scored pairs [start, end, mechanism index,
+    score, wrong_face] in this job's numbering, and `keep`, the source pools' conformers it kept
+    (--keep-conformers; None: all)."""
     start, end = _pool(output, "start"), _pool(output, "end")
     table_fp = output / "pair_mechanisms.json"
     table = []
@@ -152,8 +180,15 @@ def guide_view(output: Path, status: str, charge: int = 0) -> dict:
     symbols = _frames(output / "conformers" / "start.xyz")[0][0] if start else []
     n_start = len(start or [])
     stage = "ready" if table and start and end else "scoring" if start and end else "sampling"
-    if status in ("failed", "cancelled") and stage != "ready":
+    if pools_only and start and end and status == "done":
+        stage = "pools"
+    elif status in ("failed", "cancelled") and stage != "ready":
         stage = "failed"
+    keep = None
+    try:
+        keep = json.loads((output / "keep_conformers.json").read_text())
+    except (OSError, ValueError):
+        pass
     mechanisms, pairs = [], []
     if stage == "ready":
         keys = sorted({r["mechanism"] for r in table if r.get("mechanism") and not r.get("not_in_this_run")
@@ -177,7 +212,9 @@ def guide_view(output: Path, status: str, charge: int = 0) -> dict:
         stats = json.loads((output / "stats.json").read_text())
     except (OSError, ValueError):
         pass
-    return {"stage": stage, "symbols": symbols, "start": start or [], "end": end or [],
+    if start and end:
+        start, end = _aligned(start, symbols), _aligned(end, symbols)
+    return {"stage": stage, "symbols": symbols, "start": start or [], "end": end or [], "keep": keep,
             "mechanisms": mechanisms, "pairs": pairs,
             "seconds": stats.get("total_seconds"), "n_mirror_images_merged": {
                 side: (stats.get("conformers", {}).get(side, {}) or {}).get("n_mirror_images_merged")

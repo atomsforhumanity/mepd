@@ -33,13 +33,21 @@ slower and more thorough), minimizes them at the compute profile's level of
 theory, and removes duplicates and mirror images. Under More: how many to keep
 per end (a larger pool is thinned to its most different conformers, never cut
 at the low-energy end; 0 keeps them all), an energy window, and the profile.
+You can leave the page while it runs; its address brings you back.
 
-The same run then compares every reactant conformer with every product
-conformer, mechanism by mechanism (next step). It takes seconds to minutes for
-small molecules, up to about an hour for flexible ones; you can leave the page,
-and its address brings you back.
+Then look at them before anything is compared. Under the scene, the selected
+reactant and product conformers sit side by side in two viewers you can turn and
+zoom, each over a strip of every conformer of that end sorted by energy; click
+a tile, step with ‹ ›, or click a conformer in the scene. The conformers are
+turned onto each end's lowest one, so stepping through them keeps the view.
+**Leave out** drops one from what gets compared; **Leave out those more than
+… kcal/mol above their end's lowest** drops many at once. Barriers are still
+measured from the lowest reactant conformer, even one you left out.
 
-Click a conformer to leave it out; its pairs leave the choices below.
+**Compare N pairs** then compares every kept reactant conformer with every kept
+product conformer, mechanism by mechanism (next step): seconds for tens of
+pairs, minutes for hundreds. **Stop** while it compares keeps the conformers, so
+you can leave out more and compare again.
 
 ## Mechanisms
 
@@ -68,8 +76,12 @@ The page proposes the 3 closest pairs of each mechanism (**Per mechanism**,
 under More, and an overall cap). On each proposed path:
 
 - **Swap** replaces it with the next closest pair of that mechanism;
-- **Lock** keeps it when you change the numbers;
-- **+ Pick my own**: click a reactant conformer, then a product conformer.
+- **Lock** keeps it when you change the numbers.
+
+Clicking a path shows its two conformers in the viewers. To add a path of your
+own, select a reactant and a product conformer (in the strips or the scene):
+the box under the list gives that pair's place in each mechanism's order and
+an **Add** button for each.
 
 **Run** searches exactly these paths in one calculation: each path search,
 split at any intermediate it crosses and each piece searched again; every TS
@@ -85,11 +97,13 @@ the lowest reactant structure found anywhere in the run, so a strained
 starting conformer cannot make a barrier look small. The run opens on its own
 page; **Sample more paths** there searches more pairs later.
 
-On the command line, the same run is `mepd channels --start-pool A --end-pool B
---search-pairs paths.json`, where `paths.json` lists `{"start", "end",
-"mechanism"}` entries of an earlier `--conformers-only --pairs-per-mechanism 0`
-run's `pair_mechanisms.json` (`start_conformer`, `end_conformer`, `mechanism`),
-with that run's `conformers/start_pool.xyz` and `end_pool.xyz`.
+On the command line, the same run is `mepd channels --pools-only` (the conformers), then
+`--conformers-only --pairs-per-mechanism 0 --keep-conformers keep.json` with
+that run's `conformers/start_pool.xyz` and `end_pool.xyz` as `--start-pool` and
+`--end-pool` (the comparison), then the same pools and keep list with
+`--search-pairs paths.json`, where `paths.json` lists `{"start", "end",
+"mechanism"}` entries of the comparison's `pair_mechanisms.json`
+(`start_conformer`, `end_conformer`, `mechanism`).
 
 ## Limits and possible improvements
 
