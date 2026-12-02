@@ -36,6 +36,13 @@ METHOD = "gxtb-v2.0.1"
 # The program's retry ladder for an SCF that does not converge (gxtb.SCF_FALLBACKS): Fermi
 # smearing at 1000 K, then 3000 K, with up to 1000 iterations.
 FALLBACKS = ({"etemp": 1000.0, "max_iter": 1000}, {"etemp": 3000.0, "max_iter": 1000})
+# When those fail too: the electronic temperature of the program (0 K) at looser SCF accuracies, 0.1 and then the
+# program's default 1.0 (thresholds 1e-6 x accuracy Eh and 2e-5 x accuracy e). g-xTB 2.0.1's SCF (simple mixing,
+# then DIIS over 7 iterates with no restart, as in the program) can get to a residual of ~2e-6 within ~20 iterations
+# and then wander between 1e-5 and 5e-4 for good, never reaching ACCURACY's 2e-7, at 1000 and 3000 K too (2 of the
+# channels paper's IRC points, 250-2000 iterations). It stops below the looser thresholds, on the same surface,
+# where the 1000 and 3000 K rungs move the energy by up to ~1e-3 Eh.
+LOOSE_FALLBACKS = ({"accuracy": 0.1}, {"accuracy": 1.0})
 # xtb command-line options axtb takes (as Calculator keywords); anything else raises.
 _OPTIONS = {"--etemp": ("etemp", float), "--acc": ("accuracy", float), "--iterations": ("max_iter", int)}
 # SCF accuracy (xtb --acc) unless extra_args set one. At the program's default (1.0) the SCF stops loosely
@@ -287,6 +294,7 @@ def point(node, *, threads: int = 1, conventions: str | None = None, settings: d
     ladder = [settings]
     if "etemp" not in settings and "solvation_correction" not in settings:
         ladder += [{**settings, **fb} for fb in FALLBACKS]
+        ladder += [{**settings, **fb} for fb in LOOSE_FALLBACKS if fb["accuracy"] > settings.get("accuracy", 1.0)]
     t0, c0 = time.time(), time.thread_time()
     errors = []
     for k, st in enumerate(ladder):
@@ -301,9 +309,14 @@ def point(node, *, threads: int = 1, conventions: str | None = None, settings: d
         if k:
             import logging
 
-            logging.getLogger(__name__).warning(
-                "axtb %s SCF did not converge; converged with etemp %s K, %s iterations", _label(method),
-                st["etemp"], st["max_iter"])
+            if "etemp" in st:
+                logging.getLogger(__name__).warning(
+                    "axtb %s SCF did not converge; converged with etemp %s K, %s iterations", _label(method),
+                    st["etemp"], st["max_iter"])
+            else:
+                logging.getLogger(__name__).warning(
+                    "axtb %s SCF did not converge, also at 1000 and 3000 K; converged at 0 K with SCF accuracy %s",
+                    _label(method), st["accuracy"])
         rungs = _warn_rungs(res, "g-xTB in solvent") if solvation else None
         _log("--grad", t0, c0, True, {"retries": k} if k else ({"rungs": rungs} if rungs else None))
         out = {"energy": float(res["energy"]), "gradient": np.asarray(res["gradient"], dtype=float)}
