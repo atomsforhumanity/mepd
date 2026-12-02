@@ -120,6 +120,13 @@ export function ModeBar() {
       <button class="mode-done" onClick=${() => goBack({ tab: 'welcome', jobId: null })} title="Back to where you were (nothing is added until you launch)">Exit</button>
     </div>`;
   }
+  if (view.tab === 'channels-setup') {
+    return html`<div class="mode-bar">
+      <strong>Reaction channels</strong>
+      <span class="spacer"></span>
+      <button class="mode-done" onClick=${() => goBack({ tab: 'welcome', jobId: null })} title="Back to where you were (nothing is added until you start the search)">Exit</button>
+    </div>`;
+  }
   if (view.tab === 'sandbox') {
     return html`<div class="mode-bar">
       <strong>Reactor</strong>

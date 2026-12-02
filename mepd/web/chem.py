@@ -166,9 +166,9 @@ _GROUND_SPIN = {"O=O": (3, "O₂'s ground state is a triplet")}
 
 
 def species_info(smiles: str) -> dict:
-    """What the Nanoreactor setup shows for one SMILES before anything is added: its name, atoms
-    (hydrogens included), charge, electrons and the spin its SMILES implies (unpaired electrons + 1),
-    or `error` when RDKit cannot read it."""
+    """What the Nanoreactor and Reaction channels setups show for one SMILES before anything is added:
+    its name, atoms (hydrogens included) and their elements, charge, electrons and the spin its SMILES
+    implies (unpaired electrons + 1), or `error` when RDKit cannot read it."""
     from rdkit import Chem, rdBase
 
     typed = smiles.strip()
@@ -187,8 +187,11 @@ def species_info(smiles: str) -> dict:
     unpaired = sum(a.GetNumRadicalElectrons() for a in full.GetAtoms())
     canonical = Chem.MolToSmiles(mol)
     mult, note = _GROUND_SPIN.get(canonical, (unpaired + 1, None))
+    elements: dict[str, int] = {}           # the channels setup checks that both sides hold the same atoms
+    for a in full.GetAtoms():
+        elements[a.GetSymbol()] = elements.get(a.GetSymbol(), 0) + 1
     return {"input": typed, "smiles": smiles, "canonical": canonical, "name": common_name(smiles),
-            "atoms": full.GetNumAtoms(), "charge": charge,
+            "atoms": full.GetNumAtoms(), "elements": elements, "charge": charge,
             "electrons": sum(a.GetAtomicNum() for a in full.GetAtoms()) - charge, "multiplicity": mult,
             **({"spin_note": note} if note else {})}
 

@@ -9,9 +9,9 @@ import { openJob, openReactorList, set, toast, useStore } from '../store.js';
 import { depictUrl } from '../util.js';
 import { ProfilePicker, defaultProfile } from './Actions.js';
 
-const SPINS = [[1, 'singlet'], [2, 'doublet'], [3, 'triplet'], [4, 'quartet'], [5, 'quintet']];
+export const SPINS = [[1, 'singlet'], [2, 'doublet'], [3, 'triplet'], [4, 'quartet'], [5, 'quintet']];
 const SPIN_OF_WORD = Object.fromEntries(SPINS.map(([m, w]) => [w, m]));
-const spinName = (m) => SPINS.find(([k]) => k === m)?.[1] || `multiplicity ${m}`;
+export const spinName = (m) => SPINS.find(([k]) => k === m)?.[1] || `multiplicity ${m}`;
 const STEER_MAX_ATOMS = 240;   // the most the interactive reactor takes (sandbox.MAX_ATOMS; the server's wins)
 // What Steer by hand runs at this size here (GET /api/sandbox-methods: a GPU? sandbox.pick_method's sizes), in
 // words, with the speeds measured on the laptop (2026-11-27, ReactorSetup's box).
@@ -52,8 +52,9 @@ export function parseMix(text) {
   return rows;
 }
 
-// The species' preview, by what was typed (one request for every row not read yet).
-function usePreview(rows) {
+// The species' preview, by what was typed (one request for every row not read yet). Also the Reaction channels
+// setup's.
+export function usePreview(rows) {
   const [info, setInfo] = useState({});
   const wanted = [...new Set(rows.map((r) => r.smiles.trim()).filter(Boolean))].filter((s) => !(s in info));
   const key = wanted.join('\n');

@@ -3,7 +3,7 @@
 // Also the steps a newcomer follows elsewhere (StepBar, the reactor helpers) and the map of tools (QuestMap).
 import { html, useEffect, useState } from '../lib.js';
 import { api, attempt, refreshState } from '../api.js';
-import { openJob, openReactorSetup, openTab, prefs, set, state, toast, update, useStore } from '../store.js';
+import { openChannelsSetup, openJob, openReactorSetup, openTab, prefs, set, state, toast, update, useStore } from '../store.js';
 import { QUESTS, questById, setEverything, startQuest, useMap } from '../quests.js';
 import { QuestIcon } from '../icons.js';
 
@@ -240,6 +240,11 @@ export function WelcomeView() {
           <button class="btn primary land-go" type="submit" disabled=${busy === 'path' || !rx.trim()}
             title="Reaction channels: conformers and atom mappings of both ends, a path search per pair, every TS checked by an IRC">Find its TSs<${Arrow} /></button>
         </form>
+        <div class="land-alt">
+          <button class="btn land-go-alt" type="button" onClick=${() => openChannelsSetup(rx.trim())}
+            title="Reactants and products row by row, the spin, the level of theory and the method (sampling or MINMAX) before the search starts">Reaction channels<${Arrow} /></button>
+          <span class="small muted">method, level of theory, conformers</span>
+        </div>
       <//>
       <${Scale} name="Network" size="1,556 reactions" img=${HERO.img} href=${`#/network/example/${HERO.slug}`}
         onOpen=${hero && (() => openExample(hero))}

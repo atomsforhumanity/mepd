@@ -1564,7 +1564,8 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
 
     @app.post("/api/species/preview")
     def species_preview(body: SpeciesPreviewIn):
-        """Each SMILES as the Nanoreactor setup shows it (name, atoms, charge, spin), nothing added."""
+        """Each SMILES as the Nanoreactor and Reaction channels setups show it (name, atoms, elements, charge,
+        spin), nothing added."""
         if demo is not None and (len(body.smiles) > 50 or any(len(s) > demo.max_smiles_length for s in body.smiles)):
             raise HTTPException(400, "too many species, or a SMILES too long")
         return [chem.species_info(s) for s in body.smiles]
@@ -2099,6 +2100,36 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
         deny_in_demo("Opening output folders on the server")
         return J().import_external(Path(body.path), op_key=body.op, charge=body.charge,
                                     multiplicity=body.multiplicity, title=body.title, profile=body.profile)
+
+    @app.get("/api/jobs/{jid}/channel-guide")
+    async def channel_guide(jid: str):
+        """The guided Reaction channels setup's view of its conformers-and-scoring job (channel_guide.py):
+        stage, both conformer pools with energies, mechanisms with their atoms, the scored pairs."""
+        from mepd.web.channel_guide import guide_view
+
+        job = J().get(jid)
+        if job.get("op") != "channels":
+            raise HTTPException(400, "not a Reaction channels job")
+        return await run_in_threadpool(guide_view, Path(job["output_dir"]), job.get("status") or "",
+                                       int(job.get("charge") or 0))
+
+    @app.get("/api/jobs/{jid}/channel-guide/mechanism/{k}.svg")
+    async def channel_guide_mechanism(jid: str, k: int, w: int = 200, h: int = 140):
+        """Mechanism k of that job drawn on its lowest reactant conformer: bonds that break red, that form green."""
+        from mepd.web.channel_guide import guide_view, mechanism_svg
+
+        job = J().get(jid)
+        view = await run_in_threadpool(guide_view, Path(job["output_dir"]), job.get("status") or "",
+                                       int(job.get("charge") or 0))
+        if not 0 <= k < len(view["mechanisms"]):
+            raise HTTPException(404, "no such mechanism")
+        es = [c["energy"] if c["energy"] is not None else float("inf") for c in view["start"]]
+        ref = view["start"][min(range(len(es)), key=es.__getitem__)]["xyz"]
+        svg = await run_in_threadpool(mechanism_svg, view["symbols"], ref, view["mechanisms"][k]["atoms"],
+                                      int(job.get("charge") or 0), min(max(w, 80), 600), min(max(h, 60), 600))
+        if svg is None:
+            raise HTTPException(404, "cannot draw this mechanism")
+        return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "max-age=3600"})
 
     @app.get("/api/jobs/{jid}")
     def get_job(jid: str):

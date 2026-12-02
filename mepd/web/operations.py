@@ -225,6 +225,23 @@ class ChannelsParams(Params):
     pairs_per_mechanism: int = P(3, "Searches per mechanism",
                                  "Best-scoring conformer pairs kept per bond-change mechanism (0 = all).",
                                  cli="--pairs-per-mechanism", ge=0, requires="search=all")
+    max_path_searches: int = P(
+        0, "Path searches at most", "No new pair starts and nothing splits further after this many path searches "
+        "(each pair's first search and every piece a split adds); TS, IRC and channels then run on what was found. "
+        "Searches already queued still run, so the count can end a little above. MINMAX: per search, the first "
+        "and each round. 0 = no cap.", cli="--max-path-searches", group="Path searches", ge=0)
+    search_budget_min: Optional[float] = P(
+        None, "Time for path searches (min)", "No new path search starts after this many minutes from the start; "
+        "TS, IRC and channels then run on what was found, so a slow reaction still gives its channels. MINMAX: "
+        "per search, the first and each round. Empty: no limit.", kind="custom", group="Path searches",
+        advanced=True, gt=0)
+    # Set by the guided setup (#/channels/new), never form fields: run on the conformer pools of an earlier
+    # channels job of this session (its saved pools, so every conformer keeps its number), and search exactly
+    # these (reactant conformer, product conformer, mechanism) entries of its pair table (--search-pairs).
+    pools_from: Optional[str] = P(None, "Conformer pools from", "A channels job of this session whose conformer "
+                                  "pools this run uses as they are.", kind="custom", group="Hidden")
+    search_pairs: Optional[list[dict]] = P(None, "Paths to search", "Exactly these {start, end, mechanism} "
+                                           "entries of the pools' pair table.", kind="custom", group="Hidden")
     built_cap_per_mechanism: bool = P(False, "Built searches per mechanism", "Built endpoints: the path-search "
                                       "cap (Built path searches) applies to each mechanism, not to all built "
                                       "pairs together.", cli="--built-cap-per-mechanism", kind="switch",
@@ -241,8 +258,10 @@ class ChannelsParams(Params):
                             group="Endpoints", advanced=True)
     endpoints: EndpointMode = P("auto", "Endpoint source", _ENDPOINTS_HELP, kind="custom",
                                 group="Endpoints", advanced=True)
-    n_conformers: int = P(0, "Max conformers", "0 = no cap.", cli="--n-conformers",
-                          group="Conformers", advanced=True, ge=0)
+    n_conformers: int = P(0, "Conformers kept per end (0 = all)", "Distinct conformers kept for each end after "
+                          "deduplication; a larger pool is thinned to the most different ones (farthest-point "
+                          "selection), not cut at the low-energy end. 0 = every distinct conformer.",
+                          cli="--n-conformers", group="Conformers", ge=0)
     n_embed: int = P(0, "RDKit embeddings", "0 = automatic by size.", cli="--n-embed",
                      group="Conformers", advanced=True, ge=0, requires="backend=rdkit")
     rdkit_ewin: Optional[float] = P(None, "RDKit energy window (kcal/mol)", cli="--rdkit-ewin",
@@ -287,7 +306,7 @@ class ChannelsParams(Params):
         "+2 bond edits per swap, with no rule about which atoms may move. Each is scored like SLAPMapper's "
         "(snap + GI + xtb); ones in which a molecule takes part and is regenerated are labelled "
         "[catalytic: ...]. 0 = off; 20 is a reasonable start."),
-        cli="--explore-mechanisms", group="Pairs", advanced=True, ge=0, requires="atom_mapping;search=all")
+        cli="--explore-mechanisms", group="Pairs", ge=0, requires="atom_mapping;search=all")
     relax_mechanisms: int = P(
         4, "Rank mappings by relaxed path energy (top N)", ("Candidate atom mappings are compared by the energy "
         "along their interpolated path. With N > 0, the N best by raw xtb peak (plus SLAPMapper's own minimal "
@@ -905,7 +924,8 @@ def _method_view(m: dict) -> dict:
     reason = f"needs {' and '.join(missing)} on the server's PATH ({m['install']})" if missing else ""
     if not reason and callable(m.get("check")):   # e.g. a Python package or a one-time setup
         reason = m["check"]() or ""
-    return {"label": m["label"], "summary": m.get("summary", ""), "fixed": m.get("fixed", {}), "rank": m.get("rank", 0),
+    return {"label": m["label"], "summary": m.get("summary", ""), "short": m.get("short", ""),
+            "fixed": m.get("fixed", {}), "rank": m.get("rank", 0),
             "qmmm_only": bool(m.get("qmmm_only")),
             "group": m.get("group", ""), "available": not reason, "reason": reason}
 
@@ -1021,8 +1041,27 @@ def is_minmax(job: dict) -> bool:
 
 def _build_channels(ctx: JobContext, p: ChannelsParams) -> list[str]:
     argv = ["channels", *ctx.endpoint_flags(p.endpoints), *ctx.common_flags(), *generic_flags(p)]
+    if p.search_budget_min:
+        argv += ["--search-budget", f"{p.search_budget_min * 60:g}"]
     if p.search == "minmax":
         argv += ["--method", "minmax"]
+    elif p.pools_from:
+        src = (ctx.jobs or {}).get(p.pools_from)
+        if not src or src.get("op") != "channels" or src.get("status") != "done":
+            raise WorkspaceError("the conformers to search from are not a finished Reaction channels run here")
+        for side in ("start", "end"):
+            # the saved pool (before mirror images are merged): passed again it gives the same final pool, numbered
+            # as the pair table is (the final pool would merge the other side's mirror images and renumber it)
+            fp = _saved_pool(src, side)
+            if fp is None:
+                raise WorkspaceError(f"that run kept no {side} conformer pool")
+            dst = ctx.job_dir / "inputs" / f"{side}_pool.xyz"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            for suffix in _POOL_FILES:
+                f = fp.with_name(fp.stem + suffix)
+                if f.exists():
+                    shutil.copyfile(f, dst.with_name(dst.stem + suffix))
+            argv += [f"--{side}-pool", str(dst)]
     elif p.reuse_conformers:
         for side, rec in zip(("start", "end"), ctx.structures):
             found = _reusable_pool(ctx, p, rec)
@@ -1036,6 +1075,14 @@ def _build_channels(ctx: JobContext, p: ChannelsParams) -> list[str]:
                 if f.exists():
                     shutil.copyfile(f, dst.with_name(dst.stem + suffix))
             argv += [f"--{side}-pool", str(dst)]
+    if p.search_pairs:
+        if p.search == "minmax":
+            raise WorkspaceError("chosen paths are for Sample conformers and mappings, not MINMAX")
+        fp = ctx.job_dir / "inputs" / "search_pairs.json"
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(json.dumps([{"start": int(e["start"]), "end": int(e["end"]), "mechanism": str(e["mechanism"])}
+                                  for e in p.search_pairs], indent=2) + "\n")
+        argv += ["--search-pairs", str(fp)]
     return argv + ["--output", str(ctx.output_dir)]
 
 
@@ -2301,13 +2348,15 @@ OPERATIONS: dict[str, Operation] = {op.key: op for op in [
         "pair", PAIR, ChannelsParams, _build_channels, min_structures=2, stoppable=True,
         produces=["transition states per channel", "conformers", "off-target products"],
         cli_extra_flags=("--charge", "--multiplicity", "--inputs", "--output", "--start-pool", "--end-pool",
-                         "--method"),
+                         "--method", "--search-budget", "--search-pairs"),
         family=TS_FAMILY, methods=({
             "label": "Sample conformers and mappings", "rank": 1, "fixed": {"search": "all"},
+            "short": "Every mechanism, from several conformer pairs each",
             "summary": "Reaction channels: sample both ends' conformers and the atom mappings, search every "
                        "distinct mechanism, and sort the TSs into direct, multi-step and off-target channels. "
                        "Slower; finds the lowest channel rather than the nearest one."}, {
             "label": "MINMAX", "rank": 2, "fixed": {"search": "minmax"},
+            "short": "One search per step, on the best-scored pair. Experimental",
             "summary": "One path search per elementary step: every conformer of either end builds its partner "
                        "once per mechanism, all those pairs are scored by the xtb peak of their interpolation, and "
                        "only the lowest is searched. A path that splits has each piece re-sampled, rebuilt and "

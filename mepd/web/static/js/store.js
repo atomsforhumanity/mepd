@@ -226,6 +226,7 @@ export function formatHash(v, analyze = state.analyze) {
     case 'design': path = '/design'; break;
     case 'sandbox': path = `/reactor/${encodeURIComponent(sandboxId(v))}`; break;
     case 'reactor-setup': path = '/reactor/new'; break;   // (+ ?mix=, below)
+    case 'channels-setup': path = '/channels/new'; break;   // (+ ?rx=, below)
     default: path = '/explore';
   }
   const q = [];
@@ -233,6 +234,8 @@ export function formatHash(v, analyze = state.analyze) {
   if (v.tab === 'job' && v.entry) q.push(`entry=${encodeURIComponent(v.entry)}`);
   if (v.tab === 'reaction' && v.from && v.from !== '/explore') q.push(`from=${encodeURIComponent(v.from)}`);
   if (v.tab === 'reactor-setup' && v.mix) q.push(`mix=${encodeURIComponent(v.mix)}`);
+  if (v.tab === 'channels-setup' && v.rx) q.push(`rx=${encodeURIComponent(v.rx)}`);
+  if (v.tab === 'channels-setup' && v.job) q.push(`job=${encodeURIComponent(v.job)}`);
   if (v.drawer) q.push(`d=${v.drawer}`);
   return `#${path}${q.length ? `?${q.join('&')}` : ''}`;
 }
@@ -259,6 +262,7 @@ export function parseHash(hash) {
     case 'design': return { ...base, tab: 'design' };
     case 'reactor': return parts[1] === 'new' ? { ...base, tab: 'reactor-setup', mix: q.mix || '' }
       : { ...base, tab: 'sandbox', sandbox: parts[1] ? { id: parts[1] } : null };
+    case 'channels': return parts[1] === 'new' ? { ...base, tab: 'channels-setup', rx: q.rx || '', job: q.job || null } : null;
     default: return null;
   }
 }
@@ -374,6 +378,11 @@ export function openReactorList() {
 // The Nanoreactor setup (#/reactor/new), filled in from `mix`: a list such as '2 CC=O, 4 O, O=O triplet'.
 export function openReactorSetup(mix = '') {
   set({ view: { tab: 'reactor-setup', jobId: null, mix } });
+}
+// The guided Reaction channels setup (#/channels/new), filled in from `rx`, a reaction SMILES such as
+// '[Cl-].CBr>>ClC.[Br-]'; `job`: its conformers-and-scoring job, once started (so a reload comes back to it).
+export function openChannelsSetup(rx = '', job = null) {
+  set({ view: { tab: 'channels-setup', jobId: null, rx, job } });
 }
 export async function openTab(tab) {
   if (state.view.drawer === 'settings' && tab !== 'profiles' && !(await confirmProfileEdits())) return;

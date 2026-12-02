@@ -22,6 +22,9 @@ change** at the bottom of the page.
   the easiest way in, a barrier filter, and each molecule's neighbourhood.
 - [Orbitals](orbitals): the whole system's HOMO and LUMO, and each
   molecule's own orbitals and how they overlap (fragment orbitals).
+- [Reaction channels](channels): every transition state of one reaction its
+  conformers and atom mappings lead to, each checked by an IRC; set up step by
+  step, choosing the conformers, mechanisms and paths that get searched.
 - [Nanoreactor](nanoreactor): a box of the molecules you choose (SMILES,
   how many, charge, spin), run on its own or steered by hand.
 - [Network expansion](network-expansion): growing a reaction network in four
