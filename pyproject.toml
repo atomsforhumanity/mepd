@@ -148,9 +148,9 @@ override-dependencies = ["numpy>=2.2.6,<2.6"]
 default-groups = ["dev", "app"]
 
 [tool.uv.sources]
-# qcopt 0.2.0 with the IRC no-descent fix (atomsforhumanity/qcopt branch fix/irc-descent, edd49a2;
+# qcopt 0.2.0 with the IRC fixes (atomsforhumanity/qcopt branch fix/irc-descent, 03bcb98: no-descent refine, soft-saddle refine, first-step jump;
 # not on PyPI): the wheel built from that commit, in the image's build context.
-qcopt = { path = "deploy/wheels/qcopt-0.2.0+irc1-py3-none-any.whl" }
+qcopt = { path = "deploy/wheels/qcopt-0.2.0+irc2-py3-none-any.whl" }
 
 [tool.pytest.ini_options]
 # 4 workers (~2 min instead of ~5); `-n 0` runs one test in-process to debug.

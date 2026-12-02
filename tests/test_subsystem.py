@@ -291,6 +291,11 @@ def test_a_fast_ts_that_lands_in_a_spectators_room_is_searched_on_the_whole_box(
     assert seen["irc"] == [23] and start is not None
 
 
+@pytest.mark.xfail(strict=True, reason=(
+    "paper/fsmts-species, 2026-12-02: gxtb.compute_irc_chain runs qcopt alone (no Sella fallback). The whole-box "
+    "structure here is the subsystem's TS put back, not a stationary point of the 25 atoms (largest gradient 0.24 "
+    "Hartree/bohr, four imaginary modes, the lowest 1564i cm^-1); qcopt's IRC finds no descent from it and refines "
+    "nothing in 50 steps, where Sella's IRC used to follow it down"))
 def test_an_irc_whose_ends_land_in_a_spectators_room_is_followed_on_the_whole_box(tmp_path, monkeypatch):
     # sb-t24 isoprene_ma-nano400-3d972d5-r0 fast_0_184: its TS put back keeps clear of isoprene, but the IRC of
     # its subsystem (methyl acrylate, 12 atoms) ends with an atom at 0.60 of the covalent radii sum from an

@@ -86,9 +86,8 @@ def test_an_end_check_record_without_the_new_fields_still_reads():
     assert EndCheck.from_dict(old).raw_fmax_ev_a is None and EndCheck.from_dict(old).status == "minimum"
 
 
-def test_a_failed_qcopt_irc_is_run_again_with_sella_and_says_so(monkeypatch, caplog):
+def test_a_failed_qcopt_irc_raises_with_its_reason_and_never_runs_sella(monkeypatch):
     pytest.importorskip("axtb")
-    from mepd.chain import Chain
     from mepd.engines.gxtb import GXTBCalculator
     from mepd.errors import ElectronicStructureError
 
@@ -102,12 +101,9 @@ def test_a_failed_qcopt_irc_is_run_again_with_sella_and_says_so(monkeypatch, cap
 
     class Sella:
         def compute_irc_chain(self, ts_node, keywords=None):
-            return Chain.model_validate({"nodes": [ts_node.copy(), ts_node.copy(), ts_node.copy()]})
+            raise AssertionError("the Sella IRC must not run")
 
     monkeypatch.setattr(Q, "irc", failing)
     monkeypatch.setattr(GXTBCalculator, "_as_ase_engine_for_node", lambda self, node: Sella())
-    with caplog.at_level("WARNING"):
-        chain = eng.compute_irc_chain(ts, keywords={"fmax": 0.01})
-    code = "sella (qcopt: the reverse branch did not go downhill from the transition state)"
-    assert chain._irc_branch_ends == {"first": code, "last": code}
-    assert "running the IRC with Sella instead" in caplog.text
+    with pytest.raises(ElectronicStructureError, match="qcopt IRC failed: the reverse branch did not go downhill"):
+        eng.compute_irc_chain(ts, keywords={"fmax": 0.01})
