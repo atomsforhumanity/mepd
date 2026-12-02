@@ -75,6 +75,14 @@ def _pool(output: Path, side: str) -> Optional[list[dict]]:
         return None
     frames = _frames(xyz)
     es = _energies(xyz.with_suffix(".energies"))
+    if len(es) < len(frames):
+        # A final pool written without its energies (some of its structures had none): each conformer's from the
+        # saved pool it came from, matched by its coordinates (the same structure, written at the same precision).
+        saved = output / "conformers" / f"{side}_pool.xyz"
+        if saved.exists():
+            pe = _energies(saved.with_suffix(".energies"))
+            by = {json.dumps(f[1]): (pe[k] if k < len(pe) else None) for k, f in enumerate(_frames(saved))}
+            es = [es[k] if k < len(es) else by.get(json.dumps(f[1])) for k, f in enumerate(frames)]
     return [{"xyz": f[1], "energy": es[k] if k < len(es) else None} for k, f in enumerate(frames)]
 
 

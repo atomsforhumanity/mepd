@@ -320,6 +320,14 @@
 .chg-card-a { grid-row: 1 / span 2; grid-column: 3; display: flex; gap: 4px; }
 .chg-own { align-self: flex-start; font-size: 13px; }
 .chg-own.on { font-weight: 700; }
+/* each step's method and settings, in view */
+.chg-sec { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
+.chg-sec h3 { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 14px var(--font-ui); color: var(--heading); }
+.chg-sec .field { margin: 0; }
+.chg-metrics { display: grid; gap: 6px; }
+.chg-metrics .stage-card span { font-size: 12px; line-height: 1.35; }
+.chg-order { font-size: 13px; color: var(--muted); line-height: 1.45; }
+.chg-order b { color: var(--heading); font-weight: 600; }
 /* the two selected conformers, side by side, each over its strip of every conformer by energy */
 .chg-compare { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
 .chg-cmp-col { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 8px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); }
