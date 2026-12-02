@@ -147,6 +147,8 @@ def perceive(S: St, edges=None, bond_orders: bool = True):
         try:
             rdDetermineBonds.DetermineBondOrders(trial, charge=S.charge)
             mol, with_orders = trial, True
+        except OSError:  # the machine's (a full disk or quota), not the chemistry's: never a verdict
+            raise
         except Exception:  # noqa: BLE001
             pass
     mol = Chem.Mol(mol)
@@ -217,12 +219,16 @@ def _compare_own(A: St, B: St):
     c = None
     try:
         (sa, oa), (sb, ob_) = stereo_smiles(A, own=True), stereo_smiles(B, own=True)
+    except OSError:  # the machine's (a full disk or quota), not the chemistry's: never a verdict
+        raise
     except Exception as exc:  # noqa: BLE001
         c = Comparison(graph=True, stereo=None, reason=f"stereo SMILES failed: {type(exc).__name__}: {exc}"[:300])
     if c is None and not (oa and ob_):
         which = " and ".join(n for n, ok in (("first", oa), ("second", ob_)) if not ok)
         try:
             ta, tb = stereo_smiles(A, None, False, own=True)[0], stereo_smiles(B, None, False, own=True)[0]
+        except OSError:  # the machine's (a full disk or quota), not the chemistry's: never a verdict
+            raise
         except Exception:  # noqa: BLE001
             ta = tb = None
         if ta is not None and ta != tb:
@@ -265,12 +271,16 @@ def compare(A: St, B: St, EA=None, EB=None, one_graph: bool = True):
     c = None
     try:
         (sa, oa), (sb, ob_) = stereo_smiles(A, EA), stereo_smiles(B, EB)
+    except OSError:  # the machine's (a full disk or quota), not the chemistry's: never a verdict
+        raise
     except Exception as exc:  # noqa: BLE001
         c = Comparison(graph=True, stereo=None, reason=f"stereo SMILES failed: {type(exc).__name__}: {exc}"[:300])
     if c is None and not (oa and ob_):
         which = " and ".join(n for n, ok in (("first", oa), ("second", ob_)) if not ok)
         try:
             ta, tb = stereo_smiles(A, EA, False)[0], stereo_smiles(B, EB, False)[0]
+        except OSError:  # the machine's (a full disk or quota), not the chemistry's: never a verdict
+            raise
         except Exception:  # noqa: BLE001
             ta = tb = None
         if ta is not None and ta != tb:
@@ -332,6 +342,8 @@ def _second_opinion_one_graph(c, A: St, EA, B: St, EB):
 
     try:
         oa, ob_ = ob_smiles(A, EA), ob_smiles(B, EB)
+    except OSError:  # the machine's (a full disk or quota), not the chemistry's: never a verdict
+        raise
     except Exception as exc:  # noqa: BLE001
         return Comparison(c.graph, None, c.smiles, c.bond_orders, f"{c.reason}; OpenBabel failed: {type(exc).__name__}")
     if oa == ob_:
@@ -658,6 +670,8 @@ def classify(L: St, X: St, d_smiles: str, EL=None, EX=None) -> dict:
     try:
         mL, _, oL = perceive(L, EL)
         mX, _, oX = perceive(X, EX)
+    except OSError:  # the machine's (a full disk or quota), not the chemistry's: never a verdict
+        raise
     except Exception as exc:  # noqa: BLE001
         out["note"] = f"perception failed: {type(exc).__name__}"
         return out
@@ -735,6 +749,8 @@ def cls_of(L: St, X: St, d: str, EL=None, EX=None) -> str:
     """R12 valid_set.py cls_of: class of one side, M split into MA (a centre the SMILES can mark) and MC."""
     try:
         c = classify(L, X, d, EL, EX)
+    except OSError:  # the machine's (a full disk or quota), not the chemistry's: never a verdict
+        raise
     except Exception:  # noqa: BLE001
         return "U"
     k = c["cls"]
