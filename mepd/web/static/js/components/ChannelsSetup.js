@@ -324,7 +324,7 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, focus,
         opacity: faint ? 0.3 : quiet ? 0.45 : 1, fromArrow: false, toArrow: false });
       if (c.xs && (running || c.on)) P.slice(1, -1).forEach((q) => v.addSphere({ center: q, radius: c.on ? 0.45 : 0.34, color: c.color }));
       if (top > 0) v.addSphere({ center: P[top], radius: c.on ? 0.85 : quiet ? 0.4 : 0.55, color: c.color, opacity: quiet ? 0.6 : 1 });
-      if (top > 0 && c.on) {
+      if (top > 0 && c.on && (c.state === 'running' || c.state === 'idle')) {   // a search's own highest point, while it runs
         v.addLabel(`+${c.ys[top].toFixed(1)}`, { position: { ...P[top], y: P[top].y + 1.6 }, fontSize: 12, fontColor: c.color,
           backgroundColor: css('--panel', '#ffffff'), backgroundOpacity: 0.85, alignment: 'bottomCenter' });
       }
