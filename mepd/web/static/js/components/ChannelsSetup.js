@@ -328,6 +328,32 @@ function Compare({ data, place, dropped, sel, setSel, onToggle, compared, bonds 
   return html`<div class="chg-compare">${col('R')}${col('P')}</div>`;
 }
 
+// Where each end's number of conformers comes from: every stage its pool went through (stats.json), side by side.
+function Funnel({ funnel }) {
+  const R = funnel.start || {}, P = funnel.end || {};
+  const how = (f) => (f.selection === 'lowest' ? 'lowest energy' : 'most different');
+  const rows = [
+    ['embedded', 'n_generated', (f) => f.n_generated, (f) => (f.backend === 'crest' ? 'from CREST' : 'RDKit embeddings')],
+    ['in the energy window', 'n_in_window', (f) => f.n_in_window, null],
+    ['distinct', 'n_distinct', (f) => f.n_distinct, () => 'duplicates (by snap-RMSD) removed'],
+    ['kept', 'n_kept', (f) => f.n_kept, (f) => (f.n_distinct != null && f.n_kept != null && f.n_kept < f.n_distinct ? `the ${how(f)} of the distinct ones` : 'all the distinct ones')],
+    ['reused', 'n_reused', (f) => f.n_reused, () => 'from an earlier run with the same settings'],
+    ['merged as one molecule', 'n_complex_degenerate_merged', (f) => (f.n_complex_degenerate_merged ? -f.n_complex_degenerate_merged : null), () => 'the same molecules, only placed differently'],
+    ['mirror images merged', 'n_mirror_images_merged', (f) => (f.n_mirror_images_merged ? -f.n_mirror_images_merged : null), () => 'their paths would mirror kept ones'],
+    ['mirror images added', 'n_mirror_images_added', (f) => (f.n_mirror_images_added ? +f.n_mirror_images_added : null), () => 'this end is achiral and the other is not: each conformer of the other end meets a conformer and its mirror image differently'],
+    ['left out by choice', 'n_kept_by_choice', (f) => f.n_kept_by_choice, null],
+    ['final', 'n_final', (f) => f.n_final, null],
+  ].filter(([, , get]) => get(R) != null || get(P) != null);
+  if (!rows.length) return null;
+  const cell = (v) => (v == null ? '' : v < 0 ? `−${-v}` : String(v));
+  return html`<details class="chg-more chg-funnel" open><summary>Where these numbers come from</summary>
+    <table class="chg-ftab"><thead><tr><th></th><th>Reactant</th><th>Product</th></tr></thead><tbody>
+      ${rows.map(([label, key, get, why]) => html`<tr title=${why ? (why(R) === why(P) ? why(R) : `${why(R)} · ${why(P)}`) : ''} class=${key === 'n_final' ? 'fin' : ''}>
+        <td>${label}${key === 'n_kept' && (R.selection || P.selection) ? html` <span class="muted">(${how(R.selection ? R : P)})</span>` : ''}</td>
+        <td>${key === 'n_mirror_images_added' && get(R) ? `+${get(R)}` : cell(get(R))}</td><td>${key === 'n_mirror_images_added' && get(P) ? `+${get(P)}` : cell(get(P))}</td></tr>`)}
+    </tbody></table></details>`;
+}
+
 // polls a job's view until it settles
 function useGuide(jobId) {
   const status = useStore((s) => (jobId ? s.jobs[jobId]?.status : null));
@@ -663,7 +689,8 @@ export function ChannelsSetup() {
     panel = html`
       <h2>Find each end's conformers${help('conformers', 'How conformers are found')}</h2>
       <section class="chg-sec"><h3>How they are found</h3>
-        ${fieldsOf(['backend', 'n_conformers', values.backend === 'crest' ? 'crest_ewin' : 'rdkit_ewin'])}
+        ${fieldsOf(['backend', 'n_conformers', 'conformer_selection', values.backend === 'crest' ? 'crest_ewin' : 'rdkit_ewin'])}
+        <p class="chg-note">Mirror images can be added or merged after the cap; the next step shows each end's count at every stage.</p>
         <${ProfilePicker} value=${profile} onChange=${setProfile} />
         <details class="chg-more"><summary>All conformer settings</summary>${fieldsOf(['n_embed', 'rmsd_cutoff', 'random_seed', 'crest_method', 'crest_timeout', 'workers'])}</details>
       </section>
@@ -681,6 +708,7 @@ export function ChannelsSetup() {
     panel = html`
       <h2>${kept('R')} reactant, ${kept('P')} product conformers${help('conformers', 'How conformers are found')}</h2>
       ${!runningB && !cmp && html`<p class="chg-note">Look through them below; leave out any you don't want compared.</p>`}
+      ${A?.funnel && html`<${Funnel} funnel=${A.funnel} />`}
       ${place && (place.R.missing + place.P.missing) > 0 && html`<p class="chg-warn">${place.R.missing + place.P.missing} conformer${place.R.missing + place.P.missing > 1 ? 's have' : ' has'} no energy (shown as –, at the floor): ${place.R.missing + place.P.missing > 1 ? 'they were' : 'it was'} not minimized. Search again to get them.</p>`}
       ${(dropped.R.size + dropped.P.size) > 0 && html`<p class="chg-note">${dropped.R.size + dropped.P.size} left out · <button class="btn-link" onClick=${() => { const d = { R: new Set(), P: new Set() }; setDropped(d); if (pairsA.length) setPaths(suggest(paths, K, cap, mechOff, discarded, d)); }}>Put all back</button></p>`}
       <div class="chg-row"><label class="field"><span class="field-label">Leave out those more than (kcal/mol above their end's lowest)</span>

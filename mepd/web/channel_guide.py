@@ -13,6 +13,10 @@ from pathlib import Path
 from typing import Optional
 
 HARTREE_TO_KCAL = 627.5094740631
+# What each end's conformer pool went through (stats.json "conformers"), for the page's "where these come from"
+_FUNNEL_KEYS = ("backend", "n_generated", "n_in_window", "n_distinct", "n_kept", "selection", "n_minimized",
+                "n_complex_degenerate_merged", "n_mirror_images_merged", "n_mirror_images_added", "n_kept_by_choice",
+                "n_final", "reused_from", "n_reused")
 
 
 def _frames(path: Path) -> list[tuple[list[str], list[list[float]]]]:
@@ -222,7 +226,9 @@ def guide_view(output: Path, status: str, charge: int = 0, pools_only: bool = Fa
         pass
     if start and end:
         start, end = _aligned(start, symbols), _aligned(end, symbols)
-    return {"stage": stage, "symbols": symbols, "start": start or [], "end": end or [], "keep": keep,
+    funnel = {side: {k: v for k, v in ((stats.get("conformers") or {}).get(side) or {}).items()
+                     if k in _FUNNEL_KEYS} for side in ("start", "end")}
+    return {"stage": stage, "symbols": symbols, "start": start or [], "end": end or [], "keep": keep, "funnel": funnel,
             "mechanisms": mechanisms, "pairs": pairs,
             "seconds": stats.get("total_seconds"), "n_mirror_images_merged": {
                 side: (stats.get("conformers", {}).get(side, {}) or {}).get("n_mirror_images_merged")

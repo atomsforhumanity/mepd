@@ -1088,3 +1088,26 @@ def test_a_keep_conformers_file_is_checked(tmp_path):
             read_keep_conformers(fp)
     fp.write_text(json.dumps({"end": [4, 1]}))
     assert read_keep_conformers(fp) == {"end": [1, 4]}          # applied sorted
+
+
+def test_conformer_selection_lowest_keeps_the_most_stable_and_counts_are_recorded(monkeypatch):
+    """A capped pool: diverse keeps the most different (farthest-point), lowest the input then the most stable;
+    both record how many were distinct before the cap and how they chose."""
+    import mepd.conformers as conf
+
+    from types import SimpleNamespace
+
+    nodes = [SimpleNamespace(structure=k) for k in range(6)]   # input first, then most-stable-first
+    monkeypatch.setattr(conf, "snap_rmsd", lambda a, b: 1.0)   # all distinct
+    monkeypatch.setattr(conf, "_diverse_subset", lambda c, n: [c[0], c[5], c[3]][:n])
+    stats = {}
+    assert conf._subselect_conformers(nodes, 3, 0.1, stats, selection="lowest") == nodes[:3]
+    assert stats["n_distinct"] == 6 and stats["selection"] == "lowest"
+    stats = {}
+    assert conf._subselect_conformers(nodes, 3, 0.1, stats) == [nodes[0], nodes[5], nodes[3]]
+    assert stats["selection"] == "diverse"
+
+
+def test_channels_refuses_an_unknown_conformer_selection(tmp_path):
+    with pytest.raises(typer.BadParameter, match="conformer-selection"):
+        _call_channels(start="CCCC", end="CC(C)C", conformer_selection="random", output=tmp_path / "out")

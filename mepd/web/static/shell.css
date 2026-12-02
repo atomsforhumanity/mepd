@@ -320,6 +320,12 @@
 .chg-card-a { grid-row: 1 / span 2; grid-column: 3; display: flex; gap: 4px; }
 .chg-own { align-self: flex-start; font-size: 13px; }
 .chg-own.on { font-weight: 700; }
+/* where each end's conformer count comes from */
+.chg-ftab { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
+.chg-ftab th { text-align: right; font: 600 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 2px 6px; }
+.chg-ftab th:first-child, .chg-ftab td:first-child { text-align: left; }
+.chg-ftab td { padding: 3px 6px; border-top: 1px solid var(--border); text-align: right; font-variant-numeric: tabular-nums; }
+.chg-ftab tr.fin td { font-weight: 700; color: var(--heading); }
 /* each step's method and settings, in view */
 .chg-sec { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 .chg-sec h3 { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 14px var(--font-ui); color: var(--heading); }
