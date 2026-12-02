@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import math
 import logging
 import os
 import re
@@ -1453,6 +1454,15 @@ class JobManager:
                         pass
 
 
+def _finite_plot(plot):
+    """A live plot with every non-finite number as None: a string with one reported node has x = [NaN], which
+    JSON carries as NaN, a token the browser's parser refuses (the whole update was lost)."""
+    if not isinstance(plot, dict):
+        return plot
+    clean = lambda v: None if isinstance(v, float) and not math.isfinite(v) else v  # noqa: E731
+    return {k: ([clean(v) for v in val] if isinstance(val, list) else clean(val)) for k, val in plot.items()}
+
+
 def _reduce_chain_payload(data: dict, full: bool = False) -> dict:
     """What the live view needs from a progress file (drops the 120-step
     plot history and ASCII art). A finished minimization keeps only its
@@ -1463,7 +1473,7 @@ def _reduce_chain_payload(data: dict, full: bool = False) -> dict:
         geometry = {**geometry, "frames": geometry["frames"][-1:],
                     "frame_steps": (geometry.get("frame_steps") or [])[-1:], "truncated": True}
     return {
-        "plot": data.get("plot"),
+        "plot": _finite_plot(data.get("plot")),
         "caption": data.get("caption"),
         # Current path geometry + TS-guess index (live viewer).
         "geometry": geometry,
@@ -1479,7 +1489,7 @@ def _reduce_chain_payload(data: dict, full: bool = False) -> dict:
         "outcome": data.get("outcome"),
         "reference": data.get("reference"),
         "monitors": {
-            mid: {"plot": mon.get("plot"), "caption": mon.get("caption"),
+            mid: {"plot": _finite_plot(mon.get("plot")), "caption": mon.get("caption"),
                   "status": mon.get("status_message"), "active": mon.get("active"),
                   "geometry": mon.get("geometry")}
             for mid, mon in (data.get("monitors") or {}).items()

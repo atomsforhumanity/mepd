@@ -1462,6 +1462,7 @@ def run_channels(
             # the paths will actually be computed at.
             pools[label] = _subselect_conformers(pools[label], n_max=None, rmsd_cutoff=rmsd_cutoff)
             dropped = side["n_minimized"] - len(pools[label])
+            side["n_same_minimum"] = dropped
             if dropped:
                 _log(
                     f"  Dropped {dropped}: relaxed into the same minimum as a kept one "

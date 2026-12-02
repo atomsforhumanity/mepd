@@ -1013,11 +1013,14 @@ def test_pools_only_stops_once_the_pools_are_written(tmp_path, monkeypatch, caps
     inputs_fp = tmp_path / "inputs.toml"
     _run_inputs_for_test().save(inputs_fp)
     out = tmp_path / "pools"
-    _call_channels(start="CCCCCC", end="CC(C)CCC", inputs=inputs_fp, conformers_only=True, pools_only=True, output=out)
+    _call_channels(start="CCCCCC", end="CC(C)CCC", inputs=inputs_fp, conformers_only=True, pools_only=True, output=out,
+                   minimize_ends=True)
     assert (out / "conformers" / "start.xyz").is_file() and (out / "conformers" / "start_pool.xyz").is_file()
     assert not (out / "pair_mechanisms.json").exists() and not (out / "pairs").exists()
     stats = json.loads((out / "stats.json").read_text())
     assert stats["stopped_after"] == "pools" and "n_pairs" not in stats
+    side = stats["conformers"]["start"]      # every conformer accounted for: what minimizing left behind is counted
+    assert side["n_minimized"] - side["n_same_minimum"] >= side["n_final"] and side["selection"] == "diverse"
     assert "--pools-only" in capsys.readouterr().out
 
 

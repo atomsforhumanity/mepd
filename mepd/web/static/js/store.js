@@ -237,6 +237,7 @@ export function formatHash(v, analyze = state.analyze) {
   if (v.tab === 'channels-setup' && v.rx) q.push(`rx=${encodeURIComponent(v.rx)}`);
   if (v.tab === 'channels-setup' && v.job) q.push(`job=${encodeURIComponent(v.job)}`);
   if (v.tab === 'channels-setup' && v.cmp) q.push(`cmp=${encodeURIComponent(v.cmp)}`);
+  if (v.tab === 'channels-setup' && v.chrun) q.push(`run=${encodeURIComponent(v.chrun)}`);
   if (v.drawer) q.push(`d=${v.drawer}`);
   return `#${path}${q.length ? `?${q.join('&')}` : ''}`;
 }
@@ -263,7 +264,7 @@ export function parseHash(hash) {
     case 'design': return { ...base, tab: 'design' };
     case 'reactor': return parts[1] === 'new' ? { ...base, tab: 'reactor-setup', mix: q.mix || '' }
       : { ...base, tab: 'sandbox', sandbox: parts[1] ? { id: parts[1] } : null };
-    case 'channels': return parts[1] === 'new' ? { ...base, tab: 'channels-setup', rx: q.rx || '', job: q.job || null, cmp: q.cmp || null } : null;
+    case 'channels': return parts[1] === 'new' ? { ...base, tab: 'channels-setup', rx: q.rx || '', job: q.job || null, cmp: q.cmp || null, chrun: q.run || null } : null;
     default: return null;
   }
 }
@@ -384,6 +385,19 @@ export function openReactorSetup(mix = '') {
 // '[Cl-].CBr>>ClC.[Br-]'; `job`: its conformers-and-scoring job, once started (so a reload comes back to it).
 export function openChannelsSetup(rx = '', job = null) {
   set({ view: { tab: 'channels-setup', jobId: null, rx, job } });
+}
+// A job the guided setup started carries where it came from (params.guide: {rx, job, cmp, role}); this reopens the
+// setup at that job: its conformers (role 'conformers'), their comparison ('compare') or its path searches ('run').
+export function guideView(job) {
+  const g = job?.params?.guide;
+  if (!g) return null;
+  const me = job.id;
+  return { tab: 'channels-setup', jobId: null, rx: g.rx || '', job: g.role === 'conformers' ? me : g.job || null,
+    cmp: g.role === 'compare' ? me : g.cmp || null, chrun: g.role === 'run' ? me : null };
+}
+export function openGuide(job) {
+  const v = guideView(job);
+  if (v) set({ view: v });
 }
 export async function openTab(tab) {
   if (state.view.drawer === 'settings' && tab !== 'profiles' && !(await confirmProfileEdits())) return;

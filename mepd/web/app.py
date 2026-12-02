@@ -2113,6 +2113,18 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
         return await run_in_threadpool(guide_view, Path(job["output_dir"]), job.get("status") or "",
                                        int(job.get("charge") or 0), bool((job.get("params") or {}).get("pools_only")))
 
+    @app.get("/api/jobs/{jid}/channel-guide/run")
+    async def channel_guide_run(jid: str):
+        """A channels run started from the guided page: each path search's stream with its conformers and
+        mechanism, and where its TSs went once classified (channel_guide.run_view)."""
+        from mepd.web.channel_guide import run_view
+
+        job = J().get(jid)
+        if job.get("op") != "channels":
+            raise HTTPException(400, "not a Reaction channels job")
+        return await run_in_threadpool(run_view, Path(job["output_dir"]), job.get("status") or "",
+                                       int(job.get("charge") or 0), int(job.get("multiplicity") or 1))
+
     @app.get("/api/jobs/{jid}/channel-guide/mechanism/{k}.svg")
     async def channel_guide_mechanism(jid: str, k: int, w: int = 200, h: int = 140):
         """Mechanism k of that job drawn on its lowest reactant conformer: bonds that break red, that form green."""
