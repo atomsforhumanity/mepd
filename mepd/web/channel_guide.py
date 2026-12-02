@@ -14,7 +14,7 @@ from typing import Optional
 
 HARTREE_TO_KCAL = 627.5094740631
 # What each end's conformer pool went through (stats.json "conformers"), for the page's "where these come from"
-_FUNNEL_KEYS = ("backend", "n_generated", "n_in_window", "n_distinct", "n_kept", "selection", "n_minimized",
+_FUNNEL_KEYS = ("backend", "n_generated", "n_in_window", "n_distinct", "n_kept", "selection", "n_minimized", "n_same_minimum",
                 "n_complex_degenerate_merged", "n_mirror_images_merged", "n_mirror_images_added", "n_kept_by_choice",
                 "n_final", "reused_from", "n_reused")
 
@@ -233,3 +233,83 @@ def guide_view(output: Path, status: str, charge: int = 0, pools_only: bool = Fa
             "seconds": stats.get("total_seconds"), "n_mirror_images_merged": {
                 side: (stats.get("conformers", {}).get(side, {}) or {}).get("n_mirror_images_merged")
                 for side in ("start", "end")}}
+
+
+_FLOORS: dict = {}
+
+
+def _run_floor(output: Path, charge: int, multiplicity: int) -> Optional[float]:
+    """The finished run's barrier floor (Hartree), as its results page measures barriers (results.collect_channels:
+    the lowest reactant conformer, one left out included, and every reactant-side IRC end); cached per output."""
+    from mepd.web.results import collect_channels
+
+    stamp = tuple(round(p.stat().st_mtime, 3) if p.exists() else 0.0
+                  for p in (output / "stats.json", output / "channels", output / "alternate-channels",
+                            output / "offtarget-exit-channels"))
+    key = (str(output), stamp)
+    if key not in _FLOORS:
+        try:
+            _FLOORS[key] = collect_channels(output, charge, multiplicity).get("barrier_floor_hartree")
+        except Exception:
+            _FLOORS[key] = None
+    return _FLOORS[key]
+
+
+def run_view(output: Path, status: str, charge: int = 0, multiplicity: int = 1) -> dict:
+    """What the guided page draws of a channels run started from it: each path search's live stream with its
+    reactant and product conformers (this run's numbering) and its mechanism, from the run's pair table (the
+    `pair` label is the stream's name, live/<pair>.json); and, once the run has classified its TSs, where each
+    search's TSs went: [{kind: channel | alternate | offtarget, title, barrier_kcal}] (barrier from the run's
+    floor, as on its results page)."""
+    pairs = []
+    try:
+        table = json.loads((output / "pair_mechanisms.json").read_text())
+    except (OSError, ValueError):
+        table = []
+    searched = None
+    try:
+        searched = {(int(e["start"]), int(e["end"]), e["mechanism"])
+                    for e in json.loads((output / "search_pairs.json").read_text())}
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    n_start = len(_frames(output / "conformers" / "start.xyz")) if (output / "conformers" / "start.xyz").exists() else None
+    for r in table:
+        if r.get("not_in_this_run") or not r.get("pair") or r.get("mechanism") in (None, "unmapped"):
+            continue
+        end = r.get("end_conformer")
+        if end is None and n_start is not None and r.get("end_structure") is not None:
+            end = int(r["end_structure"]) - n_start
+        if end is None:
+            continue
+        key = (int(r["start_conformer"]), int(end), r["mechanism"])
+        if searched is not None and key not in searched:
+            continue
+        pairs.append({"stream": r["pair"], "start": key[0], "end": key[1], "mechanism": key[2]})
+    groups = []
+    for kind, pattern in (("channel", "channels/channel_*"), ("offtarget", "offtarget-exit-channels/offtarget_exit_channel_*"),
+                          ("alternate", "alternate-channels/alternate_channel_*/step_*")):
+        for d in sorted(output.glob(pattern)):
+            mem = d / "members.txt"
+            if not mem.exists():
+                continue
+            es = _energies(d / "ts.energies")
+            names = [ln.strip() for ln in mem.read_text().splitlines() if ln.strip().startswith("ts_")]
+            title = {"channel": "Channel", "offtarget": "Off-target exit", "alternate": "Alternate"}[kind]
+            num = d.name.rsplit("_", 1)[-1]
+            if kind == "alternate":
+                title = f"Alternate {d.parent.name.rsplit('_', 1)[-1]} · step {num}"
+            else:
+                title = f"{title} {num}"
+            groups.append({"kind": kind, "title": title, "energy": es[0] if es else None, "members": names})
+    floor = _run_floor(output, charge, multiplicity) if groups and status == "done" else None
+    outcomes: dict[str, list] = {}
+    for g in groups:
+        barrier = (round((g["energy"] - floor) * HARTREE_TO_KCAL, 1)
+                   if g["energy"] is not None and floor is not None else None)
+        for m in g["members"]:
+            # ts_<pair label>_leaf_<k>: the pair's stream is the label
+            stream = m[3:].rsplit("_leaf_", 1)[0]
+            outcomes.setdefault(stream, []).append({"kind": g["kind"], "title": g["title"], "barrier_kcal": barrier})
+    for p in pairs:
+        p["outcomes"] = outcomes.get(p["stream"], [])
+    return {"pairs": pairs, "classified": bool(groups), "status": status}

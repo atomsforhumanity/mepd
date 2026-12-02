@@ -10,12 +10,15 @@
 //   3 Which bonds change?   the mechanisms, drawn (bonds that break red, that form green); untick to skip one
 //   4 Which paths to run?   per mechanism, the pairs whose atoms move least first ("closest fit": a search order,
 //                           not a barrier estimate); Swap, Lock, or add the selected pair under any mechanism
-// "Run N paths" runs exactly those (pools_from + the comparison's keep_conformers + search_pairs) and opens it.
+// "Run N paths" runs exactly those (pools_from + the comparison's keep_conformers + search_pairs) and the page stays
+// with it (Jan: "see live updates of those chains relaxing in 3D space"): each path search is a chain between its two
+// conformers in the scene, redrawn as it relaxes; clicking one opens that search on the run's Live tab. Every job
+// the page starts carries params.guide, so its own page links back here (Jan: "a friendlier place").
 // Conformers are numbered here by the first job's pools (A); the comparison (B) numbers its kept subset, and the
 // page converts (keep lists are sorted: B's k-th is A's keep[k]). Design review by Fable (2026-12-02).
 import { html, useEffect, useMemo, useRef, useState } from '../lib.js';
 import { api, attempt } from '../api.js';
-import { openJob, prefs, set, state, useStore } from '../store.js';
+import { guideView, openJob, prefs, set, state, update, useStore } from '../store.js';
 import { depictUrl } from '../util.js';
 import { ProfilePicker, defaultProfile } from './Actions.js';
 import { Field, rememberedValues, requirementMet } from './ParamForm.js';
@@ -66,6 +69,52 @@ function shifted(xyz, at) {
 }
 
 // ---- where conformers sit, and their numbers (by energy, 1 = lowest) --------------------------------------
+// A path search's chain: images placed along the line between its two conformers by their path coordinate, lifted by
+// their energy above that line: about 0.4 Å per kcal/mol low down, levelling off towards 24 Å, so a first guess
+// hundreds of kcal/mol high stays in view and a relaxing chain visibly comes down (the numbers are in the tooltips
+// and cards).
+const hump = (h) => (h > 0 ? 24 * Math.tanh(h / 60) : 0.4 * h);
+function useThrottled(value, ms) {
+  const [v, setV] = useState(value);
+  const last = useRef(0), timer = useRef(null);
+  useEffect(() => {
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => { last.current = Date.now(); setV(value); }, Math.max(0, last.current + ms - Date.now()));
+    return () => clearTimeout(timer.current);
+  }, [value]);
+  return v;
+}
+// A channels run started here: its path searches (stream -> conformers, mechanism) and, once classified, where each
+// one's TSs went (channel_guide.run_view); polled while it runs. Its live streams come with every job's progress
+// updates (deltas), seeded once with a full snapshot as the Live tab does.
+function useRunView(jobId) {
+  const status = useStore((s) => (jobId ? s.jobs[jobId]?.status : null));
+  const [v, setV] = useState(null);
+  useEffect(() => {
+    if (!jobId) { setV(null); return undefined; }
+    api.get(`/api/jobs/${encodeURIComponent(jobId)}`).then((d) => {
+      if (d.progress) set({ progress: { ...state.progress, [jobId]: { ...(state.progress[jobId] || {}), ...d.progress } } });
+    }).catch(() => {});
+    return undefined;
+  }, [jobId]);
+  useEffect(() => {
+    if (!jobId) return undefined;
+    let alive = true, timer = null;
+    const poll = async () => {
+      try {
+        const d = await api.get(`/api/jobs/${encodeURIComponent(jobId)}/channel-guide/run`);
+        if (alive) setV({ ...d, id: jobId });
+      } catch { /* the next poll */ }
+      const st = state.jobs[jobId]?.status;
+      if (alive && (!st || ['queued', 'running'].includes(st))) timer = setTimeout(poll, 3000);
+    };
+    poll();
+    return () => { alive = false; clearTimeout(timer); };
+  }, [jobId, status]);
+  return v && v.id === jobId ? v : null;
+}
+const fmtTime = (s) => (s == null ? '' : s < 90 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`);
+
 const SP = 9, LIFT = 3, BASE = 3.2, GAP = 16;   // Å between conformers; Å per kcal/mol; lowest's height; between ends
 function placeConformers(data) {
   const out = {};
@@ -163,8 +212,8 @@ function MolView({ symbols, xyz, bonds, empty }) {
 }
 
 // ---- the 3D overview ---------------------------------------------------------------------------------------
-function Scene({ data, place, dropped, step, arcs, focus, bonds, hint, onHover, onPick }) {
-  const host = useRef(null), viewer = useRef(null), byModel = useRef({}), mouse = useRef([0, 0]);
+function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, focus, bonds, hint, onHover, onPick, tall = false }) {
+  const host = useRef(null), viewer = useRef(null), byModel = useRef({}), mouse = useRef([0, 0]), chainPts = useRef([]);
   const [tip, setTip] = useState(null);
   const hoverRef = useRef(onHover), pickRef = useRef(onPick);
   hoverRef.current = onHover; pickRef.current = onPick;
@@ -181,6 +230,7 @@ function Scene({ data, place, dropped, step, arcs, focus, bonds, hint, onHover, 
   }, []);
   const poolKey = data ? `${data.id}:${data.start.length}:${data.end.length}` : '';
   const tell = (id) => {
+    if (id.chain != null) { setTip({ x: mouse.current[0], y: mouse.current[1], text: chainTip?.(id.chain) || '' }); return; }
     const at = place[id.side][id.i];
     setTip({ x: mouse.current[0], y: mouse.current[1], text: `${id.side === 'R' ? 'Reactant' : 'Product'} ${at.n} · ${kcal(at.rel)} kcal/mol` });
   };
@@ -195,22 +245,30 @@ function Scene({ data, place, dropped, step, arcs, focus, bonds, hint, onHover, 
         byModel.current[m.getID()] = { side, i };
       });
     }
+  }, [poolKey]);
+  const hasChains = chains.length > 0;
+  useEffect(() => {
+    const v = viewer.current;
+    if (!v || !data) return;
     // from the front, a little above, so heights read as energies (the view reset first: turns would add up)
-    // zoomTo fits the whole into the box's shorter side; the two ends sit side by side, so a wide box zooms in
+    // zoomTo fits the whole into the box's shorter side; the two ends sit side by side, so a wide box zooms in;
+    // path searches rise above the conformers, so with them it zooms in less and looks a little higher
     const box = host.current.getBoundingClientRect();
     const aspect = box.height > 0 ? box.width / box.height : 1.5;
-    v.setView([0, 0, 0, 0, 0, 0, 0, 1]); v.zoomTo(); v.rotate(18, 'x'); v.zoom(Math.min(3, Math.max(1.12, aspect * 0.8))); v.render();
-  }, [poolKey]);
+    v.setView([0, 0, 0, 0, 0, 0, 0, 1]); v.zoomTo(); v.rotate(18, 'x');
+    if (hasChains) v.translate(0, -box.height * 0.12);
+    v.zoom(Math.min(3, Math.max(hasChains ? 0.95 : 1.12, aspect * (hasChains ? 0.62 : 0.8)))); v.render();
+  }, [poolKey, hasChains, tall]);
   useEffect(() => {
     const v = viewer.current;
     if (!v || !data || !place) return;
     const isFocus = (side, i) => focus.has(`${side}${i}`);
-    const inArcs = new Set(arcs.flatMap((a) => [`R${a.s}`, `P${a.p}`]));
+    const inArcs = new Set([...arcs, ...chains].flatMap((a) => [`R${a.s}`, `P${a.p}`]));
     for (const [id, { side, i }] of Object.entries(byModel.current)) {
       const m = v.getModel(+id);
       if (!m) continue;
       const out = dropped[side].has(i);
-      const dim = !out && step >= 3 && arcs.length && !inArcs.has(`${side}${i}`) && !isFocus(side, i);
+      const dim = !out && step >= 3 && (arcs.length || chains.length) && !inArcs.has(`${side}${i}`) && !isFocus(side, i);
       const big = isFocus(side, i);
       const op = out ? 0.15 : dim ? 0.45 : 1;
       m.setStyle({}, { stick: { radius: big ? 0.22 : 0.15, opacity: op, ...(out ? { color: '#9a958a' } : {}) },
@@ -243,6 +301,35 @@ function Scene({ data, place, dropped, step, arcs, focus, bonds, hint, onHover, 
       v.addCurve({ points: [{ x: A.x, y: A.y, z: A.z }, mid, { x: B.x, y: B.y, z: B.z }], smooth: 16, radius: a.on ? 0.42 : 0.22,
         color: a.color, opacity: a.faint ? 0.35 : 0.95, fromArrow: false, toArrow: false });
     });
+    // each path search: its chain of images as it relaxes (queued ones a low faint arc); the running and the
+    // selected ones bold, with their images as beads; the highest image marked
+    const pts = [];
+    chains.forEach((c, ci) => {
+      const A = place.R[c.s], B = place.P[c.p];
+      if (!A || !B) return;
+      const side = ((ci % 5) - 2) * 1.3;              // chains that share their ends fan out sideways
+      const at = (t, h) => ({ x: A.x + (B.x - A.x) * t, y: Math.max(0.6, A.y + (B.y - A.y) * t + h),
+        z: A.z + (B.z - A.z) * t + Math.sin(Math.PI * t) * side });
+      let P, top = -1;
+      if (c.xs) {
+        const e0 = c.ys[0] ?? 0, eN = c.ys[c.ys.length - 1] ?? 0;
+        P = c.xs.map((t, k) => at(t, c.ys[k] == null ? 0 : hump(c.ys[k] - (e0 + (eN - e0) * t))));
+        c.ys.forEach((y, k) => { if (k > 0 && k < c.ys.length - 1 && y != null && (top < 0 || y > c.ys[top])) top = k; });
+      } else {
+        P = [0, 0.5, 1].map((t) => at(t, t === 0.5 ? 5 : 0));
+      }
+      pts.push({ ci, P });
+      const running = c.state === 'running', faint = !c.xs;
+      v.addCurve({ points: P, smooth: 8, radius: c.on ? 0.42 : running ? 0.28 : faint ? 0.1 : 0.2, color: c.color,
+        opacity: faint ? 0.3 : c.on || running ? 1 : 0.75, fromArrow: false, toArrow: false });
+      if (c.xs && (running || c.on)) P.slice(1, -1).forEach((q) => v.addSphere({ center: q, radius: c.on ? 0.45 : 0.34, color: c.color }));
+      if (top > 0) v.addSphere({ center: P[top], radius: c.on ? 0.85 : 0.55, color: c.color });
+      if (top > 0 && c.on) {
+        v.addLabel(`+${c.ys[top].toFixed(1)}`, { position: { ...P[top], y: P[top].y + 1.6 }, fontSize: 12, fontColor: c.color,
+          backgroundColor: css('--panel', '#ffffff'), backgroundOpacity: 0.85, alignment: 'bottomCenter' });
+      }
+    });
+    chainPts.current = pts;
     if (bonds) {
       data.start.forEach((c, i) => {
         if (dropped.R.has(i)) return;
@@ -254,7 +341,7 @@ function Scene({ data, place, dropped, step, arcs, focus, bonds, hint, onHover, 
       });
     }
     v.render();
-  }, [poolKey, place, dropped, step, JSON.stringify(arcs), [...focus].join(), JSON.stringify(bonds), hint]);
+  }, [poolKey, place, dropped, step, JSON.stringify(arcs), JSON.stringify(chains), [...focus].join(), JSON.stringify(bonds), hint]);
   // Picking by the nearest conformer centre on screen, within its drawn size: atoms alone are small targets (half
   // the clicks on a conformer missed), and 3Dmol's transparent shapes still hide what is behind them.
   const nearest = (ev) => {
@@ -270,22 +357,36 @@ function Scene({ data, place, dropped, step, arcs, focus, bonds, hint, onHover, 
         if (d < r && d < bd) { bd = d; best = { side, i }; }
       });
     }
+    if (best) return best;
+    // a path search's chain, near any of its images or the middle of a segment (conformers win when both are near)
+    for (const { ci, P } of chainPts.current) {
+      for (let k = 0; k < P.length; k += 1) {
+        const q = k + 1 < P.length ? [P[k], { x: (P[k].x + P[k + 1].x) / 2, y: (P[k].y + P[k + 1].y) / 2, z: (P[k].z + P[k + 1].z) / 2 }] : [P[k]];
+        for (const r of q) {
+          const s = v.modelToScreen(r);
+          const d = Math.hypot(ev.pageX - s.x, ev.pageY - s.y);
+          if (d < 10 && d < bd) { bd = d; best = { chain: ci }; }
+        }
+      }
+    }
     return best;
   };
   const down = useRef(null), lastHover = useRef('');
   const onMove = (e) => {
     const r = host.current.getBoundingClientRect(); mouse.current = [e.clientX - r.left, e.clientY - r.top];
     if (e.buttons) return;
-    const id = nearest(e), k = id ? `${id.side}${id.i}` : '';
+    const id = nearest(e), k = id ? (id.chain != null ? `C${id.chain}` : `${id.side}${id.i}`) : '';
     if (k !== lastHover.current) { lastHover.current = k; hoverRef.current?.(id); if (!id) setTip(null); }
     if (id) tell(id);
   };
-  return html`<div class="chg-scene" onMouseMove=${onMove} onMouseLeave=${() => { lastHover.current = ''; hoverRef.current?.(null); setTip(null); }}
+  const wide = host.current?.clientWidth || 0;
+  return html`<div class=${`chg-scene ${tall ? 'tall' : ''}`} onMouseMove=${onMove} onMouseLeave=${() => { lastHover.current = ''; hoverRef.current?.(null); setTip(null); }}
       onPointerDown=${(e) => { down.current = [e.pageX, e.pageY]; }}
+      style=${`cursor:${lastHover.current ? 'pointer' : 'default'}`}
       onPointerUp=${(e) => { const d = down.current; down.current = null; if (!d || Math.hypot(e.pageX - d[0], e.pageY - d[1]) > 5) return; const id = nearest(e); if (id) pickRef.current?.(id); }}>
     <div class="chg-viewer" ref=${host}></div>
     ${!data && html`<div class="chg-empty">${hint}</div>`}
-    ${tip && html`<div class="chg-tip" style=${`left:${tip.x}px;top:${tip.y}px`}>${tip.text}</div>`}
+    ${tip && html`<div class=${`chg-tip ${tip.x > wide / 2 ? 'left' : ''}`} style=${tip.x > wide / 2 ? `right:${wide - tip.x}px;top:${tip.y}px` : `left:${tip.x}px;top:${tip.y}px`}>${tip.text}</div>`}
     ${data && html`<div class="chg-hint small">${hint}</div>`}
   </div>`;
 }
@@ -338,6 +439,7 @@ function Funnel({ funnel }) {
     ['distinct', 'n_distinct', (f) => f.n_distinct, () => 'duplicates (by snap-RMSD) removed'],
     ['kept', 'n_kept', (f) => f.n_kept, (f) => (f.n_distinct != null && f.n_kept != null && f.n_kept < f.n_distinct ? `the ${how(f)} of the distinct ones` : 'all the distinct ones')],
     ['reused', 'n_reused', (f) => f.n_reused, () => 'from an earlier run with the same settings'],
+    ['lost in minimization', 'n_same_minimum', (f) => (f.n_same_minimum ? -f.n_same_minimum : null), () => 'relaxed into the same minimum as a kept one (kept once), or into another molecule'],
     ['merged as one molecule', 'n_complex_degenerate_merged', (f) => (f.n_complex_degenerate_merged ? -f.n_complex_degenerate_merged : null), () => 'the same molecules, only placed differently'],
     ['mirror images merged', 'n_mirror_images_merged', (f) => (f.n_mirror_images_merged ? -f.n_mirror_images_merged : null), () => 'their paths would mirror kept ones'],
     ['mirror images added', 'n_mirror_images_added', (f) => (f.n_mirror_images_added ? +f.n_mirror_images_added : null), () => 'this end is achiral and the other is not: each conformer of the other end meets a conformer and its mirror image differently'],
@@ -345,11 +447,12 @@ function Funnel({ funnel }) {
     ['final', 'n_final', (f) => f.n_final, null],
   ].filter(([, , get]) => get(R) != null || get(P) != null);
   if (!rows.length) return null;
+  const capped = [R, P].filter((f) => f.n_distinct != null && f.n_kept != null && f.n_kept < f.n_distinct);   // only a cap chooses
   const cell = (v) => (v == null ? '' : v < 0 ? `−${-v}` : String(v));
   return html`<details class="chg-more chg-funnel" open><summary>Where these numbers come from</summary>
     <table class="chg-ftab"><thead><tr><th></th><th>Reactant</th><th>Product</th></tr></thead><tbody>
       ${rows.map(([label, key, get, why]) => html`<tr title=${why ? (why(R) === why(P) ? why(R) : `${why(R)} · ${why(P)}`) : ''} class=${key === 'n_final' ? 'fin' : ''}>
-        <td>${label}${key === 'n_kept' && (R.selection || P.selection) ? html` <span class="muted">(${how(R.selection ? R : P)})</span>` : ''}</td>
+        <td>${label}${key === 'n_kept' && capped.length ? html` <span class="muted">(${how(capped[0])})</span>` : ''}</td>
         <td>${key === 'n_mirror_images_added' && get(R) ? `+${get(R)}` : cell(get(R))}</td><td>${key === 'n_mirror_images_added' && get(P) ? `+${get(P)}` : cell(get(P))}</td></tr>`)}
     </tbody></table></details>`;
 }
@@ -377,7 +480,7 @@ function useGuide(jobId) {
     pull();
     return () => { alive = false; clearTimeout(timer); };
   }, [jobId, status]);
-  return view;
+  return view && view.id === jobId ? view : null;     // never the previous job's, for the render before the reset
 }
 
 // ---- the page -------------------------------------------------------------------------------------------
@@ -387,12 +490,17 @@ export function ChannelsSetup() {
   const op = useStore((s) => (s.operations || []).find((o) => o.key === 'channels'));
   const levels = useStore((s) => s.levels);
   const pathSummaries = useStore((s) => s.pathSummaries);
-  const jobA = view.job || null, jobB = view.cmp || null;
+  const jobA = view.job || null, jobB = view.cmp || null, jobC = view.chrun || null;
   const recA = useStore((s) => (jobA ? s.jobs[jobA] : null));
   const recB = useStore((s) => (jobB ? s.jobs[jobB] : null));
+  const recC = useStore((s) => (jobC ? s.jobs[jobC] : null));
+  const allJobs = useStore((s) => s.jobs);
   const [text, setText] = useState(view.rx || EXAMPLE);
   useEffect(() => { if (view.rx) setText(view.rx); }, [view.rx]);
-  const [step, setStep] = useState(jobA ? 1 : 0);
+  const [step, setStep] = useState(jobC ? 3 : jobA ? 1 : 0);
+  // the address changed from outside (a link, Back, a fresh #/channels/new): follow it
+  useEffect(() => { if (jobC) setStep(3); else if (!jobA) setStep((s) => (s > 1 ? 0 : s)); else setStep((s) => (s === 0 ? 1 : s)); }, [jobA, jobC]);
+  useEffect(() => { if (!jobA && view.rx) setStep(0); }, [view.rx]);     // a new reaction's address: start at its first step
   const [profile, setProfile] = useState(() => defaultProfile());
   const [spinMode, setSpinMode] = useState('species');
   const [otherMult, setOtherMult] = useState(1);
@@ -527,6 +635,65 @@ export function ChannelsSetup() {
     if (pairsA.length) setPaths(suggest(paths, K, cap, mechOff, discarded, d));
   };
 
+  // ---- the run (job C): each path search's chain, live
+  const RUN = useRunView(jobC);
+  const progC = useStore((s) => (jobC ? s.progress[jobC] : null));
+  const runningC = !!(recC && ['queued', 'running'].includes(recC.status));
+  const [stopping, setStopping] = useState(false);
+  useEffect(() => { setStopping(false); }, [jobC]);
+  const [selChain, setSelChain] = useState(null), [hoverChain, setHoverChain] = useState(null);
+  const mechIndex = useMemo(() => Object.fromEntries(mechanisms.map((mc, m) => [mc.key, m])), [cmp?.id]);
+  const chainsKey = useMemo(() => {
+    if (!RUN || !cmp) return '[]';
+    const now = Date.now() / 1000;
+    const final = recC && !['queued', 'running'].includes(recC.status);
+    const usable = (pl) => pl?.y?.length > 1 && pl.x?.length === pl.y.length && pl.x.every(Number.isFinite);
+    const num = (mid) => parseInt(String(mid).split('-')[1], 10) || 0;
+    return JSON.stringify(RUN.pairs.map((rp) => {
+      const st = progC?.streams?.[rp.stream];
+      const mons = st?.monitors || {};
+      // the pieces with geometry, as the Live tab lists them (several: one entry each, `${stream}/${piece}`)
+      const pieces = Object.entries(mons).filter(([, m]) => m.geometry?.frames?.length && m.plot?.y?.length > 1);
+      const newest = [...pieces].sort((a, b) => (!!b[1].active - !!a[1].active) || num(b[0]) - num(a[0]))[0];
+      // drawn: a search split at intermediates shows its whole path so far (the pieces stitched: energies only),
+      // else the string being relaxed
+      const plot = usable(mons['path-so-far']?.plot) ? mons['path-so-far'].plot
+        : usable(mons['branch-0']?.plot) ? mons['branch-0'].plot : usable(newest?.[1]?.plot) ? newest[1].plot : usable(st?.plot) ? st.plot : null;
+      const ys = plot ? plot.y.map((q) => (Number.isFinite(q) ? Math.round(q * 10) / 10 : null)) : null;
+      const inner = ys ? ys.slice(1, -1).filter((q) => q != null) : [];
+      const state = !st ? (final ? 'none' : 'queued') : st.finished ? (st.status === 'failed' ? 'failed' : 'done')
+        : st.updated && now - st.updated < 30 ? 'running' : 'idle';
+      return { stream: rp.stream, s: toA('R', rp.start), p: toA('P', rp.end), m: mechIndex[rp.mechanism] ?? 0, mech: rp.mechanism,
+        xs: plot ? plot.x.map((q) => Math.round(q * 1000) / 1000) : null, ys, peak: inner.length ? Math.max(...inner) : null,
+        state, liveId: pieces.length > 1 && newest ? `${rp.stream}/${newest[0]}` : rp.stream, outcomes: rp.outcomes || [] };
+    }));
+  }, [RUN, progC, cmp?.id, recC?.status]);
+  const chainsT = useThrottled(chainsKey, 1000);        // redrawn at most once a second
+  const chains = useMemo(() => JSON.parse(chainsT), [chainsT]);
+  const openSearch = (c) => {
+    update((s) => { s.liveSelection = { ...(s.liveSelection || {}), [jobC]: c.liveId }; });
+    openJob(jobC, 'live');
+  };
+  const stopRun = () => attempt(async () => { await api.post(`/api/jobs/${encodeURIComponent(jobC)}/stop-analyze`); setStopping(true); });
+  const chooseAgain = () => {
+    if (chains.length) setPaths(chains.map((c) => ({ s: c.s, p: c.p, m: c.m, locked: true })));
+    setSelChain(null);
+    set({ view: { ...state.view, chrun: null } });
+  };
+  const outcomeText = (c) => {
+    if (!c.outcomes.length) return 'no TS kept from it';
+    const o = [...c.outcomes].sort((a, b) => (a.barrier_kcal ?? 1e9) - (b.barrier_kcal ?? 1e9))[0];
+    return `→ ${o.title}${o.barrier_kcal != null ? ` · ${o.barrier_kcal.toFixed(1)} kcal/mol` : ''}${c.outcomes.length > 1 ? ` (+${c.outcomes.length - 1} more)` : ''}`;
+  };
+  const chainStatus = (c) => (c.state === 'queued' ? 'waiting'
+    : RUN?.classified && !runningC ? outcomeText(c)
+      : `${c.state === 'done' ? 'searched' : c.state === 'failed' ? 'failed' : c.state === 'none' ? 'not searched' : 'searching'}${c.peak != null ? ` · highest +${c.peak.toFixed(1)}` : ''}`);
+  const chainTip = (ci) => {
+    const c = chains[ci];
+    if (!c) return '';
+    return `Reactant ${numOf('R', c.s)} → Product ${numOf('P', c.p)} · ${chainStatus(c)}${c.peak != null && !(RUN?.classified && !runningC) ? ' kcal/mol over its start' : ''} · click to open it`;
+  };
+
   // ---- jobs
   // The guided flow pairs sampled conformers all against all, maps every pair, and stands each conformer at its
   // energy: choices the channels form remembers that would change that (partners built from conformers, no atom
@@ -557,10 +724,11 @@ export function ChannelsSetup() {
     await attempt(async () => {
       const edge = await addEnds();
       const jobs = await api.post('/api/jobs', { op: 'channels', edges: [edge], profile,
-        params: params({ conformers_only: true, pools_only: true }), label: `Reaction channels setup: conformers, ${label}` });
+        params: params({ conformers_only: true, pools_only: true, guide: { rx: useFiles ? '' : reaction, role: 'conformers' } }),
+        label: `Reaction channels setup: conformers, ${label}` });
       prefs.set('profile', profile);
       setDropped({ R: new Set(), P: new Set() }); setSelState({ R: null, P: null }); setPaths([]); setDiscarded(new Set()); setMechOff(new Set()); setNote('');
-      set({ view: { ...state.view, job: jobs[0].id, cmp: null, rx: useFiles ? '' : reaction } });
+      set({ view: { ...state.view, job: jobs[0].id, cmp: null, chrun: null, rx: useFiles ? '' : reaction } });
     });
     setBusy(null);
   };
@@ -577,10 +745,10 @@ export function ChannelsSetup() {
       const keep = keepNow();
       const jobs = await api.post('/api/jobs', { op: 'channels', edges: [edgeOf()], profile: recA?.profile ?? profile,
         params: params({ conformers_only: true, pairs_per_mechanism: 0, explore_mechanisms: exploreN, pools_from: jobA,
-          ...(keep ? { keep_conformers: keep } : {}) }),
+          ...(keep ? { keep_conformers: keep } : {}), guide: { rx: state.view.rx || '', job: jobA, role: 'compare' } }),
         label: `Reaction channels setup: ${kept('R')} × ${kept('P')} pairs, ${label}` });
       setNote('');
-      set({ view: { ...state.view, cmp: jobs[0].id } });
+      set({ view: { ...state.view, cmp: jobs[0].id, chrun: null } });
     });
     setBusy(null);
   };
@@ -591,9 +759,10 @@ export function ChannelsSetup() {
       if (entries.some((e) => e.start < 0 || e.end < 0)) throw new Error('A path uses a conformer that was not compared: compare again first');
       const jobs = await api.post('/api/jobs', { op: 'channels', edges: [edgeOf()], profile: recA?.profile ?? profile,
         params: params({ pools_from: jobA, search_pairs: entries, pairs_per_mechanism: 0, explore_mechanisms: recB?.params?.explore_mechanisms ?? (values.explore_mechanisms ?? 0),
-          ...(cmp?.keep ? { keep_conformers: cmp.keep } : {}) }),
+          ...(cmp?.keep ? { keep_conformers: cmp.keep } : {}), guide: { rx: state.view.rx || '', job: jobA, cmp: jobB, role: 'run' } }),
         label: `Reaction channels: ${label} (${paths.length} chosen paths)` });
-      openJob(jobs[0].id);
+      setSelChain(null);
+      set({ view: { ...state.view, chrun: jobs[0].id } });
     });
     setBusy(null);
   };
@@ -602,7 +771,7 @@ export function ChannelsSetup() {
   const runningB = !!(jobB && B && B.stage === 'scoring') || !!(jobB && recB && ['queued', 'running'].includes(recB.status));
   const elapsed = (rec) => (rec?.started ? Math.max(0, Math.round(Date.now() / 1000 - rec.started)) : null);
   const [, tick] = useState(0);
-  useEffect(() => { if (!runningA && !runningB) return undefined; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [runningA, runningB]);
+  useEffect(() => { if (!runningA && !runningB && !runningC) return undefined; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [runningA, runningB, runningC]);
 
   // ---- the scene's arcs, focus and hint for this step
   const color = (m) => MECH_COLORS[m % MECH_COLORS.length];
@@ -619,6 +788,9 @@ export function ChannelsSetup() {
     const hm = hoverMech ?? [...Array(nMech).keys()].find((m) => !mechOff.has(m));
     if (hm != null) bonds = mechanisms[hm]?.atoms;
     hint = 'Arcs: each mechanism’s three closest-fit pairs · dashed: red breaks, green forms';
+  } else if (step === 3 && jobC) {
+    hint = chains.length ? 'Each path search between its two conformers, as it relaxes · height: energy along it above the line between its ends · click one to open it'
+      : 'The path searches appear here as they start';
   } else if (step === 3) {
     paths.forEach((p, i) => arcs.push({ s: p.s, p: p.p, color: color(p.m), on: selPath === i, lift: (i % 4) * 1.5 }));
     hint = 'Click a conformer to select it; the pair below can be added under any mechanism';
@@ -626,14 +798,18 @@ export function ChannelsSetup() {
     hint = 'Height: energy above each end’s lowest conformer · click one to look at it';
   }
   if (hover) focus.add(`${hover.side}${hover.i}`);
-  const pick = (id) => { setSel(id.side, id.i); setSelPath(null); };
+  const pick = (id) => {
+    if (id.chain != null) { if (chains[id.chain]) openSearch(chains[id.chain]); return; }
+    setSel(id.side, id.i); setSelPath(null);
+  };
+  const sceneChains = step === 3 && jobC ? chains.map((c) => ({ ...c, color: color(c.m), on: c.stream === selChain || c.stream === hoverChain })) : [];
 
   // ---- the stepper: each finished step's result
   const results = [
     useFiles ? `${files.R.name} → ${files.P.name}` : smilesReady ? `${atoms} atoms` : '',
     data ? `${kept('R')} + ${kept('P')} conformers` : '',
     nMech ? `${nMech - mechOff.size} mechanism${nMech - mechOff.size === 1 ? '' : 's'}` : '',
-    paths.length ? `${paths.length} path${paths.length === 1 ? '' : 's'}` : '',
+    jobC && chains.length ? `${chains.length} path${chains.length === 1 ? '' : 's'}${runningC ? ' · running' : ''}` : paths.length ? `${paths.length} path${paths.length === 1 ? '' : 's'}` : '',
   ];
   const reachable = [true, step1Ok || !!jobA, !!(cmp && nMech), !!(cmp && nMech > mechOff.size)];
   const field = (k) => (op?.schema?.properties?.[k] ? html`<${Field} key=${k} op="channels" name=${k} prop=${op.schema.properties[k]}
@@ -653,6 +829,34 @@ export function ChannelsSetup() {
   // a comparison made with other settings than the form now shows: compare again before going on
   const stale = !!cmp && (metricNow !== metricUsed || (values.explore_mechanisms ?? 0) !== (recB?.params?.explore_mechanisms ?? 0));
   const profileUsed = recA?.profile ?? profile;
+
+  // earlier setups of this session, newest first, each at the furthest job it reached (every job the page starts
+  // carries params.guide)
+  const setups = useMemo(() => {
+    const out = [], seen = new Set();
+    for (const j of Object.values(allJobs || {}).filter((x) => x.op === 'channels' && x.params?.guide)
+      .sort((a, b) => (b.created || 0) - (a.created || 0))) {
+      const g = j.params.guide, root = g.role === 'conformers' ? j.id : g.job;
+      if (!root || seen.has(root) || root === jobA) continue;
+      seen.add(root); out.push(j);
+      if (out.length >= 5) break;
+    }
+    return out;
+  }, [allJobs, jobA]);
+  const setupTitle = (j) => (j.label || j.title || '').replace(/^Reaction channels( setup)?: (conformers, |\d+ × \d+ pairs, )?/, '').replace(/ \(\d+ chosen paths\)$/, '');
+  const setupStage = (j) => {
+    const g = j.params.guide, st = { queued: 'waiting', running: 'running', failed: 'failed', cancelled: 'stopped' }[j.status];
+    const what = g.role === 'run' ? `${j.params.search_pairs?.length ?? ''} paths` : g.role === 'compare' ? 'pairs compared' : 'conformers';
+    return st ? `${what} · ${st}` : what;
+  };
+  const resume = (j) => {
+    const v = guideView(j);
+    if (!v) return;
+    setDropped({ R: new Set(), P: new Set() }); setSelState({ R: null, P: null }); setPaths([]); setDiscarded(new Set()); setMechOff(new Set()); setNote('');
+    if (v.rx) setText(v.rx);
+    set({ view: v });
+    setStep(v.chrun ? 3 : 1);
+  };
 
   let panel;
   if (step === 0) {
@@ -684,7 +888,10 @@ export function ChannelsSetup() {
           <label class="chg-file">Product <input type="file" accept=".xyz" onChange=${(e) => setFiles({ ...files, P: e.target.files[0] || null })} /></label>
           ${useFiles && html`<label class="chg-file">Charge <input type="number" step="1" value=${charge} onInput=${(e) => setCharge(parseInt(e.target.value, 10) || 0)} /></label>`}</div>
       </details>
-      <div class="chg-go"><button class="btn primary" disabled=${!step1Ok} onClick=${() => setStep(1)}>Next ›</button></div>`;
+      <div class="chg-go"><button class="btn primary" disabled=${!step1Ok} onClick=${() => setStep(1)}>Next ›</button></div>
+      ${setups.length > 0 && html`<section class="chg-sec chg-continue"><h3>Or continue one</h3>
+        ${setups.map((j) => html`<button type="button" class="chg-cont" onClick=${() => resume(j)}>
+          <span class="chg-cont-t">${setupTitle(j)}</span><span class="chg-cont-s">${setupStage(j)}</span></button>`)}</section>`}`;
   } else if (step === 1 && (!jobA || !A || ['failed', 'missing'].includes(A.stage))) {
     panel = html`
       <h2>Find each end's conformers${help('conformers', 'How conformers are found')}</h2>
@@ -752,6 +959,46 @@ export function ChannelsSetup() {
       ${runningB && html`<p class="chg-run"><span class="chg-spin" aria-hidden="true"></span>Comparing pairs again…${elapsed(recB) != null ? ` · ${elapsed(recB)} s` : ''}
         <button class="btn small" onClick=${() => cancel(jobB)}>Stop</button></p>`}
       <div class="chg-go"><button class="btn primary" disabled=${nMech <= mechOff.size} onClick=${() => { setStep(3); if (!paths.length) setPaths(suggest([])); }}>Next ›</button></div>`;
+  } else if (step === 3 && jobC) {
+    const nDone = chains.filter((c) => ['done', 'failed', 'none'].includes(c.state)).length;
+    const total = chains.length || RUN?.pairs?.length || recC?.params?.search_pairs?.length || 0;
+    const finished = recC && !runningC;
+    // the TSs the run kept, each once, lowest first
+    const keptTs = new Map();
+    chains.forEach((c) => c.outcomes.forEach((o) => { const x = keptTs.get(o.title) || { ...o, n: 0 }; x.n += 1; keptTs.set(o.title, x); }));
+    const found = [...keptTs.values()].sort((a, b) => (a.kind !== 'channel') - (b.kind !== 'channel') || (a.barrier_kcal ?? 1e9) - (b.barrier_kcal ?? 1e9));
+    const ms = [...new Set(chains.map((c) => c.m))].sort((a, b) => a - b);
+    panel = html`
+      <h2>${runningC ? `Searching ${total} path${total === 1 ? '' : 's'}` : `${total} path search${total === 1 ? '' : 'es'}`}${help('paths', 'How paths are searched')}</h2>
+      ${runningC && html`<p class="chg-run"><span class="chg-spin" aria-hidden="true"></span>${stopping ? 'Stopping: optimizing and checking the TSs found so far…'
+        : recC.status === 'queued' ? 'Waiting for a free slot…' : nDone >= total && total ? 'Optimizing each TS and following its IRC…' : `${nDone} of ${total} searched`}${elapsed(recC) != null ? ` · ${fmtTime(elapsed(recC))}` : ''}
+        ${!stopping && recC.status === 'running' && html`<button class="btn small" title="Ends the path searches at their next step; the TSs found so far are still optimized and checked by IRC" onClick=${stopRun}>Stop</button>`}</p>`}
+      ${recC?.status === 'failed' && html`<p class="chg-warn">The run failed; <a href="#" onClick=${(e) => { e.preventDefault(); openJob(jobC, 'log'); }}>its log</a> says why.</p>`}
+      ${recC?.status === 'cancelled' && html`<p class="chg-warn">The run was cancelled.</p>`}
+      ${!recC && html`<p class="chg-warn">That run is not in this session.</p>`}
+      ${finished && RUN?.classified && found.length > 0 && html`<div class="chg-found">${found.map((o) => html`<p><span class=${`chg-kind ${o.kind}`}>${o.title}</span>
+        <b>${o.barrier_kcal != null ? `${o.barrier_kcal.toFixed(1)} kcal/mol` : ''}</b><span class="muted"> · from ${o.n} search${o.n > 1 ? 'es' : ''}</span></p>`)}
+        <p class="chg-note">Barriers from the lowest reactant structure the run found; each TS checked by an IRC.</p></div>`}
+      ${finished && recC?.status === 'done' && RUN && !RUN.classified && html`<p class="chg-warn">No TS was kept: none had an IRC that reached two minima.</p>`}
+      <div class="chg-cards">${ms.map((m) => html`<div class="chg-group">
+        <div class="chg-group-head"><span class="chg-dot" style=${`background:${color(m)}`}></span>${mechanisms[m] && html`<img class="chg-mech-mini" src=${mechSrc(m, 120, 70)} alt="" title=${mechanisms[m].key} />`}</div>
+        ${chains.filter((c) => c.m === m).map((c) => {
+          const tR = data?.start?.[c.s] && thumbOf(`${data.id}:R${c.s}`, data.symbols, data.start[c.s].xyz);
+          const tP = data?.end?.[c.p] && thumbOf(`${data.id}:P${c.p}`, data.symbols, data.end[c.p].xyz);
+          return html`<div class=${`chg-card ${selChain === c.stream ? 'on' : ''} chg-st-${c.state}`}
+              onMouseEnter=${() => setHoverChain(c.stream)} onMouseLeave=${() => setHoverChain(null)}
+              onClick=${() => { setSelChain(selChain === c.stream ? null : c.stream); setSelState({ R: c.s, P: c.p }); }}>
+            <span class="chg-thumbs">${tR ? html`<img src=${tR} alt="" />` : html`<span class="chg-ph"></span>`}${tP ? html`<img src=${tP} alt="" />` : html`<span class="chg-ph"></span>`}</span>
+            <span class="chg-card-t">Reactant ${numOf('R', c.s)} → Product ${numOf('P', c.p)}</span>
+            <span class="chg-card-s">${c.state === 'running' && html`<span class="chg-spin sm" aria-hidden="true"></span>`}${chainStatus(c)}</span>
+            <span class="chg-card-a"><button class="btn small" disabled=${c.state === 'queued'} title="This path search on the run's Live tab" onClick=${(e) => { e.stopPropagation(); openSearch(c); }}>Open</button></span>
+          </div>`;
+        })}</div>`)}</div>
+      ${!chains.length && runningC && html`<p class="chg-note">Each path search appears here, and in the scene, as it starts.</p>`}
+      <div class="chg-go">
+        ${finished && recC?.status === 'done' && html`<button class="btn primary" onClick=${() => openJob(jobC, 'result')}>See the channels ›</button>`}
+        ${!runningC && html`<button class="btn" onClick=${chooseAgain}>Choose other paths</button>`}
+        ${runningC && html`<button class="btn" onClick=${() => openJob(jobC)}>The run's page</button>`}</div>`;
   } else {
     const groups = [...Array(nMech).keys()].filter((m) => !mechOff.has(m));
     const pairBox = sel.R != null && sel.P != null && html`<div class="chg-pair">
@@ -808,13 +1055,14 @@ export function ChannelsSetup() {
       disabled=${i !== step && !reachable.slice(0, i + 1).every(Boolean)} onClick=${() => setStep(i)}>
       <span class="chg-n">${i + 1}</span><span class="chg-t">${t}</span>${results[i] && i !== step && html`<span class="chg-r">${results[i]}</span>`}</button></li>`)}</ol>
     <div class="chg-body">
-      <div class="chg-left">
-        <${Scene} data=${step === 0 ? null : data} place=${place} dropped=${dropped} step=${step} arcs=${arcs} focus=${focus} bonds=${bonds}
-          hint=${sceneHint} onHover=${setHover} onPick=${pick} />
-        ${step > 0 && data && place && html`<${Compare} data=${data} place=${place} dropped=${dropped} sel=${sel} setSel=${(side, i) => { setSel(side, i); setSelPath(null); }}
+      <aside class="chg-panel" aria-live="polite">${panel}</aside>
+      <div class="chg-view">
+        <${Scene} data=${step === 0 ? null : data} place=${place} dropped=${dropped} step=${step} arcs=${arcs} chains=${sceneChains} chainTip=${chainTip}
+          focus=${focus} bonds=${bonds} hint=${sceneHint} onPick=${pick} tall=${step === 3 && !!jobC}
+          onHover=${(id) => { if (id?.chain != null) { setHover(null); setHoverChain(chains[id.chain]?.stream ?? null); } else { setHoverChain(null); setHover(id); } }} />
+        ${step > 0 && data && place && !(step === 3 && jobC) && html`<${Compare} data=${data} place=${place} dropped=${dropped} sel=${sel} setSel=${(side, i) => { setSel(side, i); setSelPath(null); }}
           onToggle=${step === 1 ? toggleDrop : null} compared=${compared} bonds=${step === 2 ? bonds : null} />`}
       </div>
-      <aside class="chg-panel" aria-live="polite">${panel}</aside>
     </div>
   </div>`;
 }

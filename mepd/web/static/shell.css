@@ -251,10 +251,13 @@
 .chg-steps button.on { border-color: var(--accent); color: var(--heading); box-shadow: inset 0 0 0 1px var(--accent); }
 .chg-steps button.on .chg-n { background: var(--accent); color: #fff; }
 .chg-r { font: 500 12px var(--font-mono); color: var(--muted); }
-.chg-body { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 14px; align-items: start; }
-.chg-left { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.chg-body { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 14px; align-items: start; }
+.chg-view { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .chg-scene { position: relative; height: clamp(300px, calc(100vh - 590px), 640px); min-height: 300px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--viewer-bg, #fff); }
 .chg-viewer { position: absolute; inset: 0; }
+.chg-scene.tall { height: max(420px, calc(100vh - 250px)); max-height: none; }
+.chg-tip.left { transform: translate(-12px, 12px); }
+.chg-scene .chg-tip { white-space: normal; max-width: min(440px, 46%); }
 .chg-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 15px; pointer-events: none; }
 .chg-hint { position: absolute; left: 10px; bottom: 8px; padding: 2px 6px; border-radius: var(--radius); background: color-mix(in srgb, var(--panel) 85%, transparent); color: var(--muted); pointer-events: none; }
 .chg-tip { position: absolute; transform: translate(12px, 12px); padding: 3px 8px; border-radius: var(--radius); background: var(--heading); color: var(--bg, #fff);
@@ -320,6 +323,19 @@
 .chg-card-a { grid-row: 1 / span 2; grid-column: 3; display: flex; gap: 4px; }
 .chg-own { align-self: flex-start; font-size: 13px; }
 .chg-own.on { font-weight: 700; }
+/* the run: each path search's state, the TSs it kept; earlier setups to continue */
+.chg-st-queued { opacity: .6; }
+.chg-spin.sm { display: inline-block; width: 10px; height: 10px; border-width: 2px; margin-right: 6px; vertical-align: -1px; }
+.chg-found { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg); }
+.chg-found p { display: flex; align-items: baseline; gap: 8px; font-size: 14px; }
+.chg-kind { font: 600 12px var(--font-ui); padding: 1px 6px; border-radius: 4px; background: var(--chip, #eef1f5); color: var(--heading); }
+.chg-kind.channel { background: color-mix(in srgb, #2f8f55 16%, transparent); color: #24683f; }
+.chg-kind.offtarget { background: color-mix(in srgb, #9a958a 22%, transparent); }
+.chg-cont { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 8px 10px; text-align: left; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 4px; background: var(--panel); color: inherit; font: inherit; }
+.chg-cont:hover { border-color: var(--accent); }
+.chg-cont-t { font-size: 13px; color: var(--heading); }
+.chg-cont-s { font: 500 11px var(--font-mono); color: var(--muted); }
 /* where each end's conformer count comes from */
 .chg-ftab { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
 .chg-ftab th { text-align: right; font: 600 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 2px 6px; }

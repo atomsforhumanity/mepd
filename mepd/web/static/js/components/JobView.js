@@ -2,7 +2,7 @@
 // output (partial results work too), the raw log, and its files.
 import { Component, html, useEffect, useMemo, useRef, useState } from '../lib.js';
 import { api, attempt, refreshState } from '../api.js';
-import { familyOf, goBack, historyDepth, openJob, pageJobId, prefs, select, set, state, toast, update, useStore } from '../store.js';
+import { familyOf, goBack, guideView, historyDepth, openGuide, openJob, pageJobId, prefs, select, set, state, toast, update, useStore } from '../store.js';
 import { JobPill, STATUS_LABEL, copy, steeringOf, downloadText, entryToXyz, fmtDuration, fmtKcal, jobElapsed, reactionOfEdge, safeName, structureName, subsetXyz, tsFrameIndex } from '../util.js';
 import { EnergyPlot } from './EnergyPlot.js';
 import { ParamForm, clampToSchema, defaultsFor, rememberValues, rememberedValues } from './ParamForm.js';
@@ -1164,6 +1164,8 @@ export function JobView({ jobId: openedId }) {
         ${simple ? html`<details class="more-menu"><summary title="Run again, download, delete">⋯</summary><${JobControls} job=${run} /></details>`
           : html`<${JobControls} job=${run} />`}
       </div>
+      ${guideView(job) && html`<p class="ln-link"><a class="btn primary" href="#" onClick=${(e) => { e.preventDefault(); openGuide(job); }}>‹ Reaction channels setup</a>
+        <span class="small muted">${job.params.guide.role === 'run' ? 'its paths, live in 3D, and where each one led' : 'the guided setup this calculation belongs to'}</span></p>`}
       ${['graph-enumeration', 'network-mixture'].includes(job.op) && html`<p class="ln-link"><a class="btn primary" href=${`#/network/${job.id}`}
         onClick=${(e) => { e.preventDefault(); set({ view: { tab: 'network', jobId: job.id } }); }}>‹ The live network</a>
         <span class="small muted">the network this calculation is growing</span></p>`}

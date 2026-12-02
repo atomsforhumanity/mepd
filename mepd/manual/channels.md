@@ -30,10 +30,23 @@ TS have the same multiplicity. By default it is the reactants' own (O₂ written
 
 **Find conformers** samples each end's conformers (RDKit by default, or CREST,
 slower and more thorough), minimizes them at the compute profile's level of
-theory, and removes duplicates and mirror images. Under More: how many to keep
-per end (a larger pool is thinned to its most different conformers, never cut
-at the low-energy end; 0 keeps them all), an energy window, and the profile.
-You can leave the page while it runs; its address brings you back.
+theory, and removes duplicates. The step shows its settings: the sampler, how
+many conformers to keep per end (0 keeps them all), **Which ones are kept**
+when more are found (**Most different**, the default, spreads the kept ones
+over the conformational landscape; **Lowest energy** keeps the most stable),
+an energy window and the profile. The rest (embeddings, the duplicate cutoff,
+the seed, CREST's options) are under **All conformer settings**. The input
+structure is always kept; with Most different, the lowest conformer the
+sampler found can be left out.
+
+**Where these numbers come from** then lists, for each end, how many
+conformers were embedded, fell in the energy window, were distinct, were kept,
+were lost in minimization (relaxed into a minimum already kept, or into another
+molecule), and how many the mirror-image step merged or added. When one end is chiral and
+the other is not, each conformer of the achiral end is also kept as its mirror
+image, since the chiral partner meets the two differently: 5 conformers kept
+can become 10. You can leave the page while it runs; its address brings you
+back.
 
 Then look at them before anything is compared. Under the scene, the selected
 reactant and product conformers sit side by side in two viewers you can turn and
@@ -62,11 +75,19 @@ rearrangement has two: the [3,3] shift (drawn as a six-membered ring) and a
 through other molecules (a catalyst, a water), at most two more bond changes
 per swap, and compares the pairs again.
 
+**How pairs are compared** shows the ranking used for each mechanism's pairs,
+as cards: **Snap + GI + xtb** (the default: how far the atoms move, each pair
+numbered the way whose interpolated path peaks lowest on GFN2-xTB),
+**Endpoint RMSD** (how far the atoms move, nothing else), **GI path** (the
+length of a smooth interpolation between them) and **Filtered GI path**. Pick
+one before comparing; a comparison made with other settings asks to be made
+again.
+
 ## Paths
 
-Each mechanism's pairs are tried in order of how little the atoms move between
-the two conformers (the aligned endpoint RMSD), with pairs that would have to
-turn a partner over to its other face last. This is a search order, not a
+Each mechanism's pairs are tried in the order of the comparison's ranking,
+lowest first (the step names it, and each pair shows its score), with pairs
+that would have to turn a partner over to its other face last. This is a search order, not a
 barrier estimate: the closest fit is the cheapest guess, and the lowest TS
 often comes from a pair further down. On the Claisen, the chair TS (32.8 kcal/mol)
 came from the [3,3] shift's 3rd closest pair; the first two crossed a TS at
@@ -94,8 +115,20 @@ optimized and followed by an IRC. The IRC's ends decide what each TS is:
 
 The same TS found by several paths is kept once. Barriers are measured from
 the lowest reactant structure found anywhere in the run, so a strained
-starting conformer cannot make a barrier look small. The run opens on its own
-page; **Sample more paths** there searches more pairs later.
+starting conformer cannot make a barrier look small.
+
+The page stays with the run. Each path search is drawn in the scene as a chain
+between its two conformers, redrawn as it relaxes: its images sit along the
+line between the two ends, raised by their energy above that line (high first
+guesses level off at the top; the numbers are in the list). Click a chain, or
+**Open** in the list, for that search on the run's Live tab. When the run is
+done, the list says where each search's TS went (a channel and its barrier,
+or none kept) and **See the channels** opens the results. **Choose other
+paths** goes back to the list of paths with these ones locked in.
+
+Every calculation the setup starts links back to it from its own page
+(**‹ Reaction channels setup**), and the first step lists your earlier setups
+to continue. **Sample more paths** on a run's page searches more pairs later.
 
 On the command line, the same run is `mepd channels --pools-only` (the conformers), then
 `--conformers-only --pairs-per-mechanism 0 --keep-conformers keep.json` with

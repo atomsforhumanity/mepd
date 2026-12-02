@@ -244,6 +244,8 @@ class ChannelsParams(Params):
                                            "entries of the pools' pair table.", kind="custom", group="Hidden")
     keep_conformers: Optional[dict] = P(None, "Conformers kept", "{start: [...], end: [...]}: the final pools' "
                                         "conformers to keep (--keep-conformers).", kind="custom", group="Hidden")
+    guide: Optional[dict] = P(None, "Guided setup", "{rx, job, cmp, role}: the guided setup this job belongs to, "
+                              "so its page links back there.", kind="custom", group="Hidden")
     pools_only: bool = P(False, "Pools only", "Stop once both conformer pools are written (--pools-only).",
                          cli="--pools-only", kind="switch", group="Hidden")
     built_cap_per_mechanism: bool = P(False, "Built searches per mechanism", "Built endpoints: the path-search "

@@ -275,3 +275,68 @@ def test_a_final_pool_written_without_energies_takes_them_from_its_saved_pool(tm
     (out / "conformers" / "end_pool.energies").write_text("-93.10\n-93.05\n")
     v = guide_view(out, "done", pools_only=True)
     assert [c["energy"] for c in v["end"]] == [-93.05, -93.10] and v["start"][0]["energy"] is None
+
+
+def test_the_guide_a_job_carries_never_reaches_its_command(tmp_path):
+    """params.guide only says which guided setup a job belongs to (its page links back): not a flag."""
+    from mepd.web.operations import ChannelsParams, _build_channels
+
+    a = {"id": "s_a", "charge": 0, "multiplicity": 1, "name": "A"}
+    b = {"id": "s_b", "charge": 0, "multiplicity": 1, "name": "B"}
+    jdir = tmp_path / "j_run"
+    ctx = SimpleNamespace(structures=[a, b], jobs={"j_setup": _setup_job(tmp_path)}, job_dir=jdir, output_dir=jdir / "output",
+                          level=lambda: {"key": "L"}, endpoint_flags=lambda mode: ["--start", "A.xyz", "--end", "B.xyz"],
+                          common_flags=lambda: [])
+    guide = {"rx": "C#N>>[C-]#[NH+]", "job": "j_setup", "cmp": "j_cmp", "role": "run"}
+    p = ChannelsParams(pools_from="j_setup", guide=guide)
+    assert p.guide == guide
+    argv = _build_channels(ctx, p)
+    assert not any(str(x).startswith("--guide") or "role" in str(x) or guide["rx"] in str(x) for x in argv)
+
+
+def test_the_run_view_follows_each_search_by_its_stream_and_says_where_its_ts_went(tmp_path, monkeypatch):
+    """A run's path searches by their stream (the pair table's `pair` label: its second number is a label, not a
+    product index), only the ones it was asked to search; once classified, each one's TSs with their kind and
+    barrier from the run's floor."""
+    from mepd.web import channel_guide
+    from mepd.web.channel_guide import run_view
+
+    out = tmp_path / "out"
+    (out / "conformers").mkdir(parents=True)
+    (out / "conformers" / "start.xyz").write_text(_xyz([HCN, HCN]))
+    key = "break C1-H0 | form H0-N2"
+    (out / "pair_mechanisms.json").write_text(json.dumps([
+        {"pair": "pair_0_2", "start_conformer": 0, "end_structure": 2, "end_conformer": 0, "mechanism": key, "score": 1.0},
+        {"pair": "pair_1_7", "start_conformer": 1, "end_structure": 2, "end_conformer": 0, "mechanism": key, "score": 1.2},
+        {"pair": "pair_1_8", "start_conformer": 1, "end_structure": 3, "end_conformer": 1, "mechanism": key, "score": 2.0},
+        {"pair": "pair_0_5", "start_conformer": 0, "end_structure": 3, "mechanism": key, "score": None, "not_in_this_run": True}]))
+    (out / "search_pairs.json").write_text(json.dumps([{"start": 0, "end": 0, "mechanism": key},
+                                                       {"start": 1, "end": 1, "mechanism": key}]))
+    v = run_view(out, "running")
+    assert [(p["stream"], p["start"], p["end"]) for p in v["pairs"]] == [("pair_0_2", 0, 0), ("pair_1_8", 1, 1)]
+    assert not v["classified"] and all(p["outcomes"] == [] for p in v["pairs"])
+
+    ch = out / "channels" / "channel_0"
+    ch.mkdir(parents=True)
+    (ch / "members.txt").write_text("connects: start -> end\nts_pair_0_2_leaf_0\nts_pair_1_8_leaf_1\n")
+    (ch / "ts.energies").write_text("-93.00\n")
+    off = out / "offtarget-exit-channels" / "offtarget_exit_channel_0"
+    off.mkdir(parents=True)
+    (off / "members.txt").write_text("ts_pair_1_8_leaf_0\n")
+    (off / "ts.energies").write_text("-92.90\n")
+    monkeypatch.setattr(channel_guide, "_run_floor", lambda output, charge, mult: -93.05)
+    v = run_view(out, "done")
+    by = {p["stream"]: p["outcomes"] for p in v["pairs"]}
+    assert v["classified"]
+    assert by["pair_0_2"] == [{"kind": "channel", "title": "Channel 0", "barrier_kcal": round(0.05 * 627.5094740631, 1)}]
+    assert sorted(o["kind"] for o in by["pair_1_8"]) == ["channel", "offtarget"]
+
+
+def test_a_live_plot_never_carries_nan_to_the_browser():
+    """A string with one reported node has x = [NaN]: sent as NaN, the browser's JSON parser refused the update."""
+    from mepd.web.jobs import _reduce_chain_payload
+
+    out = _reduce_chain_payload({"plot": {"x": [float("nan")], "y": [0.0]},
+                                 "monitors": {"branch-0": {"plot": {"x": [float("nan"), 1.0], "y": [0.0, float("inf")]}}}})
+    assert json.loads(json.dumps(out, allow_nan=False))["plot"]["x"] == [None]
+    assert out["monitors"]["branch-0"]["plot"] == {"x": [None, 1.0], "y": [0.0, None]}
