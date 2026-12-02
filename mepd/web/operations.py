@@ -200,16 +200,56 @@ class TsParams(Params):
 
 
 class ChannelsParams(Params):
+    # Set by the method switch ("MINMAX" sets "minmax"): how the paths are sampled.
+    search: Literal["all", "minmax"] = P(
+        "all", "Search", "all: search conformer pairs of every mechanism. minmax: one path search per elementary "
+        "step, on the built pair with the lowest GI + xtb peak (--method minmax).", kind="custom")
+    minmax_explore: int = P(
+        5, "Explore mechanisms", "MINMAX: mechanisms explored beyond SLAPMapper's minimal-edit ones for every pair "
+        "of minima (relays and exchanges through other molecules; 0 = SLAPMapper's only). Each adds a built pair "
+        "per conformer to score.", cli="--minmax-explore", group="Pairs", ge=0, requires="search=minmax")
+    minmax_rounds: int = P(
+        4, "Rounds after MINMAX", "MINMAX: up to this many more searches for a route whose highest TS is lower: "
+        "between two species found that were never searched as a pair, when a route through them could be lower "
+        "(an intermediate never searched straight to the product, an off-target TS's far end), else from the "
+        "next pair down the ranked list of a choice above the route's highest step. Stops early once no pair is "
+        "left and two of those re-choices in a row found nothing lower. 0 = none; Sample more paths adds more.",
+        cli="--minmax-rounds", group="Pairs", ge=0, requires="search=minmax")
+    minmax_completion: Literal["linear", "all-to-all"] = P(
+        "linear", "Pairs the rounds complete", "MINMAX rounds: linear pairs every species found with the reactant "
+        "and with the product, as Network completion does; all-to-all pairs any two (more searches).",
+        cli="--minmax-completion", group="Pairs", advanced=True, requires="search=minmax")
     backend: Literal["rdkit", "crest"] = P("rdkit", "Conformer backend",
                                            "Where the reactant/product conformer pools come from.",
                                            cli="--backend")
     pairs_per_mechanism: int = P(3, "Searches per mechanism",
                                  "Best-scoring conformer pairs kept per bond-change mechanism (0 = all).",
-                                 cli="--pairs-per-mechanism", ge=0)
+                                 cli="--pairs-per-mechanism", ge=0, requires="search=all")
+    max_path_searches: int = P(
+        0, "Path searches at most", "No new pair starts and nothing splits further after this many path searches "
+        "(each pair's first search and every piece a split adds); TS, IRC and channels then run on what was found. "
+        "Searches already queued still run, so the count can end a little above. MINMAX: per search, the first "
+        "and each round. 0 = no cap.", cli="--max-path-searches", group="Path searches", ge=0)
+    search_budget_min: Optional[float] = P(
+        None, "Time for path searches (min)", "No new path search starts after this many minutes from the start; "
+        "TS, IRC and channels then run on what was found, so a slow reaction still gives its channels. MINMAX: "
+        "per search, the first and each round. Empty: no limit.", kind="custom", group="Path searches",
+        advanced=True, gt=0)
+    # Set by the guided setup (#/channels/new), never form fields: run on the conformer pools of an earlier
+    # channels job of this session (its saved pools, so every conformer keeps its number), and search exactly
+    # these (reactant conformer, product conformer, mechanism) entries of its pair table (--search-pairs).
+    pools_from: Optional[str] = P(None, "Conformer pools from", "A channels job of this session whose conformer "
+                                  "pools this run uses as they are.", kind="custom", group="Hidden")
+    search_pairs: Optional[list[dict]] = P(None, "Paths to search", "Exactly these {start, end, mechanism} "
+                                           "entries of the pools' pair table.", kind="custom", group="Hidden")
+    keep_conformers: Optional[dict] = P(None, "Conformers kept", "{start: [...], end: [...]}: the final pools' "
+                                        "conformers to keep (--keep-conformers).", kind="custom", group="Hidden")
+    pools_only: bool = P(False, "Pools only", "Stop once both conformer pools are written (--pools-only).",
+                         cli="--pools-only", kind="switch", group="Hidden")
     built_cap_per_mechanism: bool = P(False, "Built searches per mechanism", "Built endpoints: the path-search "
                                       "cap (Built path searches) applies to each mechanism, not to all built "
                                       "pairs together.", cli="--built-cap-per-mechanism", kind="switch",
-                                      advanced=True)
+                                      advanced=True, requires="search=all")
     workers: int = P(4, "Workers", "Processes for atom mapping, path searches and TS/IRC.",
                      cli="--workers", ge=1)
     conformers_only: bool = P(False, "Conformers only", "Stop after conformer pools and pair selection.",
@@ -222,8 +262,10 @@ class ChannelsParams(Params):
                             group="Endpoints", advanced=True)
     endpoints: EndpointMode = P("auto", "Endpoint source", _ENDPOINTS_HELP, kind="custom",
                                 group="Endpoints", advanced=True)
-    n_conformers: int = P(0, "Max conformers", "0 = no cap.", cli="--n-conformers",
-                          group="Conformers", advanced=True, ge=0)
+    n_conformers: int = P(0, "Conformers kept per end (0 = all)", "Distinct conformers kept for each end after "
+                          "deduplication; a larger pool is thinned to the most different ones (farthest-point "
+                          "selection), not cut at the low-energy end. 0 = every distinct conformer.",
+                          cli="--n-conformers", group="Conformers", ge=0)
     n_embed: int = P(0, "RDKit embeddings", "0 = automatic by size.", cli="--n-embed",
                      group="Conformers", advanced=True, ge=0, requires="backend=rdkit")
     rdkit_ewin: Optional[float] = P(None, "RDKit energy window (kcal/mol)", cli="--rdkit-ewin",
@@ -241,7 +283,7 @@ class ChannelsParams(Params):
     reuse_conformers: bool = P(True, "Reuse conformer pools",
                                "Take an endpoint's conformers from an earlier Reaction channels run on the same "
                                "molecule with the same sampler settings and level of theory, instead of "
-                               "sampling and minimizing them again.", kind="custom", group="Conformers")
+                               "sampling and minimizing them again.", kind="custom", group="Conformers", requires="search=all")
     pair_from: Literal["both", "start", "end", "start+end"] = P(
         "both", "Pairs from", "Every reactant conformer with every product conformer, or sample one side only "
         "and build each conformer's partner in its frame (each atom where it is, the new bonds pulled to "
@@ -249,44 +291,44 @@ class ChannelsParams(Params):
         "conformer's.", cli="--pair-from", group="Pairs", advanced=True,
         labels={"both": "Both sides sampled", "start": "Reactant conformers, products built",
                 "end": "Product conformers, reactants built",
-                "start+end": "Each side's conformers, partners built"})
+                "start+end": "Each side's conformers, partners built"}, requires="search=all")
     rebuild_splits_from: Literal["none", "start", "end"] = P(
         "none", "Rebuild at splits", "Experimental: at every split, rebuild each new leg's product from its "
         "start (or its start from its product), kept only if bonds and stereochemistry survive.",
         cli="--rebuild-splits-from", group="Pairs", advanced=True,
-        labels={"none": "Off", "start": "Product from start", "end": "Start from product"})
-    max_pairs: int = P(0, "Max pairs", "0 = no cap.", cli="--max-pairs", group="Pairs", advanced=True, ge=0)
+        labels={"none": "Off", "start": "Product from start", "end": "Start from product"}, requires="search=all")
+    max_pairs: int = P(0, "Max pairs", "0 = no cap.", cli="--max-pairs", group="Pairs", advanced=True, ge=0, requires="search=all")
     atom_mapping: bool = P(True, "Atom mapping per pair", cli="--atom-mapping", kind="toggle",
-                           group="Pairs", advanced=True)
+                           group="Pairs", advanced=True, requires="search=all")
     atom_mapping_metric: AtomMappingMetric = P(
         "snap-gi-xtb", "Mapping metric", _MAPPING_METRIC_HELP,
         cli="--atom-mapping-metric", group="Pairs", advanced=True,
-        requires="atom_mapping", labels=_MAPPING_LABELS)
+        requires="atom_mapping;search=all", labels=_MAPPING_LABELS)
     explore_mechanisms: int = P(
         0, "Explore mechanisms", ("Also consider up to this many mechanisms beyond SLAPMapper's minimal-edit ones: relays and exchanges "
         "through other molecules (a catalyst, solvent), found by swapping same-element atoms or groups at most "
         "+2 bond edits per swap, with no rule about which atoms may move. Each is scored like SLAPMapper's "
         "(snap + GI + xtb); ones in which a molecule takes part and is regenerated are labelled "
         "[catalytic: ...]. 0 = off; 20 is a reasonable start."),
-        cli="--explore-mechanisms", group="Pairs", advanced=True, ge=0, requires="atom_mapping")
+        cli="--explore-mechanisms", group="Pairs", ge=0, requires="atom_mapping;search=all")
     relax_mechanisms: int = P(
         4, "Rank mappings by relaxed path energy (top N)", ("Candidate atom mappings are compared by the energy "
         "along their interpolated path. With N > 0, the N best by raw xtb peak (plus SLAPMapper's own minimal "
         "mapping, always) are first relaxed -- everything except the bonds that break or form -- and compared by "
         "that relaxed barrier. Only this way can a mapping with more bond changes (e.g. from Explore mechanisms) "
         "win, and only by more than the margin below. 0 = raw interpolation peaks only."),
-        cli="--relax-mechanisms", group="Pairs", advanced=True, ge=0, requires="atom_mapping")
+        cli="--relax-mechanisms", group="Pairs", advanced=True, ge=0, requires="atom_mapping;search=all")
     relax_margin: float = P(
         5.0, "Margin for extra bond changes (kcal/mol)", ("A mapping with more bond changes than SLAPMapper's minimal "
         "one must beat its relaxed barrier by more than this, or SLAPMapper's mapping is kept. The log lists every "
         "compared mechanism and says which rule decided."),
-        cli="--relax-margin", group="Pairs", advanced=True, ge=0, requires="atom_mapping")
+        cli="--relax-margin", group="Pairs", advanced=True, ge=0, requires="atom_mapping;search=all")
     atom_mapping_rmsd_window: float = P(
         1.0, "RMSD window (σ)", "Filtered GI path: GI paths for the conformer pairs within this many standard "
         "deviations of each mechanism's lowest endpoint RMSD. On the KAIST set 1σ kept 6% of the pairs and 56% of "
         "what GI paths over every pair would pick; 2σ 21% / 82%; 3σ 51% / 96%.",
         cli="--atom-mapping-rmsd-window", group="Pairs", advanced=True, ge=0,
-        requires="atom_mapping_metric=rmsd-geodesic")
+        requires="atom_mapping_metric=rmsd-geodesic;search=all")
     validate_minima_with_hessian: bool = P(
         True, "Validate minima with Hessian", "Every intermediate minimum a recursive split proposes must "
         "have no imaginary frequency beyond the cutoff; a failing one is pushed along its unstable mode and re-optimized.",
@@ -886,7 +928,8 @@ def _method_view(m: dict) -> dict:
     reason = f"needs {' and '.join(missing)} on the server's PATH ({m['install']})" if missing else ""
     if not reason and callable(m.get("check")):   # e.g. a Python package or a one-time setup
         reason = m["check"]() or ""
-    return {"label": m["label"], "summary": m.get("summary", ""), "fixed": m.get("fixed", {}), "rank": m.get("rank", 0),
+    return {"label": m["label"], "summary": m.get("summary", ""), "short": m.get("short", ""),
+            "fixed": m.get("fixed", {}), "rank": m.get("rank", 0),
             "qmmm_only": bool(m.get("qmmm_only")),
             "group": m.get("group", ""), "available": not reason, "reason": reason}
 
@@ -994,9 +1037,36 @@ def _reusable_pool(ctx: JobContext, p: ChannelsParams, rec: dict) -> Optional[tu
     return best
 
 
+def is_minmax(job: dict) -> bool:
+    """A channels job run with --method minmax (the MINMAX button)."""
+    argv = list(job.get("argv") or [])
+    return any(a == "--method" and b == "minmax" for a, b in zip(argv, argv[1:]))
+
+
 def _build_channels(ctx: JobContext, p: ChannelsParams) -> list[str]:
     argv = ["channels", *ctx.endpoint_flags(p.endpoints), *ctx.common_flags(), *generic_flags(p)]
-    if p.reuse_conformers:
+    if p.search_budget_min:
+        argv += ["--search-budget", f"{p.search_budget_min * 60:g}"]
+    if p.search == "minmax":
+        argv += ["--method", "minmax"]
+    elif p.pools_from:
+        src = (ctx.jobs or {}).get(p.pools_from)
+        if not src or src.get("op") != "channels" or src.get("status") != "done":
+            raise WorkspaceError("the conformers to search from are not a finished Reaction channels run here")
+        for side in ("start", "end"):
+            # the saved pool (before mirror images are merged): passed again it gives the same final pool, numbered
+            # as the pair table is (the final pool would merge the other side's mirror images and renumber it)
+            fp = _saved_pool(src, side)
+            if fp is None:
+                raise WorkspaceError(f"that run kept no {side} conformer pool")
+            dst = ctx.job_dir / "inputs" / f"{side}_pool.xyz"
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            for suffix in _POOL_FILES:
+                f = fp.with_name(fp.stem + suffix)
+                if f.exists():
+                    shutil.copyfile(f, dst.with_name(dst.stem + suffix))
+            argv += [f"--{side}-pool", str(dst)]
+    elif p.reuse_conformers:
         for side, rec in zip(("start", "end"), ctx.structures):
             found = _reusable_pool(ctx, p, rec)
             if found is None:
@@ -1009,6 +1079,20 @@ def _build_channels(ctx: JobContext, p: ChannelsParams) -> list[str]:
                 if f.exists():
                     shutil.copyfile(f, dst.with_name(dst.stem + suffix))
             argv += [f"--{side}-pool", str(dst)]
+    if p.keep_conformers:
+        keep = {side: sorted({int(i) for i in idx}) for side, idx in p.keep_conformers.items() if side in ("start", "end")}
+        fp = ctx.job_dir / "inputs" / "keep_conformers.json"
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(json.dumps(keep, indent=2) + "\n")
+        argv += ["--keep-conformers", str(fp)]
+    if p.search_pairs:
+        if p.search == "minmax":
+            raise WorkspaceError("chosen paths are for Sample conformers and mappings, not MINMAX")
+        fp = ctx.job_dir / "inputs" / "search_pairs.json"
+        fp.parent.mkdir(parents=True, exist_ok=True)
+        fp.write_text(json.dumps([{"start": int(e["start"]), "end": int(e["end"]), "mechanism": str(e["mechanism"])}
+                                  for e in p.search_pairs], indent=2) + "\n")
+        argv += ["--search-pairs", str(fp)]
     return argv + ["--output", str(ctx.output_dir)]
 
 
@@ -1018,7 +1102,8 @@ class ChannelsMoreParams(Params):
                                  "kept and skipped.", kind="custom", ge=0)
     path_searches: Optional[int] = P(
         None, "Built path searches", "Runs with built endpoints: the new cap on path searches, so the next built "
-        "pairs down the ranked list are searched (empty: 3 more).", kind="custom", ge=1)
+        "pairs down the ranked list are searched (empty: 3 more). MINMAX runs: how many more rounds (empty: 3).",
+        kind="custom", ge=1)
     search_built: Optional[str] = P(
         None, "Built pairs to search", "Runs with built endpoints: search exactly these entries of the ranked list "
         "(comma-separated labels, e.g. built_7).", kind="custom", advanced=True)
@@ -1056,6 +1141,12 @@ def _build_channels_more(ctx: JobContext, p: ChannelsMoreParams) -> list[str]:
     src = ctx.source
     if src is None:
         raise WorkspaceError("Sample more paths follows up on a finished Reaction channels run")
+    if is_minmax(src):
+        # More rounds (mepd.minmax_rounds), in the run's own folder: pairs to complete below its best route first
+        # (linear or all-to-all, as the run chose), then the next pairs down the ranked lists above the route's
+        # highest step.
+        return ["minmax-more", str(src["output_dir"]), "--rounds", str(p.path_searches or 3),
+                "--workers", str(p.workers)]
     built = _channels_more_built(src, p)
     if built is not None:
         return built
@@ -1292,6 +1383,16 @@ def _build_retro(ctx: JobContext, p: RetroParams) -> list[str]:
 class NanoreactorParams(Params):
     copies: str = P("4", "Copies of each", "Molecules of each selected structure in the reactor: one number for all, "
                     "or by name, e.g. 'CC=O: 2, O: 6'.", kind="custom")
+    forces: list[Literal["piston", "collide"]] = P(
+        ["piston"], "Forces", "What drives the reactions besides the heat. Piston: the wall squeezes in and out once a "
+        "picosecond. Collide: every so often two molecules (or two atoms of one) are pulled together, as network "
+        "growth and the interactive reactor do it. With Collide the MD runs on GFN2-xTB or g-xTB through axtb "
+        "(`mepd reactor-run`), and its reactions are found and refined once the MD ends.", kind="custom",
+        min_length=1, labels={"piston": "Piston", "collide": "Collide"})
+    multiplicity: Optional[int] = P(None, "Spin of the box", "Total spin multiplicity of the MD. Empty: from the "
+                                    "molecules' own spins (a triplet O₂ makes the box a triplet, two make a "
+                                    "quintet); 1 or 2 is the lowest. The reactions found are refined at their "
+                                    "own lowest spin.", kind="custom", ge=1, advanced=True, group="Reactor")
     temperature: float = P(2000.0, "Temperature (K)", "Hot on purpose: reactions that take hours at room "
                            "temperature happen within picoseconds.", cli="--temperature", gt=0)
     time_ps: float = P(5.0, "Simulated time (ps)", "With g-xTB, a few dozen atoms take about 4 min per ps (5 ps: about "
@@ -1299,14 +1400,16 @@ class NanoreactorParams(Params):
                        "line shows the time left.", cli="--time", gt=0)
     compress: float = P(0.6, "Piston squeeze", "Narrow wall radius as a fraction of the wide one: smaller pushes "
                         "the molecules harder together.", cli="--compress", gt=0, le=1)
-    md_method: Literal["level", "auto", "gfn2", "gfn1", "gxtb"] = P(
+    md_method: Literal["level", "auto", "gfn2", "gfn1", "gxtb", "uma"] = P(
         "level", "MD level", "What drives the discovery MD. 'Your level of theory' (the default) runs it on the "
         "compute profile below, with any calculator (MLIPs, ASE, g-xTB...): as fast as that calculator, and the "
         "MD sees the same chemistry as the rest of your workspace. The xtb methods run xtb's own MD (fast), at a "
         "different level. Automatic: GFN2-xTB if xtb is installed, else g-xTB, else your level of theory. Every "
-        "species, reaction and TS is then refined at the profile's level.", cli="--md-method",
+        "species, reaction and TS is then refined at the profile's level. UMA: on the GPU, with a model the "
+        "machine has (`mepd reactor-run`; GFN2-xTB instead while the GPU is busy or has its UMA runs), its "
+        "reactions found once the MD ends.", cli="--md-method",
         labels={"level": "Your level of theory", "auto": "Automatic", "gfn2": "GFN2-xTB", "gfn1": "GFN1-xTB",
-                "gxtb": "g-xTB (slower)"})
+                "gxtb": "g-xTB (slower)", "uma": "UMA (GPU)"})
     # Not passed to the CLI: as each reaction is refined, the web app queues
     # an ordinary TS search for it (its own job, watchable live) instead.
     connect: bool = P(False, "Find each reaction's TS", "As each reaction is refined, start a TS search on its "
@@ -1401,10 +1504,41 @@ def _build_nanoreactor(ctx: JobContext, p: NanoreactorParams) -> list[str]:
     counts = _parse_copies(p.copies, ctx.structures)
     mols = [f"{ctx.snapshot_structure(r, f'molecule_{i}')}*{n}" for i, (r, n) in enumerate(zip(ctx.structures, counts))]
     flags = ctx.common_flags()
-    flags = flags[flags.index("--inputs"):] if "--inputs" in flags else []   # total charge below, spin from electrons
+    flags = flags[flags.index("--inputs"):] if "--inputs" in flags else []   # total charge and spin below
     charge = sum(int(r["charge"]) * n for r, n in zip(ctx.structures, counts))
-    return ["discovery", "nanoreactor", *mols, "--charge", str(charge), *flags, *generic_flags(p),
-            "--output", str(ctx.output_dir)]
+    mult = _nanoreactor_multiplicity(ctx, counts, charge, p.multiplicity)
+    if "collide" in p.forces or p.md_method == "uma":
+        # The Reactor's forces, or UMA: its own MD (mepd/web/reactor_run.py), then the nanoreactor's analysis.
+        md = {"auto": "gfn2", "gfn2": "gfn2", "gxtb": "gxtb", "uma": "uma"}.get(p.md_method)
+        if md is None:
+            raise WorkspaceError("with Collide the MD runs on GFN2-xTB, g-xTB or UMA: pick one of those for "
+                                 "'MD driven by'")
+        inputs = flags[:2] if flags[:1] == ["--inputs"] else []
+        return ["reactor-run", *mols, "--charge", str(charge), "--multiplicity", str(mult), *inputs,
+                "--temperature", str(p.temperature), "--time", str(p.time_ps), "--compress", str(p.compress),
+                "--period", str(p.period), "--duty", str(p.duty), "--forces", ",".join(p.forces),
+                "--md-method", md, "--seed", str(p.seed), *(["--radius", str(p.radius)] if p.radius else []),
+                "--instances", str(p.instances), "--min-lifetime", str(p.min_lifetime),
+                "--merge-window", str(p.merge_window), "--output", str(ctx.output_dir)]
+    return ["discovery", "nanoreactor", *mols, "--charge", str(charge), "--multiplicity", str(mult), *flags,
+            *generic_flags(p), "--output", str(ctx.output_dir)]
+
+
+def _nanoreactor_multiplicity(ctx: JobContext, counts: list[int], charge: int, requested: Optional[int]) -> int:
+    """The box's spin: `requested`, else the molecules' own added up (chem.box_multiplicity)."""
+    from mepd.discovery.nanoreactor import _Z
+    from mepd.web.chem import box_multiplicity
+
+    electrons = -charge
+    mults = []
+    for r, n in zip(ctx.structures, counts):
+        s = ctx.ws.load_structure(r["id"])
+        electrons += n * sum(_Z.get(x, 0) for x in s.symbols)
+        mults += [int(r.get("multiplicity") or 1)] * n
+    try:
+        return box_multiplicity(electrons, mults, requested)
+    except ValueError as exc:
+        raise WorkspaceError(str(exc)) from None
 
 
 class MixtureParams(Params):
@@ -1560,6 +1694,9 @@ def _build_nanoreactor_more(ctx: JobContext, p: NanoreactorMoreParams) -> list[s
     argv = list(src["argv"])
     if "--trajectory" in argv:
         raise WorkspaceError("that run analyzed an existing trajectory: there is no MD to continue")
+    if argv[:1] == ["reactor-run"]:
+        raise WorkspaceError("a run with Collide cannot be continued yet: launch a new one (another seed packs "
+                             "the box anew)")
     out = Path(src["output_dir"])
     try:
         sched = json.loads((out / "md" / "schedule.json").read_text())
@@ -2260,12 +2397,20 @@ OPERATIONS: dict[str, Operation] = {op.key: op for op in [
         "channels. (`mepd channels`)",
         "pair", PAIR, ChannelsParams, _build_channels, min_structures=2, stoppable=True,
         produces=["transition states per channel", "conformers", "off-target products"],
-        cli_extra_flags=("--charge", "--multiplicity", "--inputs", "--output", "--start-pool", "--end-pool"),
+        cli_extra_flags=("--charge", "--multiplicity", "--inputs", "--output", "--start-pool", "--end-pool",
+                         "--method", "--search-budget", "--search-pairs", "--keep-conformers"),
         family=TS_FAMILY, methods=({
-            "label": "Sample conformers and mappings", "rank": 1,
+            "label": "Sample conformers and mappings", "rank": 1, "fixed": {"search": "all"},
+            "short": "Every mechanism, from several conformer pairs each",
             "summary": "Reaction channels: sample both ends' conformers and the atom mappings, search every "
                        "distinct mechanism, and sort the TSs into direct, multi-step and off-target channels. "
-                       "Slower; finds the lowest channel rather than the nearest one."},)),
+                       "Slower; finds the lowest channel rather than the nearest one."}, {
+            "label": "MINMAX", "rank": 2, "fixed": {"search": "minmax"},
+            "short": "One search per step, on the best-scored pair. Experimental",
+            "summary": "One path search per elementary step: every conformer of either end builds its partner "
+                       "once per mechanism, all those pairs are scored by the xtb peak of their interpolation, and "
+                       "only the lowest is searched. A path that splits has each piece re-sampled, rebuilt and "
+                       "rescored the same way. Then TS, IRC and channels as for Reaction channels. Experimental."})),
     Operation(
         "optimize", "Optimize geometry", "Minimize the selected structures at the chosen profile's level of "
         "theory, replacing their geometry and energy in place. (`mepd optimize`)",

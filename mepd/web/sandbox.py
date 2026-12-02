@@ -21,8 +21,10 @@ import math
 import multiprocessing as mp
 import os
 import queue
+import sys
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from typing import Optional
 
 import numpy as np
@@ -82,10 +84,13 @@ def _piston_view(piston: Optional[dict]) -> Optional[dict]:
     return {k: piston[k] for k in PISTON} if piston else None
 
 
-def _run(symbols, coords_A, charge, multiplicity, radius_A, temperature, cmd_q, out_q, traj_q, parent_pid):
+def _run(symbols, coords_A, charge, multiplicity, radius_A, temperature, cmd_q, out_q, traj_q, parent_pid,
+         method="gfn2", threads=1, uma_auto=False):
     """The MD process: steps until told to stop, applying commands between steps.
     Exits with the server too (`parent_pid`): only the server's reader thread
-    stops an idle reactor, so an orphan would step on forever."""
+    stops an idle reactor, so an orphan would step on forever. `method`: "gfn2"
+    (axtb on `threads` threads) or "uma" (on the GPU; without a usable one it
+    says so and runs GFN2-xTB instead)."""
     import os
 
     from mepd.web.procs import die_with_parent
@@ -118,8 +123,47 @@ def _run(symbols, coords_A, charge, multiplicity, radius_A, temperature, cmd_q, 
             g += pull_pairs(x, [col["pair"]], collide_k, masses[0])
         return g
 
-    md = LangevinMD(symbols, np.asarray(coords_A, dtype=float) / BOHR, charge, multiplicity,
-                    temperature=temperature, wall=float(radius_A), bias=drags)
+    def send_early(kind, **payload):
+        try:
+            out_q.put_nowait({"kind": kind, **payload})
+        except queue.Full:
+            pass
+
+    md = None
+    if method == "uma":
+        try:
+            import torch
+
+            if not torch.cuda.is_available():
+                raise RuntimeError("no GPU torch can use")
+            model = uma_model()
+            if model is None:
+                raise RuntimeError("no UMA model on this machine (its weights are gated on Hugging Face)")
+            # The weights this machine has, offline: the image bakes in its own UMA version (MEPD_FAIRCHEM_MODELS),
+            # not always the MD's (langevin.UMA_MODEL), and a download from the gated repository fails (401).
+            load_uma_offline(model)
+            md = LangevinMD(symbols, np.asarray(coords_A, dtype=float) / BOHR, charge, multiplicity,
+                            temperature=temperature, wall=float(radius_A), bias=drags, method="uma")
+            md.forces(md.pos, biased=False)   # loads the model now: a failure falls back here, not mid-relax
+            # Chosen by "auto": only while it is faster than GFN2-xTB here (a GPU shared with a busy job is not).
+            slow = uma_too_slow(md, n) if uma_auto else None
+            if slow:
+                md = None
+                method = "gfn2"
+                threads = md_threads(n)
+                send_early("method", method="gfn2", note=f"{slow}: GFN2-xTB instead")
+        except Exception as exc:      # UMA on the CPU is slower than GFN2-xTB: fall back, and say why
+            method = "gfn2"
+            send_early("method", method="gfn2", note=f"UMA could not run here ({type(exc).__name__}: {exc}); "
+                                                     "GFN2-xTB instead")
+    if md is None:
+        md = LangevinMD(symbols, np.asarray(coords_A, dtype=float) / BOHR, charge, multiplicity,
+                        temperature=temperature, wall=float(radius_A), bias=drags)
+        if threads > 1:
+            # LangevinMD gives axtb one thread (its `_calc_args`, read when its calculators are first made, so
+            # set before the first step). mepd/discovery is the explorer team's; a `threads=` argument there
+            # would be the clean way (asked for).
+            md._calc_args[1]["threads"] = int(threads)
     masses[0] = md.masses
 
     def start_collision(t_now):
@@ -132,12 +176,28 @@ def _run(symbols, coords_A, charge, multiplicity, radius_A, temperature, cmd_q, 
         except queue.Full:
             pass
 
-    # Take the strain out of the packing before any dynamics (else it turns into heat).
+    # Take the strain out of the packing before any dynamics (else it turns into heat): one step at a time,
+    # each shown, so a big box is on screen at once and settles there instead of after minutes of nothing.
+    def relaxing(k):
+        send("frame", pos=np.round(md.pos * BOHR, 3).tolist(), t_fs=0.0, radius=state["radius"],
+             wall_now=round(state["r_now"], 2), piston=_piston_view(state["piston"]), T=md.T, e_rel=0.0,
+             paused=False, rate=0.0, pulls={}, collide=_col_view(col), relaxing=[k, RELAX_STEPS])
+
     try:
-        md.relax(60)
+        relaxing(0)
+        shown = t_relax = time.time()
+        for k in range(RELAX_STEPS):
+            md.relax(1)
+            done = k + 1 == RELAX_STEPS or (k + 1 >= RELAX_MIN_STEPS and time.time() - t_relax > RELAX_MAX_S)
+            if time.time() - shown > 0.2 or done:
+                relaxing(k + 1)
+                shown = time.time()
+            if done:
+                break
         md.start()
     except Exception as exc:
-        send("error", message=f"GFN2-xTB failed on the packed reactor: {type(exc).__name__}: {exc}")
+        send("error", message=f"{METHOD_LABELS.get(method, method)} failed on the packed reactor: "
+                              f"{type(exc).__name__}: {exc}")
         return
     e0 = md.energy
     t_fs, steps, last_frame = 0.0, 0, 0.0
@@ -240,16 +300,19 @@ class Sandbox:
 
     def __init__(self, sid: str, symbols, coords_A, charge: int, multiplicity: int, radius: float,
                  temperature: float, names: str = "", owner: str = "", sources: Optional[list] = None,
-                 idle_s: float = IDLE_STOP_S, max_s: Optional[float] = None):
+                 idle_s: float = IDLE_STOP_S, max_s: Optional[float] = None, method: str = "gfn2",
+                 threads: int = 1, uma_auto: bool = False):
         ctx = mp.get_context("spawn")
+        self.method, self.threads, self.method_note = method, int(threads), None
         self.id, self.symbols, self.charge, self.multiplicity, self.names = sid, list(symbols), int(charge), \
             int(multiplicity), names
         self.cmd_q, self.out_q, self.traj_q = ctx.Queue(), ctx.Queue(maxsize=8), ctx.Queue()
         self.proc = ctx.Process(target=_run, args=(self.symbols, np.asarray(coords_A).tolist(), charge, multiplicity,
                                                    radius, temperature, self.cmd_q, self.out_q, self.traj_q,
                                                    os.getpid()),
+                                kwargs={"method": method, "threads": int(threads), "uma_auto": bool(uma_auto)},
                                 daemon=True)
-        self.proc.start()
+        _STARTER.submit(self.proc.start).result()
         self.latest: Optional[dict] = None
         self.seq = 0
         self.error: Optional[str] = None
@@ -285,6 +348,8 @@ class Sandbox:
             with self.cond:
                 if msg["kind"] == "error":
                     self.error = msg["message"]
+                elif msg["kind"] == "method":
+                    self.method, self.method_note = msg["method"], msg.get("note")
                 else:
                     self.seq += 1
                     self.latest = {**msg, "seq": self.seq}
@@ -373,7 +438,8 @@ class Sandbox:
             if self.seq <= since and self.error is None and self.proc.is_alive():
                 self.cond.wait(timeout=wait)
             out = dict(self.latest or {"seq": 0})
-        out.update(alive=self.proc.is_alive(), error=self.error, events_rev=self.events_rev)
+        out.update(alive=self.proc.is_alive(), error=self.error, events_rev=self.events_rev, method=self.method,
+                   method_note=self.method_note)
         return out
 
     def command(self, cmd: dict) -> None:
@@ -394,12 +460,162 @@ class Sandbox:
     def describe(self) -> dict:
         return {"id": self.id, "symbols": self.symbols, "charge": self.charge, "multiplicity": self.multiplicity,
                 "names": self.names, "alive": self.proc.is_alive(), "temperature": self.temperature,
-                "started": self.started}
+                "started": self.started, "method": self.method, "threads": self.threads,
+                "method_note": self.method_note}
 
 
 _SANDBOXES: dict[str, Sandbox] = {}
 _LOCK = threading.Lock()
 MAX_SANDBOXES = 2
+# Every reactor is started from this one thread, which lives as long as the server. The reactor's
+# die-with-the-server signal (procs.die_with_parent, PR_SET_PDEATHSIG) follows the thread that started it, and
+# the server starts reactors from request threads that anyio retires after 10 idle seconds: a reactor started
+# from one was killed then (SIGTERM, no message), a few seconds into its run (2026-11-27).
+_STARTER = ThreadPoolExecutor(max_workers=1, thread_name_prefix="reactor-start")
+RELAX_STEPS = 60          # steepest-descent steps on the packing before the MD (LangevinMD.relax)...
+RELAX_MIN_STEPS = 10      # ...at least these, then no more once RELAX_MAX_S have passed: a big box under GFN2-xTB
+RELAX_MAX_S = 15.0        # took 2 min (240 atoms) to 18 min (480); 10 steps heat the first 100 fs about as 60 do
+UMA_FROM_ATOMS = 100      # "auto": UMA on the GPU from this size (faster than GFN2-xTB from ~50; ~10 s to load)
+# GFN2-xTB (axtb) threads by size, where more of them help. Measured 2026-11-28 (laptop E-cores, seconds per MD step
+# at 1/4/8 threads): 60 atoms 0.03/0.03/0.02; 120: 0.18/0.11/0.10; 240: 1.40/0.67/0.55; 360: 4.85/2.10/1.59;
+# 480: 11.4/4.35/3.19. Below 100 atoms threads gain nothing.
+THREAD_STEPS = ((200, 8), (100, 4))    # (from this many atoms, these threads), largest first
+SPEEDUP = {120: {4: 1.64, 8: 1.80}, 240: {4: 2.09, 8: 2.55}, 360: {4: 2.31, 8: 3.05}, 480: {4: 2.62, 8: 3.57}}
+
+
+def md_threads(natoms: int) -> int:
+    """axtb threads for a GFN2-xTB (or g-xTB) MD of `natoms`: more as the box grows, where they pay."""
+    for n0, t in THREAD_STEPS:
+        if natoms >= n0:
+            return t
+    return 1
+MAX_UMA_AT_ONCE = 3      # UMA reactors sharing the GPU (2.8 GB each at 120 atoms, 5.3 at 480); more run GFN2-xTB
+METHOD_LABELS = {"gfn2": "GFN2-xTB", "uma": "UMA"}
+
+
+def has_gpu() -> bool:
+    """Whether this machine shows an NVIDIA GPU (without importing torch; the reactor checks CUDA itself)."""
+    if os.environ.get("CUDA_VISIBLE_DEVICES") == "":
+        return False
+    return os.path.exists("/dev/nvidiactl") or os.path.exists("/dev/nvidia0")
+
+
+def _choose(natoms: int, requested: str) -> tuple[str, int, Optional[str]]:
+    """Under _LOCK: pick_method, but "auto" leaves UMA to the first MAX_UMA_AT_ONCE reactors on the GPU."""
+    how, threads = pick_method(natoms, requested)
+    if how == "uma" and requested == "auto":
+        busy = sum(1 for b in _SANDBOXES.values() if b.method == "uma" and b.proc.is_alive())
+        if busy >= MAX_UMA_AT_ONCE:
+            how = "gfn2"
+            threads = md_threads(natoms)
+            return how, threads, f"GFN2-xTB: {busy} reactors already use the GPU (UMA)"
+    return how, threads, None
+
+
+GFN2_STEP_S_120 = 0.17      # GFN2-xTB per MD step at 120 atoms, one thread (laptop, 2026-11-27); grows ~N^3
+UMA_GPU_SLOTS = 2           # launched runs (mepd reactor-run) on UMA at once on this machine's GPU
+
+
+def gfn2_step_estimate(natoms: int, threads: int = 1) -> float:
+    """Seconds per GFN2-xTB MD step at this size (axtb; ~N^3 from 0.17 s at 120 atoms on one thread), sped up by
+    `threads` as measured (SPEEDUP, interpolated between the sizes measured; none below 120 atoms)."""
+    t = GFN2_STEP_S_120 * (natoms / 120.0) ** 3
+    if threads > 1 and natoms > 100:
+        sizes = sorted(SPEEDUP)
+        n = min(max(natoms, sizes[0]), sizes[-1])
+        lo = max(s for s in sizes if s <= n)
+        hi = min(s for s in sizes if s >= n)
+        k = min(SPEEDUP[lo], key=lambda x: abs(x - threads))
+        f = SPEEDUP[lo][k] if hi == lo else SPEEDUP[lo][k] + (SPEEDUP[hi][k] - SPEEDUP[lo][k]) * (n - lo) / (hi - lo)
+        t /= f
+    return t
+
+
+def uma_step_seconds(md, n: int = 3) -> float:
+    """The median of `n` UMA force calls of `md` (its model already loaded): what a step costs right now. A GPU
+    another job is using makes it many times slower (mepd.afh.org, 2026-11-28: 1.5 s at 120 atoms, 0.024 alone)."""
+    times = []
+    for _ in range(n):
+        t0 = time.time()
+        md.forces(md.pos, biased=False)
+        times.append(time.time() - t0)
+    return sorted(times)[len(times) // 2]
+
+
+UMA_ALONE_S = 0.1           # UMA per step alone on a GPU: 0.024 s at 120 atoms, 0.089 at 480 (laptop RTX 5090)
+
+
+def uma_too_slow(md, natoms: int) -> Optional[str]:
+    """None when UMA steps faster than GFN2-xTB would at this size; else why not, for the note: a small box
+    (GFN2-xTB is faster there anyway) or a GPU that another job is using (UMA far slower than alone)."""
+    uma = uma_step_seconds(md)
+    gfn2 = gfn2_step_estimate(natoms, md_threads(natoms))
+    if uma <= gfn2:
+        return None
+    busy = " (the GPU seems busy with another job)" if uma > UMA_ALONE_S else ""
+    return f"UMA took {uma:.3f} s per step{busy}, GFN2-xTB about {gfn2:.3f} at {natoms} atoms"
+
+
+def gpu_slot(slots: int = UMA_GPU_SLOTS):
+    """One of `slots` UMA places on this machine's GPU (a lock file held until the process ends), or None when
+    all are taken. Shared by every launched run on this machine (the folder is the machine's temp)."""
+    import fcntl
+    import tempfile
+
+    d = os.path.join(os.environ.get("MEPD_GPU_SLOTS_DIR") or tempfile.gettempdir(), "mepd-uma-gpu-slots")
+    os.makedirs(d, exist_ok=True)
+    for k in range(int(slots)):
+        fh = open(os.path.join(d, f"slot_{k}"), "w")
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return fh
+        except OSError:
+            fh.close()
+    return None
+
+
+def load_uma_offline(model: str) -> None:
+    """Make LangevinMD's UMA the model this machine has, read from its cache with Hugging Face offline (the
+    repository is gated: a download fails)."""
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    if "huggingface_hub.constants" in sys.modules:
+        sys.modules["huggingface_hub.constants"].HF_HUB_OFFLINE = True
+    from mepd.discovery import langevin as _langevin
+
+    _langevin.UMA_MODEL = model
+
+
+def uma_model() -> Optional[str]:
+    """A UMA model whose weights this machine has (fairchem's cache), so the reactor never downloads one (the
+    repository is gated): the MD's own (langevin.UMA_MODEL) if it is there, else the image's (MEPD_FAIRCHEM_MODELS),
+    else any. None: no UMA here."""
+    import glob
+
+    cache = os.environ.get("FAIRCHEM_CACHE_DIR", os.path.join(os.path.expanduser("~"), ".cache", "fairchem"))
+    have = {os.path.basename(fp)[:-3] for fp in
+            glob.glob(os.path.join(cache, "models--facebook--UMA", "snapshots", "*", "checkpoints", "uma-*.pt"))}
+    if not have:
+        return None
+    try:
+        from mepd.discovery.langevin import UMA_MODEL as wanted
+    except Exception:
+        wanted = None
+    for name in [wanted, *os.environ.get("MEPD_FAIRCHEM_MODELS", "").split()]:
+        if name in have:
+            return name
+    return sorted(have)[0]
+
+
+def pick_method(natoms: int, requested: str = "auto") -> tuple[str, int]:
+    """(method, axtb threads) for a reactor of `natoms`: "gfn2" or "uma" as asked; "auto" is UMA from
+    UMA_FROM_ATOMS on a GPU with a UMA model here, else GFN2-xTB, on md_threads threads."""
+    method = requested if requested in METHOD_LABELS else (
+        "uma" if natoms >= UMA_FROM_ATOMS and has_gpu() and uma_model() else "gfn2")
+    return method, (md_threads(natoms) if method == "gfn2" else 1)
+MAX_ATOMS = 240          # the largest box Steer by hand keeps ~1 fs/s (2 MD steps a second) on GFN2-xTB with
+                         # md_threads (0.55 s per step at 240 atoms on 8 threads); Jan 2026-11-28: the threads
+                         # should set the size (was 500 on 2026-11-27, 120 before). UMA is faster on a free GPU,
+                         # but the server's is shared, so GFN2-xTB's speed sets the cap.
 
 
 def _make_room(owner: str, limits: Optional[dict]) -> dict:
@@ -425,31 +641,35 @@ def _make_room(owner: str, limits: Optional[dict]) -> dict:
 
 def start(sid: str, structures: list, *, temperature: float = 800.0, radius: Optional[float] = None,
           names: str = "", owner: str = "", sources: Optional[list] = None, limits: Optional[dict] = None,
-          seed: Optional[int] = None) -> Sandbox:
+          seed: Optional[int] = None, multiplicity: Optional[int] = None, method: str = "auto") -> Sandbox:
     """A new sandbox from one structure per molecule (repeated for copies),
     packed like the nanoreactor's (a different packing each time unless
-    `seed` is given). Room is made by _make_room."""
+    `seed` is given). Room is made by _make_room. Its spin is `multiplicity`,
+    else the molecules' own (chem.box_multiplicity: two triplet O2 make a quintet)."""
     from mepd.discovery.nanoreactor import pack_reactor
+    from mepd.web.chem import box_multiplicity
 
     symbols, coords, radius, _ = pack_reactor(structures, radius,
                                               seed=int(time.time()) % 1000 if seed is None else int(seed))
-    charge = sum(int(s.charge) for s in structures)
-    electrons = sum(_Z.get(x, 0) for x in symbols) - charge
-    mult = 1 if electrons % 2 == 0 else 2
     missing = sorted({x for x in symbols if x not in _Z})
     if missing:
         raise ValueError(f"the interactive reactor does not know {', '.join(missing)}")
+    charge = sum(int(s.charge) for s in structures)
+    electrons = sum(_Z[x] for x in symbols) - charge
+    mult = box_multiplicity(electrons, [int(s.multiplicity) for s in structures], multiplicity)
     with _LOCK:
         timing = _make_room(owner, limits)
+        how, threads, note = _choose(len(symbols), method)
         box = Sandbox(sid, symbols, coords, charge, mult, float(radius) * 1.15, temperature, names, owner, sources,
-                      **timing)
+                      **timing, method=how, threads=threads, uma_auto=method == "auto")
+        box.method_note = note
         _SANDBOXES[sid] = box
     return box
 
 
 def start_from(sid: str, structure, *, temperature: float = 800.0, radius: Optional[float] = None,
                names: str = "", owner: str = "", sources: Optional[list] = None,
-               limits: Optional[dict] = None) -> Sandbox:
+               limits: Optional[dict] = None, method: str = "auto") -> Sandbox:
     """A new sandbox starting from one geometry as it is (a complex's
     arrangement), centred; the wall a little beyond its farthest atom."""
     symbols = list(structure.symbols)
@@ -461,8 +681,10 @@ def start_from(sid: str, structure, *, temperature: float = 800.0, radius: Optio
     radius = float(radius or (np.linalg.norm(xyz, axis=1).max() + 2.0))
     with _LOCK:
         timing = _make_room(owner, limits)
+        how, threads, note = _choose(len(symbols), method)
         box = Sandbox(sid, symbols, xyz, int(structure.charge), int(structure.multiplicity), radius, temperature, names,
-                      owner, sources, **timing)
+                      owner, sources, **timing, method=how, threads=threads, uma_auto=method == "auto")
+        box.method_note = note
         _SANDBOXES[sid] = box
     return box
 

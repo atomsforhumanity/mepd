@@ -573,6 +573,11 @@ button.monitor { text-align: left; font: inherit; cursor: pointer; }
 
 /* ---------- VRI */
 .followups { margin: 4px 0 18px; max-width: 760px; }
+.minmax-rounds { margin: 4px 0 18px; max-width: 760px; }
+.minmax-rounds table { width: 100%; border-collapse: collapse; }
+.minmax-rounds th, .minmax-rounds td { text-align: left; padding: 3px 8px; border-bottom: 1px solid var(--line, #e3e1dc); vertical-align: top; }
+.minmax-rounds td:nth-child(3), .minmax-rounds td:nth-child(4), .minmax-rounds th:nth-child(3), .minmax-rounds th:nth-child(4) { text-align: right; white-space: nowrap; }
+.minmax-rounds tr.improved td:last-child { font-weight: 600; }
 .followups .section-title { margin-top: 6px; }
 .vri-explorer { margin-top: 22px; }
 .vri-frame { width: 100%; height: min(820px, 110vh); border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }

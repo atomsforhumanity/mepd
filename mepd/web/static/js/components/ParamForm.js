@@ -41,7 +41,7 @@ function fieldType(prop) {
   return { kind: base.type || 'string', nullable, min: base.minimum ?? base.exclusiveMinimum, max: base.maximum };
 }
 
-function Field({ name, prop, value, onChange, op }) {
+export function Field({ name, prop, value, onChange, op }) {
   const info = html`<${Why} ids=${[`param.${op}.${name}`, `param.${name}`]} label=${prop.title || name}
     fallback=${prop.description ? html` <span class="field-info" aria-hidden="true">ⓘ</span>` : null} />`;
   const t = fieldType(prop);
@@ -156,7 +156,7 @@ export function defaultsFor(schema) {
 
 // Mirrors operations.requirement_met: "other" or "other=a|b" (a card's `needs` may join several with ";").
 // A list value reads as its sorted items joined by "," ("collide,piston").
-function requirementMet(values, requires) {
+export function requirementMet(values, requires) {
   if (!requires) return true;
   return requires.split(';').every((one) => {
     const [name, allowed] = one.split('=');

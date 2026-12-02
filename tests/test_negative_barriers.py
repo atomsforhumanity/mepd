@@ -30,14 +30,20 @@ def test_an_unverified_step_below_an_end_is_said_to_be_another_motions_saddle():
     assert negative_barrier_warnings([Step(0, 1, -0.9, "ok", {"verified": False})], energies) == []
 
 
-def test_results_flag_negative_barriers_loudly():
-    result = {"headline": "x", "barrier_kcal": -3.0, "warnings": ["some other warning"], "groups": [
-        {"kind": "ts", "entries": [{"id": "ts", "label": "ts", "note": "A ⇌ B", "barrier_kcal": -3.0, "frames": []},
-                                   {"id": "ts2", "label": "ts2", "note": "", "barrier_kcal": 12.0, "frames": []}]}]}
+def test_results_warn_only_when_the_reported_barrier_is_negative():
+    """A step or TS below the reactants is normal (a downhill route's later steps): no warning, no tag (Jan,
+    2026-11-28). A negative reported barrier (the route's highest TS below the reactants) still warns."""
+    entries = lambda: [{"id": "ts", "label": "ts", "note": "A ⇌ B", "barrier_kcal": -3.0, "frames": []},  # noqa: E731
+                       {"id": "ts2", "label": "ts2", "note": "", "barrier_kcal": 12.0, "frames": []}]
+    step_only = {"headline": "x", "barrier_kcal": 12.0, "warnings": ["some other warning", "step 2: negative barrier"],
+                 "groups": [{"kind": "ts", "entries": entries()}]}
+    _flag_negative_barriers(step_only)
+    assert step_only["barrier_warnings"] == [] and step_only["warnings"] == ["some other warning"]
+    assert step_only["groups"][0]["entries"][0]["note"] == "A ⇌ B"
+    assert "negative_barrier" not in step_only["groups"][0]["entries"][0]
+    result = {"headline": "x", "barrier_kcal": -3.0, "warnings": [], "groups": [{"kind": "ts", "entries": entries()}]}
     _flag_negative_barriers(result)
-    bad, good = result["groups"][0]["entries"]
-    assert bad["negative_barrier"] and bad["note"].startswith("⚠ negative barrier") and "negative_barrier" not in good
-    assert len(result["barrier_warnings"]) == 2 and result["warnings"] == ["some other warning"]
+    assert len(result["barrier_warnings"]) == 1 and "reported barrier" in result["barrier_warnings"][0]
     assert "cannot happen" in summarize(result)["barrier_warning"]
 
 

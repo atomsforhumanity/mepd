@@ -78,10 +78,12 @@ def channels(
     ),
     method: str = typer.Option(
         "conformers", "--method",
-        help="Seed-generation strategy for perturbing the search to surface "
-        "alternate TS channels between --start and --end. Currently only "
-        "'conformers' (conformer sampling of each endpoint, see --backend) is "
-        "implemented; more methods may be added later.",
+        help="How the search is seeded. 'conformers' (default): sample both endpoints' conformers (see --backend) "
+        "and search pairs of them per mechanism. 'minmax': one path search per elementary step -- every "
+        "conformer of either end builds its partner once per mechanism (atom mapping, plus --minmax-explore "
+        "explored mechanisms), all those pairs are scored by the GFN2-xTB peak of their geodesic interpolation, "
+        "and only the lowest is searched; a split path's pieces are each re-sampled, rebuilt and rescored the "
+        "same way before they are searched. Then TS optimization, IRC and classification as usual.",
     ),
     inputs: Optional[Path] = typer.Option(
         None, "--inputs", "-i", exists=True,
@@ -378,6 +380,36 @@ def channels(
         "wall-clock budget, the same inputs stop at the same search on any machine (with one pair at a "
         "time: --workers 1, --no-parallel). 0 (default) = no cap.",
     ),
+    search_pairs: Optional[Path] = typer.Option(
+        None, "--search-pairs",
+        help="Search exactly these (reactant conformer, product conformer, mechanism) entries: a JSON list of "
+        '{"start": i, "end": j, "mechanism": key}. start is the conformer\'s index in the reactant pool '
+        "(pair_mechanisms.json's start_conformer), end its index in the product pool (end_conformer; not the "
+        "second number of the pair label, nor end_structure), mechanism that table's mechanism key. Use it with "
+        "the pools the table came from (--start-pool/--end-pool, e.g. an earlier --conformers-only run's "
+        "conformers/start.xyz and end.xyz). Only the listed pairs are mapped, each for its listed mechanisms; one "
+        "that does not give its mechanism, an index outside a pool, or a repeated entry stops the run. "
+        "--pairs-per-mechanism and --max-pairs do not apply. With --keep-conformers, start and end number the "
+        "KEPT conformers (as this run's pair_mechanisms.json does), not the source run's. The list is kept as "
+        "<output>/search_pairs.json.",
+    ),
+    keep_conformers: Optional[Path] = typer.Option(
+        None, "--keep-conformers",
+        help='Keep only these conformers of the final pools: a JSON {"start": [i, ...], "end": [j, ...]} of '
+        "indices as a run with the same pools numbers them (its conformers/start.xyz and end.xyz), applied after "
+        "the mirror-image merge (so give the run that run's conformers/*_pool.xyz as --start-pool/--end-pool: "
+        "the merge then comes out the same). Applied sorted: kept conformer k is the k-th smallest index listed. "
+        "A side left out is kept whole. Pairs, pair_mechanisms.json and --search-pairs then use the kept "
+        "conformers' numbering; barriers stay measured from the lowest reactant conformer, kept or not. A rerun "
+        "into a folder with paired results and another keep list (or none) is refused. --pair-from both only. "
+        "Kept as <output>/keep_conformers.json.",
+    ),
+    pools_only: bool = typer.Option(
+        False, "--pools-only",
+        help="Stop as soon as both final conformer pools are written (conformers/start.xyz and end.xyz, with "
+        "their saved pools), before pairing or atom mapping: what --conformers-only does, without its "
+        "pair mapping.",
+    ),
     direct_only: Optional[bool] = typer.Option(
         None, "--direct-only/--allow-multistep",
         help="--direct-only: focus compute on the queried pair. When a path search splits, only the pieces "
@@ -409,6 +441,36 @@ def channels(
     ),
     qmmm_md_ps: float = typer.Option(
         1.0, "--qmmm-md-ps", help="QM/MM profiles: length of that MD (ps; one QM/MM gradient per 0.5 fs).",
+    ),
+    minmax_explore: int = typer.Option(
+        5, "--minmax-explore",
+        help="--method minmax: mechanisms explored beyond SLAPMapper's for every pair of minima (as "
+        "--explore-mechanisms; 0 = SLAPMapper's only).",
+    ),
+    minmax_rounds: int = typer.Option(
+        0, "--minmax-rounds",
+        help="--method minmax: up to this many rounds after the search, each one more MINMAX search looking for a "
+        "route whose highest TS is lower: between two species found that were never searched as a pair and could "
+        "make a lower route (see --minmax-completion), else from the next-ranked built pair at a decision above "
+        "the best route's highest step. A lower route is written as one more (alternate) channel. 0 = none. "
+        "`mepd minmax-more` adds more.",
+    ),
+    minmax_completion: str = typer.Option(
+        "linear", "--minmax-completion",
+        help="--method minmax with --minmax-rounds: which pairs of species found the rounds complete, as "
+        "`mepd run --network-completion-mode`: linear = each with the reactant and with the product; all-to-all = "
+        "any two. Only pairs through which a route could be lower than the best are searched.",
+    ),
+    minmax_patience: int = typer.Option(
+        2, "--minmax-patience",
+        help="--method minmax with --minmax-rounds: stop early once no pair is left to complete and this many "
+        "re-choices in a row found nothing lower.",
+    ),
+    minmax_root_as_given: bool = typer.Option(
+        False, "--minmax-root-as-given",
+        help="--method minmax: search --start/--end exactly as given at the root (no conformers sampled or "
+        "built pair chosen there; split pieces still choose). For re-searching one MINMAX decision with another "
+        "of its ranked built pairs.",
     ),
     output: Path = typer.Option(
         Path("mepd_channels_output"), "--output", "-o",
@@ -468,3 +530,17 @@ def channels(
     except ChannelSearchError as exc:
         typer.echo(str(exc))
         raise typer.Exit(code=1)
+    if options.method == "minmax" and options.minmax_rounds > 0 and not options.conformers_only:
+        import sys
+
+        from mepd import search_control
+        from mepd.minmax_rounds import run_rounds
+
+        if "channels" not in sys.argv:
+            print("--minmax-rounds: not run (rounds repeat the command line, and this was not one).")
+        elif not search_control.stop_requested():
+            from mepd.cpus import available_cpus
+
+            run_rounds(output, rounds=options.minmax_rounds, patience=options.minmax_patience, args=list(sys.argv),
+                       charge=int(start_node.structure.charge), multiplicity=int(start_node.structure.multiplicity),
+                       workers=int(options.workers) or available_cpus(), completion=options.minmax_completion)

@@ -217,18 +217,27 @@ export function formatHash(v, analyze = state.analyze) {
   let path;
   switch (v.tab) {
     case 'welcome': path = '/home'; break;
-    case 'analyze': path = `/${['kinetics', 'landscape'].includes(analyze?.view) ? analyze.view : analyze?.view === 'addmol' ? 'add-molecule' : 'reactions'}`; break;
+    case 'analyze': path = ['kinetics', 'landscape'].includes(analyze?.view) ? `/${analyze.view}`
+      : analyze?.view === 'addmol' ? '/add-molecule'
+      : analyze?.list === 'nanoreactor' ? '/reactions/nanoreactor' : '/reactions'; break;
     case 'jobs': path = '/calculations'; break;
     case 'job': path = `/calc/${encodeURIComponent(v.jobId || '')}${v.jobTab ? `/${v.jobTab}` : ''}`; break;
     case 'reaction': path = `/reaction/${encodeURIComponent(v.edgeId || '')}`; break;   // (+ ?from=, below)
     case 'network': path = v.example ? `/network/example/${encodeURIComponent(v.example)}` : `/network/${encodeURIComponent(v.jobId || '')}`; break;
     case 'design': path = '/design'; break;
     case 'sandbox': path = `/reactor/${encodeURIComponent(sandboxId(v))}`; break;
+    case 'reactor-setup': path = '/reactor/new'; break;   // (+ ?mix=, below)
+    case 'channels-setup': path = '/channels/new'; break;   // (+ ?rx=, below)
     default: path = '/explore';
   }
   const q = [];
   if (v.tab === 'job' && v.run) q.push(`run=${encodeURIComponent(v.run)}`);
+  if (v.tab === 'job' && v.entry) q.push(`entry=${encodeURIComponent(v.entry)}`);
   if (v.tab === 'reaction' && v.from && v.from !== '/explore') q.push(`from=${encodeURIComponent(v.from)}`);
+  if (v.tab === 'reactor-setup' && v.mix) q.push(`mix=${encodeURIComponent(v.mix)}`);
+  if (v.tab === 'channels-setup' && v.rx) q.push(`rx=${encodeURIComponent(v.rx)}`);
+  if (v.tab === 'channels-setup' && v.job) q.push(`job=${encodeURIComponent(v.job)}`);
+  if (v.tab === 'channels-setup' && v.cmp) q.push(`cmp=${encodeURIComponent(v.cmp)}`);
   if (v.drawer) q.push(`d=${v.drawer}`);
   return `#${path}${q.length ? `?${q.join('&')}` : ''}`;
 }
@@ -244,25 +253,27 @@ export function parseHash(hash) {
   switch (parts[0]) {
     case 'home': return { ...base, tab: 'welcome' };
     case 'explore': return { ...base, tab: 'graph' };
-    case 'reactions': return { ...base, tab: 'analyze', analyze: 'reactions' };
+    case 'reactions': return { ...base, tab: 'analyze', analyze: 'reactions', list: parts[1] === 'nanoreactor' ? 'nanoreactor' : null };
     case 'kinetics': return { ...base, tab: 'analyze', analyze: 'kinetics' };
     case 'landscape': return { ...base, tab: 'analyze', analyze: 'landscape' };
     case 'add-molecule': return { ...base, tab: 'analyze', analyze: 'addmol' };
     case 'calculations': return { ...base, tab: 'jobs' };
-    case 'calc': return parts[1] ? { ...base, tab: 'job', jobId: parts[1], jobTab: parts[2] || null, run: q.run || null } : { ...base, tab: 'jobs' };
+    case 'calc': return parts[1] ? { ...base, tab: 'job', jobId: parts[1], jobTab: parts[2] || null, run: q.run || null, entry: q.entry || null } : { ...base, tab: 'jobs' };
     case 'reaction': return parts[1] ? { ...base, tab: 'reaction', edgeId: parts[1], from: q.from || null } : { ...base, tab: 'graph' };
     case 'network': return parts[1] === 'example' && parts[2] ? { ...base, tab: 'network', example: parts[2] }
       : parts[1] ? { ...base, tab: 'network', jobId: parts[1] } : { ...base, tab: 'graph' };
     case 'design': return { ...base, tab: 'design' };
-    case 'reactor': return { ...base, tab: 'sandbox', sandbox: parts[1] ? { id: parts[1] } : null };
+    case 'reactor': return parts[1] === 'new' ? { ...base, tab: 'reactor-setup', mix: q.mix || '' }
+      : { ...base, tab: 'sandbox', sandbox: parts[1] ? { id: parts[1] } : null };
+    case 'channels': return parts[1] === 'new' ? { ...base, tab: 'channels-setup', rx: q.rx || '', job: q.job || null, cmp: q.cmp || null } : null;
     default: return null;
   }
 }
 function viewFromHash(hash) {
   const v = parseHash(hash);
   if (!v) return null;
-  const { analyze, ...view } = v;
-  if (analyze) state.analyze = { ...(state.analyze || {}), view: analyze };
+  const { analyze, list, ...view } = v;
+  if (analyze) state.analyze = { ...(state.analyze || {}), view: analyze, list: list || null };
   return view;
 }
 const viewKey = (v) => formatHash(v);
@@ -343,11 +354,13 @@ export function goToPage(from) {
   set({ view: v || { tab: 'graph', jobId: null } });
 }
 
-export function openJob(jobId, tab = null) {
+// `entry`: open its results on that entry (a step of the result), e.g. from a
+// reaction added to Explore from it.
+export function openJob(jobId, tab = null, entry = null) {
   // A network expansion lands on its live network; the calculation's own tabs are a click away.
-  if (!tab && ['graph-enumeration', 'network-mixture'].includes(state.jobs[jobId]?.op)) { set({ view: { tab: 'network', jobId } }); return; }
+  if (!tab && !entry && ['graph-enumeration', 'network-mixture'].includes(state.jobs[jobId]?.op)) { set({ view: { tab: 'network', jobId } }); return; }
   const page = pageJobId(jobId);
-  set({ view: { tab: 'job', jobId: page, run: page !== jobId ? jobId : null, jobTab: tab } });
+  set({ view: { tab: 'job', jobId: page, run: page !== jobId ? jobId : null, jobTab: entry ? 'result' : tab, entry: entry || null } });
 }
 // Leaving the Profiles tab with unsaved edits would silently drop them
 // (jobs copy the profile *file*), so ask first.
@@ -361,6 +374,19 @@ export async function confirmProfileEdits() {
   return true;
 }
 
+// Reactions › Nanoreactor runs (#/reactions/nanoreactor): every run's reactions as one list (ReactorReactions.js).
+export function openReactorList() {
+  set({ analyze: { ...(state.analyze || {}), compose: false, view: 'reactions', list: 'nanoreactor' }, view: { tab: 'analyze', jobId: null } });
+}
+// The Nanoreactor setup (#/reactor/new), filled in from `mix`: a list such as '2 CC=O, 4 O, O=O triplet'.
+export function openReactorSetup(mix = '') {
+  set({ view: { tab: 'reactor-setup', jobId: null, mix } });
+}
+// The guided Reaction channels setup (#/channels/new), filled in from `rx`, a reaction SMILES such as
+// '[Cl-].CBr>>ClC.[Br-]'; `job`: its conformers-and-scoring job, once started (so a reload comes back to it).
+export function openChannelsSetup(rx = '', job = null) {
+  set({ view: { tab: 'channels-setup', jobId: null, rx, job } });
+}
 export async function openTab(tab) {
   if (state.view.drawer === 'settings' && tab !== 'profiles' && !(await confirmProfileEdits())) return;
   set({ view: { tab, jobId: state.view.jobId } });

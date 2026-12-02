@@ -268,6 +268,12 @@ class SandboxIn(BaseModel):
     structure: Optional[str] = None   # ...or one structure's geometry as it is (a complex)
     temperature: float = 800.0
     radius: Optional[float] = None
+    multiplicity: Optional[int] = None   # the box's spin; empty: from the species' own (unpaired electrons + 1)
+    method: Literal["auto", "gfn2", "uma"] = "auto"   # auto: UMA on a GPU for big boxes (sandbox.pick_method)
+
+
+class SpeciesPreviewIn(BaseModel):
+    smiles: list[str]                 # the Nanoreactor setup's rows, read before anything is added
 
 
 class ComplexIn(BaseModel):
@@ -1584,6 +1590,14 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
         publish_ws()
         return out
 
+    @app.post("/api/species/preview")
+    def species_preview(body: SpeciesPreviewIn):
+        """Each SMILES as the Nanoreactor and Reaction channels setups show it (name, atoms, elements, charge,
+        spin), nothing added."""
+        if demo is not None and (len(body.smiles) > 50 or any(len(s) > demo.max_smiles_length for s in body.smiles)):
+            raise HTTPException(400, "too many species, or a SMILES too long")
+        return [chem.species_info(s) for s in body.smiles]
+
     @app.get("/api/depict")
     def depict(smiles: str, w: int = 220, h: int = 160, start: Optional[str] = None, bond: Optional[float] = None):
         """`start`: a network expansion's start state; a species of several molecules is drawn by those
@@ -2115,6 +2129,36 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
         return J().import_external(Path(body.path), op_key=body.op, charge=body.charge,
                                     multiplicity=body.multiplicity, title=body.title, profile=body.profile)
 
+    @app.get("/api/jobs/{jid}/channel-guide")
+    async def channel_guide(jid: str):
+        """The guided Reaction channels setup's view of its conformers-and-scoring job (channel_guide.py):
+        stage, both conformer pools with energies, mechanisms with their atoms, the scored pairs."""
+        from mepd.web.channel_guide import guide_view
+
+        job = J().get(jid)
+        if job.get("op") != "channels":
+            raise HTTPException(400, "not a Reaction channels job")
+        return await run_in_threadpool(guide_view, Path(job["output_dir"]), job.get("status") or "",
+                                       int(job.get("charge") or 0), bool((job.get("params") or {}).get("pools_only")))
+
+    @app.get("/api/jobs/{jid}/channel-guide/mechanism/{k}.svg")
+    async def channel_guide_mechanism(jid: str, k: int, w: int = 200, h: int = 140):
+        """Mechanism k of that job drawn on its lowest reactant conformer: bonds that break red, that form green."""
+        from mepd.web.channel_guide import guide_view, mechanism_svg
+
+        job = J().get(jid)
+        view = await run_in_threadpool(guide_view, Path(job["output_dir"]), job.get("status") or "",
+                                       int(job.get("charge") or 0))
+        if not 0 <= k < len(view["mechanisms"]):
+            raise HTTPException(404, "no such mechanism")
+        es = [c["energy"] if c["energy"] is not None else float("inf") for c in view["start"]]
+        ref = view["start"][min(range(len(es)), key=es.__getitem__)]["xyz"]
+        svg = await run_in_threadpool(mechanism_svg, view["symbols"], ref, view["mechanisms"][k]["atoms"],
+                                      int(job.get("charge") or 0), min(max(w, 80), 600), min(max(h, 60), 600))
+        if svg is None:
+            raise HTTPException(404, "cannot draw this mechanism")
+        return Response(svg, media_type="image/svg+xml", headers={"Cache-Control": "max-age=3600"})
+
     @app.get("/api/jobs/{jid}")
     def get_job(jid: str):
         return {"job": J().get(jid), "progress": J().progress_snapshot(jid)}
@@ -2468,6 +2512,23 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
                                       "edges": job["targets"]["edges"] + [edge["id"]]})
         return {"added": added, "reused": reused, "edge": edge}
 
+    def _import_step(job: dict, group: dict, entry: dict) -> dict:
+        """A reaction step of a result (a path or IRC) into the Graph: its two
+        ends and the edge between them, which carries the step's barrier."""
+        return _import_picks(job, group, entry, [0, len(entry["frames"]) - 1], connect=True)
+
+    def _own_step_job(job: dict, entry: dict, out: dict) -> None:
+        """One step of a multi-step route, added as an edge: the edge gets a job of its own holding
+        only that step (its result, barrier and follow-ups are the step's, not the whole route's).
+        On the event loop (the step job reads its result there)."""
+        from mepd.web.steps import step_of_entry
+
+        edge = out["edge"]
+        step = step_of_entry(job, entry["id"]) if edge is not None else None
+        if step is not None:
+            out["step_job"] = J().add_step_job(job, step, edge["id"], [edge["source"], edge["target"]])["id"]
+            out["edge"] = W().edge(edge["id"])
+
     @app.post("/api/jobs/{jid}/import-entry")
     async def import_entry(jid: str, body: EntryImportIn):
         """Pull structures out of a result into the Graph, optionally
@@ -2489,18 +2550,11 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
             if body.frame is None or not 0 <= body.frame < len(frames):
                 raise HTTPException(400, "frame out of range")
             picks = [body.frame]
-        connect = body.connect and body.frames == "endpoints"
-        out = await run_in_threadpool(_import_picks, job, group, entry, picks, connect)
-        edge = out["edge"]
-        if edge is not None:
-            # One step of a multi-step route: the edge gets a job of its own holding only that step
-            # (its result, barrier and follow-ups are the step's, not the whole route's).
-            from mepd.web.steps import step_of_entry
-
-            step = step_of_entry(job, entry["id"])
-            if step is not None:
-                out["step_job"] = J().add_step_job(job, step, edge["id"], [edge["source"], edge["target"]])["id"]
-                out["edge"] = W().edge(edge["id"])
+        if body.connect and body.frames == "endpoints" and len(picks) == 2:
+            out = await run_in_threadpool(_import_step, job, group, entry)
+            _own_step_job(job, entry, out)
+        else:
+            out = await run_in_threadpool(_import_picks, job, group, entry, picks, False)
         publish_ws()
         return out
 
@@ -2521,8 +2575,10 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
 
     @app.post("/api/jobs/{jid}/import-entries")
     async def import_entries(jid: str, body: EntriesImportIn):
-        """Bulk "Add to Graph": the structure of each chosen entry -- its only
-        frame, or the TS of a path -- in one request and one update."""
+        """Bulk "Add to Graph" in one request and one update: each chosen
+        structure (an entry with one frame), and each chosen reaction step (a
+        path or IRC through a TS) as its two ends joined by an edge, as "Add
+        ends + edge" does for one."""
         job = J().get(jid)
         result = await page_result(J(), job)
         chosen = []
@@ -2531,21 +2587,50 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
                 chosen.append(find_entry(result, eid))
             except KeyError:
                 raise HTTPException(404, f"no entry {eid!r}") from None
+
+        def is_step(entry: dict) -> bool:
+            return len(entry["frames"]) > 1 and entry.get("ts_index") is not None
+
+        # Steps between the same two species share one edge, which keeps the barrier of the first one
+        # added: the lowest first.
+        chosen.sort(key=lambda ge: (not is_step(ge[1]), ge[1].get("barrier_kcal") is None,
+                                    ge[1].get("barrier_kcal") or 0.0))
         if demo is not None:
-            demo.check_structures(len(W().snapshot()["structures"]), [0] * len(chosen))
+            demo.check_structures(len(W().snapshot()["structures"]),
+                                  [0] * sum(2 if is_step(e) else 1 for _, e in chosen))
 
-        def run() -> dict:
-            total = {"added": [], "reused": [], "edge": None}
+        def run() -> list:
+            outs = []
             for group, entry in chosen:
-                k = 0 if len(entry["frames"]) == 1 else (entry["ts_index"] if entry["ts_index"] is not None else 0)
-                out = _import_picks(job, group, entry, [k], connect=False)
-                total["added"] += out["added"]
-                total["reused"] += out["reused"]
-            return total
+                if is_step(entry):
+                    out = _import_step(job, group, entry)
+                    if out["edge"] is None:
+                        # Both ends are one species (an exchange, a conformer change): no edge to draw,
+                        # so its TS goes in as well, as a structure of its own.
+                        ts = _import_picks(job, group, entry, [entry["ts_index"]], connect=False)
+                        out["added"] += ts["added"]
+                        out["reused"] += ts["reused"]
+                else:
+                    out = _import_picks(job, group, entry, [0], connect=False)
+                outs.append((entry, out))
+            return outs
 
-        out = await run_in_threadpool(run)
+        total = {"added": [], "reused": [], "edge": None, "edges": [], "step_jobs": []}
+        for entry, out in await run_in_threadpool(run):
+            _own_step_job(job, entry, out)
+            total["added"] += out["added"]
+            total["reused"] += out["reused"]
+            if out["edge"] is not None and out["edge"]["id"] not in {e["id"] for e in total["edges"]}:
+                total["edges"].append(out["edge"])
+            if out.get("step_job"):
+                total["step_jobs"].append(out["step_job"])
+        # A structure two steps share (their reactant) is listed once.
+        total["added"] = list({r["id"]: r for r in total["added"]}.values())
+        total["reused"] = list({r["id"]: r for r in total["reused"]}.values())
+        if len(total["edges"]) == 1:
+            total["edge"] = total["edges"][0]
         publish_ws()
-        return out
+        return total
 
     # ------------------------------------------------------- bulk / export
     @app.post("/api/kinetics")
@@ -2812,7 +2897,8 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
         from mepd.web.compose import species_structures
 
         limits = demo.sandbox_limits() if demo is not None else None
-        max_atoms = min(120, demo.atom_limit() * 3) if demo is not None and demo.atom_limit() is not None else 120
+        cap = sandbox.MAX_ATOMS
+        max_atoms = min(cap, demo.atom_limit() * 3) if demo is not None and demo.atom_limit() is not None else cap
         if body.structure:
             from mepd.web.workspace import new_id
 
@@ -2823,7 +2909,7 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
             try:
                 box = sandbox.start_from(new_id("sb_"), W().load_structure(body.structure), temperature=body.temperature,
                                          radius=body.radius, names=rec["name"], owner=str(W().root),
-                                         sources=[body.structure], limits=limits)
+                                         sources=[body.structure], limits=limits, method=body.method)
             except (ValueError, RuntimeError) as exc:
                 raise WorkspaceError(str(exc)) from None
             return box.describe()
@@ -2840,10 +2926,28 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
             from mepd.web.workspace import new_id
 
             box = sandbox.start(new_id("sb_"), mols, temperature=body.temperature, radius=body.radius, names=names,
-                                owner=str(W().root), sources=ids, limits=limits)
+                                owner=str(W().root), sources=ids, limits=limits, multiplicity=body.multiplicity,
+                                method=body.method)
         except (ValueError, RuntimeError) as exc:
             raise WorkspaceError(str(exc)) from None
         return box.describe()
+
+    @app.get("/api/nanoreactor/reactions")
+    def nanoreactor_reactions():
+        """Every Nanoreactor run of the session and their reactions as one list (mepd.web.reactor_list): each
+        reaction once, with how often each run saw it, whether it was refined, and its session reaction."""
+        from mepd.web import reactor_list
+
+        return reactor_list.collect(W(), J().list())
+
+    @app.get("/api/sandbox-methods")
+    def sandbox_methods():
+        """What the interactive reactor runs at which size here (the setup page's speed note)."""
+        from mepd.web import sandbox
+
+        return {"gpu": sandbox.has_gpu() and sandbox.uma_model() is not None, "uma_model": sandbox.uma_model(),
+                "uma_from_atoms": sandbox.UMA_FROM_ATOMS,
+                "thread_steps": [list(x) for x in sandbox.THREAD_STEPS], "max_atoms": sandbox.MAX_ATOMS}
 
     @app.get("/api/sandboxes")
     def sandboxes_running():

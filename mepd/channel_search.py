@@ -83,6 +83,8 @@ def _expand_pairs_by_mechanism(
     workers: int = 1,
     output: Optional[Path] = None,
     mirrors: frozenset = frozenset(),
+    only_keys: Optional[dict] = None,
+    n_start: Optional[int] = None,
 ) -> tuple[list, list[tuple[int, int]], dict]:
     """--atom-mapping for conformer pairs: turn every (reactant, product)
     conformer pair into one path search PER MECHANISM.
@@ -106,6 +108,11 @@ def _expand_pairs_by_mechanism(
     `structures` (the conformer pools on disk stay as sampled), and the
     table of what each path search is -- reactant/product conformer,
     mechanism, score -- goes to <output>/pair_mechanisms.json.
+
+    `only_keys` ({(i, j): {mechanism key, ...}}, --search-pairs): map each listed pair for these mechanisms
+    only and keep exactly those rows; a listed mechanism the pair's mapping does not give is an error, not
+    skipped. `n_start` (the number of reactant conformers) adds each row's product conformer
+    (`end_conformer`, its index in the product pool) to the table.
 
     Returns `(structures, candidates, summary)`; a no-op when `atom_mapping`
     is off."""
@@ -142,7 +149,8 @@ def _expand_pairs_by_mechanism(
 
     rows = []  # one per (pair, mechanism)
     n_failed = 0
-    for (i, j), choices, error in _fork_map(_one, list(candidates), workers):
+    first_map = (lambda pair: _one(pair, first, only_keys.get(tuple(pair)))) if only_keys else _one
+    for (i, j), choices, error in _fork_map(first_map, list(candidates), workers):
         if not choices:
             if error:
                 _warn(f"  pair ({i}, {j}): mechanism enumeration failed ({error}); keeping it as is.")
@@ -154,6 +162,16 @@ def _expand_pairs_by_mechanism(
             rows.append({"i": i, "j": j, "key": key, "score": score, "n_variants": n_variants,
                          "structure": None if is_identity else end_structure, "order": order[0] if order else 0})
 
+    if only_keys:
+        got = {(r["i"], r["j"], r["key"]) for r in rows}
+        missing = [(i, j, k) for (i, j), ks in only_keys.items() for k in sorted(ks) if (i, j, k) not in got]
+        if missing:
+            off = n_start or 0
+            raise ChannelSearchError(
+                "--search-pairs: these pairs' mapping did not give the mechanism listed for them: "
+                + "; ".join(f"start {i}, end {j - off}: {k}" for i, j, k in missing))
+        rows = [r for r in rows if r["key"] in only_keys.get((r["i"], r["j"]), ())]
+        pairs_per_mechanism = 0
     if getattr(run_inputs.atom_mapping_inputs, "explore_molecule", None):
         # With a molecule asked for (--explore-molecule): the mechanisms in the order they were ranked
         # (SLAPMapper's own, then the explored ones: fewest bond changes, a proton passed between heteroatoms
@@ -165,7 +183,7 @@ def _expand_pairs_by_mechanism(
         keys = sorted(first, key=lambda k: (first[k], k))
     else:
         keys = sorted({r["key"] for r in rows})
-    if filtered:
+    if filtered and not only_keys:       # listed pairs are searched as listed, not filtered again
         rows = _gi_near_lowest_rmsd(rows, keys, _one, workers, rmsd_window(run_inputs),
                                     max(1, pairs_per_mechanism), near_lowest)
     if pairs_per_mechanism > 0:
@@ -258,9 +276,19 @@ def _expand_pairs_by_mechanism(
     if output is not None:
         import json
 
+        def wrong_face(r):
+            # what --pairs-per-mechanism ranks last (_wrong_face), so a caller ranking this table can do the same
+            if r["score"] is None:
+                return None
+            try:
+                return bool(_wrong_face(structures[r["i"]].structure, r["structure"] or structures[r["j"]].structure))
+            except Exception:
+                return None
+
         table = [
             {"pair": f"pair_{r['i']}_{r['pair_j']}", "start_conformer": r["i"],
-             "end_structure": r["j"], "mechanism": r["key"], "score": r["score"],
+             "end_structure": r["j"], **({"end_conformer": r["j"] - n_start} if n_start is not None else {}),
+             "mechanism": r["key"], "score": r["score"], "wrong_face": wrong_face(r),
              "n_symmetry_variants": r["n_variants"], **({"endpoint_rmsd": r["rmsd"]} if "rmsd" in r else {})}
             for r in rows
         ]
@@ -1204,6 +1232,12 @@ class ChannelsOptions:
     workers: int = 0
     search_budget: float = 0.0
     max_path_searches: int = 0
+    # --search-pairs: a JSON list of {"start": i, "end": j, "mechanism": key} to search exactly (see read_search_pairs)
+    search_pairs: Optional[Path] = None
+    # --keep-conformers: {"start": [i, ...], "end": [j, ...]}, final-pool indices kept after the mirror merge
+    keep_conformers: Optional[Path] = None
+    # --pools-only: stop once both final pools are written (conformers/), before pairing
+    pools_only: bool = False
     direct_only: Optional[bool] = None
     validate_minima_with_hessian: bool = True
     hessian_minimum_frequency_cutoff: float = -20.0
@@ -1212,6 +1246,18 @@ class ChannelsOptions:
     # (mepd.qmmm_conformers) at this temperature (K), for this long (ps).
     qmmm_temperature: float = 400.0
     qmmm_md_ps: float = 1.0
+    # --method minmax (mepd.minmax): explored mechanisms per pair of minima, in place of explore_mechanisms.
+    minmax_explore: int = 5
+    # --method minmax: search the given start/end as they are at the root (no sampling or built-pair choice
+    # there; split pieces still choose): re-searching one MINMAX decision with another of its built pairs.
+    minmax_root_as_given: bool = False
+    # --method minmax: rounds after the search (mepd.minmax_rounds): complete pairs of species found that could
+    # make a lower route (`minmax_completion`: linear = each with the reactant and the product, all-to-all = any
+    # two), else re-choose a decision above its highest step; stop early once no pair is left and
+    # `minmax_patience` re-choices in a row found nothing lower.
+    minmax_rounds: int = 0
+    minmax_patience: int = 2
+    minmax_completion: str = "linear"
 
     @property
     def sampled_sides(self) -> tuple[str, ...]:
@@ -1220,8 +1266,23 @@ class ChannelsOptions:
 
     def validate(self) -> None:
         """Raise InputsError (saying what to change) for settings that cannot work."""
-        if self.method != "conformers":
-            raise InputsError(f"Unknown --method '{self.method}'. Known: 'conformers'.")
+        if self.method not in ("conformers", "minmax"):
+            raise InputsError(f"Unknown --method '{self.method}'. Known: 'conformers', 'minmax'.")
+        if self.method == "minmax":
+            if not self.atom_mapping:
+                raise InputsError("--method minmax builds a partner per atom-mapping mechanism: it needs "
+                                  "--atom-mapping.")
+            if self.minmax_explore < 0:
+                raise InputsError("--minmax-explore must be 0 or more.")
+            if self.built_pairs is not None or self.search_built:
+                raise InputsError("--built-pairs/--search-built are not used by --method minmax.")
+        elif self.minmax_root_as_given or self.minmax_rounds or self.minmax_completion != "linear":
+            raise InputsError("--minmax-root-as-given, --minmax-rounds and --minmax-completion are for --method "
+                              "minmax.")
+        if self.minmax_completion not in ("linear", "all-to-all"):
+            raise InputsError("--minmax-completion is linear or all-to-all.")
+        if self.minmax_rounds < 0 or self.minmax_patience < 1:
+            raise InputsError("--minmax-rounds must be 0 or more, --minmax-patience 1 or more.")
         if self.backend not in ("rdkit", "crest"):
             raise InputsError(f"Unknown --backend '{self.backend}'. Known: 'rdkit', 'crest'.")
         if self.n_conformers < 0:
@@ -1272,8 +1333,70 @@ class ChannelsOptions:
             raise InputsError("--search-budget must be >= 0.")
         if self.max_path_searches < 0:
             raise InputsError("--max-path-searches must be >= 0.")
+        if self.keep_conformers is not None:
+            read_keep_conformers(self.keep_conformers)
+            if self.pair_from != "both":
+                raise InputsError("--keep-conformers is for --pair-from both (sampled pools).")
+        if self.search_pairs is not None:
+            read_search_pairs(self.search_pairs)       # refuses an empty, malformed or repeated list
+            if not self.atom_mapping or self.pair_from != "both" or self.method != "conformers":
+                raise InputsError("--search-pairs needs --atom-mapping, --pair-from both and --method conformers.")
         if self.qmmm_temperature <= 0 or self.qmmm_md_ps <= 0:
             raise InputsError("--qmmm-temperature and --qmmm-md-ps must be positive.")
+
+
+def read_search_pairs(path) -> list[tuple[int, int, str]]:
+    """--search-pairs: [(start, end, mechanism), ...] from a JSON list of {"start": i, "end": j, "mechanism":
+    key}. `start` is a reactant conformer's index in the reactant pool (pair_mechanisms.json's
+    `start_conformer`), `end` a product conformer's index in the product pool (its `end_conformer`; NOT the
+    second number of its `pair` label, nor its `end_structure`), `mechanism` that table's mechanism key.
+    InputsError on an unreadable file, an empty list, a malformed entry or a repeated one."""
+    import json
+
+    try:
+        raw = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as exc:
+        raise InputsError(f"--search-pairs: cannot read {path}: {exc}") from None
+    if not isinstance(raw, list) or not raw:
+        raise InputsError("--search-pairs: the file must hold a non-empty JSON list of {start, end, mechanism}.")
+    out, seen = [], set()
+    for k, e in enumerate(raw):
+        try:
+            entry = (int(e["start"]), int(e["end"]), str(e["mechanism"]))
+        except (KeyError, TypeError, ValueError):
+            raise InputsError(f"--search-pairs: entry {k} is not {{start, end, mechanism}}: {e!r}") from None
+        if entry[0] < 0 or entry[1] < 0 or not entry[2].strip():
+            raise InputsError(f"--search-pairs: entry {k} has a negative index or no mechanism: {e!r}")
+        if entry in seen:
+            raise InputsError(f"--search-pairs: entry {k} repeats an earlier one: {e!r}")
+        seen.add(entry)
+        out.append(entry)
+    return out
+
+
+def read_keep_conformers(path) -> dict[str, list[int]]:
+    """--keep-conformers: {"start": [i, ...], "end": [j, ...]}, the conformers of each final pool (after the
+    mirror-image merge, numbered as conformers/<side>.xyz of a run with the same pools) to keep; a side left out
+    is kept whole. InputsError on an unreadable file, an unknown side, an empty side, or a negative or repeated
+    index (one outside the pool stops the run once the pool is known)."""
+    import json
+
+    try:
+        raw = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as exc:
+        raise InputsError(f"--keep-conformers: cannot read {path}: {exc}") from None
+    if not isinstance(raw, dict) or not raw or set(raw) - {"start", "end"}:
+        raise InputsError('--keep-conformers: the file must hold {"start": [...], "end": [...]} (either or both).')
+    out = {}
+    for side, idx in raw.items():
+        try:
+            idx = [int(i) for i in idx]
+        except (TypeError, ValueError):
+            raise InputsError(f"--keep-conformers: {side} is not a list of indices: {idx!r}") from None
+        if not idx or min(idx) < 0 or len(set(idx)) != len(idx):
+            raise InputsError(f"--keep-conformers: {side} must list at least one index, none negative or repeated.")
+        out[side] = sorted(idx)
+    return out
 
 
 def apply_options(run_inputs: RunInputs, options: ChannelsOptions) -> None:
@@ -1418,7 +1541,7 @@ def run_channels(
     # can otherwise dominate the energy delta the veto decision is based on.
     # With an endpoint built from the other (--pair-from), the mapping is
     # chosen per conformer by the built pairs (_built_pairs_by_mechanism).
-    if region is None and not (atom_mapping and pair_from != "both"):
+    if region is None and method != "minmax" and not (atom_mapping and pair_from != "both"):
         realigned_end_structure = _check_endpoint_atom_mapping(
             start_node.structure, end_node.structure, atom_mapping, run_inputs,
             debug_dump=debug_dump, output=output,
@@ -1454,6 +1577,17 @@ def run_channels(
     def _write_stats() -> None:
         stats["total_seconds"] = round(time.perf_counter() - run_started, 3)
         (output / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
+
+    if method == "minmax":
+        # One search per elementary step, on the best-scoring built pair (mepd.minmax).
+        if region is not None:
+            raise InputsError("--method minmax builds molecules; it does not run on QM/MM systems.")
+        from mepd.minmax import run_minmax
+
+        run_inputs.atom_mapping_inputs.metric = "snap-gi-xtb"      # pairs ranked by their GI + xtb peak
+        run_inputs.atom_mapping_inputs.explore_mechanisms = max(0, int(options.minmax_explore))
+        return run_minmax(start_node, end_node, run_inputs, options, output, conformer_inputs, stats,
+                          _write_stats)
 
     # Saved final pools of an earlier run (same sampler settings and level of
     # theory; the caller decides): used as is, not re-sampled or re-minimized.
@@ -1604,6 +1738,40 @@ def run_channels(
     for label in pools:
         stats["conformers"][label]["n_mirror_images_merged"] = n_mirrors if label == mirror_side else 0
         stats["conformers"][label]["n_final"] = len(pools[label])
+    # A rerun into this folder must number its pairs as the earlier run did: finished pairs are found (and their
+    # TSs reloaded) by their pair_i_j folders, so another choice of conformers would attach them to other pairs.
+    keep = read_keep_conformers(options.keep_conformers) if options.keep_conformers is not None else None
+    try:
+        before = json.loads((output / "keep_conformers.json").read_text())
+    except (OSError, ValueError):
+        before = None
+    if before != keep and ((output / "pair_mechanisms.json").exists() or (output / "pairs").is_dir()):
+        raise InputsError(f"--keep-conformers: {output} holds a run that kept {before or 'every conformer'}; this run "
+                          f"keeps {keep or 'every conformer'}, so the same pair folders would name other pairs. "
+                          "Use another --output.")
+    floor_before_keep = None
+    if keep is not None:
+        # The caller's choice among the final pools, numbered as a run with these pools numbers them (the merge
+        # above came out as theirs did): kept after it, so the merge never sees a pool it did not make. Barriers
+        # stay measured from the lowest reactant conformer, kept or not (barrier floor rule).
+        es = []
+        for node in pools["start"]:
+            try:
+                es.append(float(node.energy))
+            except Exception:
+                pass
+        if es:
+            floor_before_keep = min(es)
+            stats["conformers"]["start"]["lowest_energy_before_keep"] = floor_before_keep
+        for label, idx in keep.items():
+            if idx[-1] >= len(pools[label]):
+                raise InputsError(f"--keep-conformers: {label} index {idx[-1]} is outside its pool of {len(pools[label])}.")
+            pools[label] = [pools[label][i] for i in idx]
+            stats["conformers"][label]["n_kept_by_choice"] = len(idx)
+            stats["conformers"][label]["n_final"] = len(idx)
+        (output / "keep_conformers.json").write_text(json.dumps(keep, indent=2) + "\n")
+        _log("--keep-conformers: " + ", ".join(f"{len(i)} {'reactant' if k == 'start' else 'product'} conformer(s)"
+                                               for k, i in keep.items()) + " kept.")
     built_chosen = None   # --pair-from with --atom-mapping: which of the built pairs (all in the pools) to search
     if pair_from != "both":
         from mepd.discovery.network_expansion import build_partners
@@ -1708,6 +1876,12 @@ def run_channels(
     Chain.model_validate(
         {"nodes": end_confs, "parameters": ChainInputs()}
     ).write_to_disk(conformers_dir / "end.xyz")
+    if options.pools_only:
+        stats["stopped_after"] = "pools"       # not a finished search that found nothing
+        _write_stats()
+        _log(f"--pools-only: {len(start_confs)} x {len(end_confs)} conformers ({len(start_confs) * len(end_confs)} "
+             f"pair(s)); stopping before pairing.")
+        return {"start": start_confs, "end": end_confs, "pairs": []}
 
     structures = start_confs + end_confs
     n_start = len(start_confs)
@@ -1718,7 +1892,25 @@ def run_channels(
                                                                else range(n_start))]
     stats["n_pairs_possible"] = len(candidates)
 
-    if max_pairs and len(candidates) > max_pairs:
+    chosen_keys = None
+    if options.search_pairs is not None:
+        chosen = read_search_pairs(options.search_pairs)
+        out_of = [(i, j) for i, j, _ in chosen if i >= n_start or j >= len(end_confs)]
+        if out_of:
+            raise InputsError(f"--search-pairs: {len(out_of)} entr{'y' if len(out_of) == 1 else 'ies'} outside the pools "
+                              f"({n_start} reactant, {len(end_confs)} product conformers), e.g. start {out_of[0][0]}, "
+                              f"end {out_of[0][1]}.")
+        chosen_keys = {}
+        for i, j, key in chosen:
+            chosen_keys.setdefault((i, n_start + j), set()).add(key)
+        candidates = sorted(chosen_keys)
+        # the selection is part of the run: kept with it, so the output alone reproduces it
+        (output / "search_pairs.json").write_text(json.dumps(
+            [{"start": i, "end": j, "mechanism": key} for i, j, key in chosen], indent=2) + "\n")
+        stats["search_pairs"] = len(chosen)
+        _log(f"--search-pairs: {len(chosen)} (pair, mechanism) entries, {len(candidates)} conformer pair(s).")
+
+    if max_pairs and len(candidates) > max_pairs and chosen_keys is None:
         _log(
             f"Pairs: {n_start} reactant x {len(end_confs)} product conformers = {len(candidates)}; "
             f"keeping the first {max_pairs} (capping at --max-pairs={max_pairs})."
@@ -1750,6 +1942,7 @@ def run_channels(
     structures, candidates, mechanism_summary = _expand_pairs_by_mechanism(
         structures, candidates, atom_mapping and pair_from == "both", run_inputs,
         pairs_per_mechanism=pairs_per_mechanism, workers=workers, output=output, mirrors=mirrors,
+        only_keys=chosen_keys, n_start=n_start,
     )
     stats["pair_atom_mapping_seconds"] = round(time.perf_counter() - t0, 3)
     stats.update(mechanism_summary)
@@ -1849,6 +2042,8 @@ def run_channels(
                 run_inputs.engine.compute_energies([node])
                 e = node.energy
             energies.append(float(e))
+        if floor_before_keep is not None:      # --keep-conformers left the lowest out: still the floor
+            energies.append(floor_before_keep)
         run_inputs.path_min_inputs.network_floor_hartree = min(energies)
         stats["network_floor_hartree"] = min(energies)
     _run_msmep_pairs(

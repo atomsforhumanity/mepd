@@ -1322,6 +1322,22 @@ def _labels_for_chain(chain):
 _ENDPOINT_SMILES: dict = {}
 
 
+def _more_radicals_than_spin(smiles: str, structure) -> bool:
+    """True when a SMILES has more unpaired electrons than the structure's multiplicity allows: what whole-box
+    perception gives a box of ions when it cannot place the charges (a singlet [OH-]/[Na+] box came back as
+    "O[C]1[CH][CH]...[Na].[O][CH][O]")."""
+    try:
+        from rdkit import Chem
+
+        mol = Chem.MolFromSmiles(smiles)
+        if mol is None:
+            return False
+        unpaired = sum(a.GetNumRadicalElectrons() for a in mol.GetAtoms())
+        return unpaired > max(0, int(getattr(structure, "multiplicity", 1) or 1) - 1)
+    except Exception:
+        return False
+
+
 def _endpoint_smiles_for_chain(chain):
     if structure_to_smiles is None or len(chain.nodes) == 0:
         return "N/A", "N/A"
@@ -1365,12 +1381,34 @@ def _endpoint_smiles_for_chain(chain):
 
     def _node_smiles(node, natom) -> str:
         if natom < 100:
+            graph = getattr(node, "graph", None)
+            try:
+                pieces = [sorted(piece.nodes) for piece in graph.separate_graph_in_pieces()] if graph is not None else None
+            except Exception:
+                pieces = None
+
+            def by_fragment() -> str | None:
+                # Each molecule or ion with its own charge, the charges summing to the box's (a label only).
+                # Whole-box perception has one charge for all and, given separate ions ([OH-] beside [Na+]),
+                # fails, names a singlet box with radicals, or bonds a [Na-] to five atoms.
+                try:
+                    from mepd.structures import fragment_smiles
+
+                    return fragment_smiles(node.structure, pieces)
+                except Exception:
+                    return None
+
+            several = bool(pieces) and len(pieces) > 1
+            if several and (smiles := by_fragment()):
+                return smiles
             try:
                 smiles = str(structure_to_smiles(node.structure))
-                if smiles:
+                if smiles and not _more_radicals_than_spin(smiles, node.structure):
                     return smiles
             except Exception:
                 pass
+            if not several and (smiles := by_fragment()):
+                return smiles
         graph = getattr(node, "graph", None)
         if graph is not None:
             try:

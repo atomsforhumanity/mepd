@@ -236,7 +236,7 @@ function LivePanel({ job }) {
             <${EnergyPlot} xs=${p.plot.x} ys=${p.plot.y} compact />
           </button>`)}
         </div>`}
-      ${stats && html`<${StatsBlock} stats=${stats} />`}
+      ${stats && html`<${StatsBlock} stats=${stats} job=${job} />`}
       ${!paths.length && !stats && job.status === 'running' && job.op !== 'graph-enumeration' && html`<p class="muted small">${nano
         ? 'Once the reaction events are found, each species and each reaction\'s two ends are optimized here, one after another, as you watch. Every reaction then gets its own TS search, listed above as it starts.'
         : ['hessian-sample', 'hessian-global'].includes(job.op)
@@ -262,7 +262,17 @@ function RefiningNote({ job, onWatch }) {
     <a href="#" onClick=${(e) => { e.preventDefault(); onWatch(); }}>Watch them live →</a></p>`;
 }
 
-function StatsBlock({ stats }) {
+// What the TSs found do, in one line: how many make up routes to the product, how many lead elsewhere.
+function TsTally({ t }) {
+  if (!t.route && !t.offtarget) return null;
+  const parts = [t.direct ? `${t.direct} direct` : null, t.multistep ? `${t.multistep} in multi-step routes` : null].filter(Boolean);
+  return html`<p class="small muted ts-tally" title="Distinct transition states, by where their IRC leads. Off-target exits are saddles the searches found on the way that lead to other species: expected, not errors.">
+    <b>${t.route}</b> TS${t.route === 1 ? '' : 's'} on routes to the product${parts.length ? ` (${parts.join(', ')})` : ''}${' · '}<b>${t.offtarget}</b> lead${t.offtarget === 1 ? 's' : ''} elsewhere${t.unclassified ? ` · ${t.unclassified} TS search${t.unclassified === 1 ? '' : 'es'} not classified` : ''}${t.searches && t.searches >= t.route + t.offtarget ? ` · from ${t.searches} converged TS search${t.searches === 1 ? '' : 'es'}` : ''}</p>`;
+}
+
+function StatsBlock({ stats, job }) {
+  // stats.json is written after each stage: while the run goes on, its time is the last stage's, not the run's.
+  const live = job?.status === 'running' && jobElapsed(job) != null;
   const c = stats.conformers || {};
   const items = [
     ['Reactant conformers', c.start?.n_final],
@@ -270,7 +280,7 @@ function StatsBlock({ stats }) {
     ['Pairs', stats.n_pairs],
     ['Mechanisms', stats.n_mechanisms],
     ['Path searches', stats.n_path_searches],
-    ['Elapsed', stats.total_seconds ? fmtDuration(stats.total_seconds) : null],
+    ['Elapsed', live ? fmtDuration(jobElapsed(job)) : stats.total_seconds ? fmtDuration(stats.total_seconds) : null],
   ].filter(([, v]) => v != null);
   if (!items.length) return null;
   return html`<div class="stat-row wrap">
@@ -401,7 +411,7 @@ function BulkBar({ group, picked, inGraph, onSet, onAdd, busy }) {
             <button class="btn-link small" onClick=${() => onSet(byEnergy.slice(0, lowest).map((e) => e.id))}>Pick</button></div>`}
       </div>`}
       <button class="btn primary" disabled=${!n || busy} onClick=${onAdd}>
-        ${busy ? 'Adding…' : n ? `Add ${n} to Explore` : 'Tick structures to add'}</button>
+        ${busy ? 'Adding…' : n ? `Add ${n} to Explore` : 'Tick what to add'}</button>
     </div>`;
 }
 
@@ -429,6 +439,16 @@ function ResultPanel({ job }) {
   // result_rev: a follow-up (e.g. 'Check the bifurcation') added to this job's output.
   useEffect(() => { load(); }, [job.id, job.status, job.finished, job.result_rev]);
 
+  // Opened on one entry (#/calc/<job>?entry=<id>, e.g. a reaction's "Calculation ›"): show it, once.
+  const askedEntry = useStore((s) => s.view.entry || null);
+  const shownAsked = useRef(null);
+  useEffect(() => {
+    if (!askedEntry || shownAsked.current === askedEntry || !result) return;
+    if (result.groups.some((g) => g.entries.some((e) => e.id === askedEntry))) {
+      shownAsked.current = askedEntry;
+      setEntryId(askedEntry);
+    }
+  }, [askedEntry, result]);
   const entry = useMemo(() => result?.groups.flatMap((g) => g.entries).find((e) => e.id === entryId), [result, entryId]);
   // A network expansion's step: the molecules its path search ran on (its subsystem), not the whole box.
   const frameXyz = useMemo(() => entry?.frames.map((x) => (entry.subsystem ? subsetXyz(x.xyz, entry.subsystem.atoms) : x.xyz)), [entry]);
@@ -446,9 +466,12 @@ function ResultPanel({ job }) {
     return () => clearInterval(id);
   }, [playing, entry]);
 
-  // Entries already pulled into the Graph from this job (by structure origin).
-  const inGraphKey = useStore((s) => Object.values(s.workspace.structures)
-    .filter((r) => r.origin?.job === job.id).map((r) => r.origin.entry).sort().join('|'));
+  // Entries already pulled into the Graph from this job (by the origin of a
+  // structure, or of an edge: a step added as its ends + edge; a multi-step
+  // route's step edge belongs to a job of its own, `step_of` this one).
+  const inGraphKey = useStore((s) => [...Object.values(s.workspace.structures), ...Object.values(s.workspace.edges || {})]
+    .filter((r) => r.origin?.entry && (r.origin.job === job.id || r.origin.step_of === job.id))
+    .map((r) => r.origin.entry).sort().join('|'));
   const inGraph = useMemo(() => new Set(inGraphKey ? inGraphKey.split('|') : []), [inGraphKey]);
   const report = useStore((s) => reportId(job, s.workspace));
   const [picked, setPicked] = useState(() => new Set());
@@ -462,14 +485,16 @@ function ResultPanel({ job }) {
 
   const reportAdded = (out) => {
     const n = out.added.length, r = out.reused.length;
-    const msg = [n && `Added ${n} structure${n > 1 ? 's' : ''} to Explore`, r && `${r} already there`, out.edge && 'edge added']
+    const edges = out.edges ?? (out.edge ? [out.edge] : []);
+    const msg = [n && `Added ${n} structure${n > 1 ? 's' : ''} to Explore`, r && `${r} already there`,
+      edges.length && (edges.length > 1 ? `${edges.length} edges` : 'edge')]
       .filter(Boolean).join(', ') || 'Nothing to add';
     const ids = [...out.added, ...out.reused].map((x) => x.id);
     const show = () => {
-      if (out.edge) select({ edges: [out.edge.id] }); else select({ structures: ids });
+      select(edges.length ? { structures: ids, edges: edges.map((e) => e.id) } : { structures: ids });
       set({ view: { tab: 'graph', jobId: job.id } });
     };
-    toast(msg, 'ok', 7000, ids.length || out.edge ? { label: 'Show in Explore', run: show } : null);
+    toast(msg, 'ok', 7000, ids.length || edges.length ? { label: 'Show in Explore', run: show } : null);
   };
   const importEntry = async (frames, extra = {}) => {
     const out = await attempt(() => api.post(`/api/jobs/${job.id}/import-entry`, { entry: entry.id, frames, ...extra }));
@@ -514,6 +539,7 @@ function ResultPanel({ job }) {
         </div>
       </div>
       ${(result.barrier_warnings || []).map((w) => html`<p class="error-box small">⚠ ${w}</p>`)}
+      ${result.ts_tally && html`<${TsTally} t=${result.ts_tally} />`}
       <${PathsOverview} result=${result} current=${entryId} onPick=${setEntryId} />
       ${job.op === 'nanoreactor' && html`<${SpawnedSearches} job=${job} />`}
       ${result.nanoreactor && html`<${ReactionTable} job=${job} reactions=${result.nanoreactor.reactions} />`}
@@ -589,6 +615,7 @@ function ResultPanel({ job }) {
       <div class="result-more">
         ${['ts', 'tsopt', 'design-tsopt', 'channels'].includes(job.op) && html`<${ConditionsFollowUps} job=${job} />`}
         ${result.vri && html`<${VriFollowUps} job=${job} vri=${result.vri} />`}
+        ${result.minmax_rounds && html`<${MinmaxRounds} rows=${result.minmax_rounds} />`}
         ${job.op === 'channels' && html`<${ChannelsFollowUps} job=${job} built=${result.built_pairs} />`}
         ${job.op === 'nanoreactor' && html`<${NanoreactorFollowUps} job=${job} />`}
         ${job.op === 'ts' && html`<${TsFollowUps} job=${job} />`}
@@ -672,6 +699,27 @@ function VriFollowUps({ job, vri }) {
     </section>`;
 }
 
+// MINMAX rounds (mepd.minmax_rounds): one row per round, what it searched and the best route's highest TS after.
+function MinmaxRounds({ rows }) {
+  const kcal = (x) => (x == null ? '–' : x.toFixed(1));
+  const what = (r) => r.move === 'pair' ? `${r.species} → ${r.to}${r.via ? ` (${r.via})` : ''}`
+    : r.move === 'lead' ? `from ${r.species} to the product${r.via ? ` (${r.via})` : ''}`
+    : r.move === 're-choose' ? `${r.alternative} at ${r.decision}${r.score_above_chosen_kcal != null ? ` (scored ${r.score_above_chosen_kcal >= 0 ? '+' : ''}${r.score_above_chosen_kcal.toFixed(1)})` : ''}`
+    : r.move === 'MINMAX' ? 'the MINMAX search' : (r.move || '');
+  return html`
+    <section class="minmax-rounds">
+      <h3 class="section-title">MINMAX rounds</h3>
+      <table class="small">
+        <thead><tr><th>Round</th><th>Searched</th><th title="The lowest TS that round found (kcal/mol)">Lowest new TS</th><th title="The best route's highest TS after the round (kcal/mol)">Best route</th></tr></thead>
+        <tbody>${rows.map((r) => html`<tr class=${r.improved ? 'improved' : ''}>
+          <td>${r.round}</td>
+          <td title=${r.mechanism || (r.bound_kcal != null ? `Never searched as a pair; a route through it could peak at ${r.bound_kcal.toFixed(1)} kcal/mol` : '')}>${r.move === 'pair' ? 'Pair ' : r.move === 'lead' ? 'Lead ' : r.move === 're-choose' ? 'Re-choice ' : ''}${what(r)}${r.outcome ? ` · ${r.outcome}` : ''}</td>
+          <td>${kcal(r.lowest_new_ts_kcal)}</td>
+          <td>${kcal(r.best_after_kcal)}${r.improved ? ' ↓' : ''}</td></tr>`)}</tbody>
+      </table>
+    </section>`;
+}
+
 // A finished channels run: search more conformer pairs per mechanism, reusing
 // everything it computed (the follow-up reruns it in its own folder). With
 // built endpoints (`built`: result.built_pairs), the next built pairs down
@@ -684,6 +732,18 @@ function ChannelsFollowUps({ job, built = null }) {
     .sort((a, b) => b.created - a.created), [runsKey]);
   const op = operations.find((o) => o.key === 'channels-more' && o.available);
   if (!op || job.status !== 'done' || job.op !== 'channels') return null;
+  if (job.params?.search === 'minmax') {
+    const only = new Set(['path_searches', 'workers']);
+    const props = Object.fromEntries(Object.entries(op.schema.properties).filter(([k]) => only.has(k)));
+    props.path_searches = { ...props.path_searches, title: 'Rounds', description: 'How many more MINMAX rounds (each one more search).' };
+    return html`
+      <section class="followups">
+        <h3 class="section-title">Next steps</h3>
+        <${FollowUpCard} op=${{ ...op, schema: { ...op.schema, properties: props }, summary: 'More rounds: MINMAX again from any species reached below the best route, else from the next pair down a ranked choice above its highest step.' }}
+          job=${job} runs=${runs.filter((r) => r.op === op.key)} initial=${{ path_searches: 3 }}
+          note="A lower route found by a round joins this page as one more channel." />
+      </section>`;
+  }
   if (built) {
     const total = built.entries.length;
     const n = built.entries.filter((e) => e.searched).length;
