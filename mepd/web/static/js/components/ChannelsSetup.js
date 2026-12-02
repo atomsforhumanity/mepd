@@ -319,11 +319,11 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, focus,
         P = [0, 0.5, 1].map((t) => at(t, t === 0.5 ? 5 : 0));
       }
       pts.push({ ci, P });
-      const running = c.state === 'running', faint = !c.xs;
-      v.addCurve({ points: P, smooth: 8, radius: c.on ? 0.42 : running ? 0.28 : faint ? 0.1 : 0.2, color: c.color,
-        opacity: faint ? 0.3 : c.on || running ? 1 : 0.75, fromArrow: false, toArrow: false });
+      const running = c.state === 'running', faint = !c.xs, quiet = !c.on && !running;
+      v.addCurve({ points: P, smooth: 8, radius: c.on ? 0.42 : running ? 0.28 : faint ? 0.1 : 0.14, color: c.color,
+        opacity: faint ? 0.3 : quiet ? 0.45 : 1, fromArrow: false, toArrow: false });
       if (c.xs && (running || c.on)) P.slice(1, -1).forEach((q) => v.addSphere({ center: q, radius: c.on ? 0.45 : 0.34, color: c.color }));
-      if (top > 0) v.addSphere({ center: P[top], radius: c.on ? 0.85 : 0.55, color: c.color });
+      if (top > 0) v.addSphere({ center: P[top], radius: c.on ? 0.85 : quiet ? 0.4 : 0.55, color: c.color, opacity: quiet ? 0.6 : 1 });
       if (top > 0 && c.on) {
         v.addLabel(`+${c.ys[top].toFixed(1)}`, { position: { ...P[top], y: P[top].y + 1.6 }, fontSize: 12, fontColor: c.color,
           backgroundColor: css('--panel', '#ffffff'), backgroundOpacity: 0.85, alignment: 'bottomCenter' });
@@ -964,10 +964,23 @@ export function ChannelsSetup() {
     const nDone = chains.filter((c) => ['done', 'failed', 'none', 'stopped'].includes(c.state)).length;
     const total = chains.length || RUN?.pairs?.length || recC?.params?.search_pairs?.length || 0;
     const finished = recC && !runningC;
-    // the TSs the run kept, each once, lowest first
+    // what the run kept, in short: each channel; the best few routes through intermediates (a route as high as its
+    // highest step); the off-target exits as one line. The rest is on the results page.
     const keptTs = new Map();
     chains.forEach((c) => c.outcomes.forEach((o) => { const x = keptTs.get(o.title) || { ...o, n: 0 }; x.n += 1; keptTs.set(o.title, x); }));
-    const found = [...keptTs.values()].sort((a, b) => (a.kind !== 'channel') - (b.kind !== 'channel') || (a.barrier_kcal ?? 1e9) - (b.barrier_kcal ?? 1e9));
+    const all = [...keptTs.values()];
+    const byB = (a, b) => (a.barrier_kcal ?? 1e9) - (b.barrier_kcal ?? 1e9);
+    const channelsFound = all.filter((o) => o.kind === 'channel').sort(byB);
+    const routes = new Map();
+    all.filter((o) => o.kind === 'alternate').forEach((o) => {
+      const name = o.title.split(' · ')[0], r = routes.get(name) || { title: name, steps: 0, barrier_kcal: null };
+      r.steps += 1;
+      if (o.barrier_kcal != null && (r.barrier_kcal == null || o.barrier_kcal > r.barrier_kcal)) r.barrier_kcal = o.barrier_kcal;
+      routes.set(name, r);
+    });
+    const routesFound = [...routes.values()].sort(byB);
+    const exits = all.filter((o) => o.kind === 'offtarget').sort(byB);
+    const found = all;
     const ms = [...new Set(chains.map((c) => c.m))].sort((a, b) => a - b);
     panel = html`
       <h2>${runningC ? `Searching ${total} path${total === 1 ? '' : 's'}` : `${total} path search${total === 1 ? '' : 'es'}`}${help('paths', 'How paths are searched')}</h2>
@@ -977,9 +990,14 @@ export function ChannelsSetup() {
       ${recC?.status === 'failed' && html`<p class="chg-warn">The run failed; <a href="#" onClick=${(e) => { e.preventDefault(); openJob(jobC, 'log'); }}>its log</a> says why.</p>`}
       ${recC?.status === 'cancelled' && html`<p class="chg-warn">The run was cancelled.</p>`}
       ${!recC && html`<p class="chg-warn">That run is not in this session.</p>`}
-      ${finished && RUN?.classified && found.length > 0 && html`<div class="chg-found">${found.map((o) => html`<p><span class=${`chg-kind ${o.kind}`}>${o.title}</span>
-        <b>${o.barrier_kcal != null ? `${o.barrier_kcal.toFixed(1)} kcal/mol` : ''}</b><span class="muted"> · from ${o.n} search${o.n > 1 ? 'es' : ''}</span></p>`)}
-        <p class="chg-note">Barriers from the lowest reactant structure the run found; each TS checked by an IRC.</p></div>`}
+      ${finished && RUN?.classified && found.length > 0 && html`<div class="chg-found">
+        ${channelsFound.map((o) => html`<p><span class="chg-kind channel">${o.title}</span>
+          <b>${o.barrier_kcal != null ? `${o.barrier_kcal.toFixed(1)} kcal/mol` : ''}</b><span class="muted"> · from ${o.n} search${o.n > 1 ? 'es' : ''}</span></p>`)}
+        ${routesFound.slice(0, 3).map((r) => html`<p><span class="chg-kind alternate">${r.title}</span>
+          <b>${r.barrier_kcal != null ? `${r.barrier_kcal.toFixed(1)} kcal/mol` : ''}</b><span class="muted"> · ${r.steps} step${r.steps > 1 ? 's' : ''} through intermediates, its highest</span></p>`)}
+        ${routesFound.length > 3 && html`<p class="muted small">${routesFound.length - 3} more route${routesFound.length - 3 > 1 ? 's' : ''} through intermediates</p>`}
+        ${exits.length > 0 && html`<p><span class="chg-kind offtarget">Off-target exits</span><span class="muted">${exits.length}, the lowest ${exits[0].barrier_kcal != null ? `${exits[0].barrier_kcal.toFixed(1)} kcal/mol` : ''}: steps to other species</span></p>`}
+        <p class="chg-note">Barriers from the lowest reactant structure the run found; each TS checked by an IRC. Every one is on the results page.</p></div>`}
       ${finished && recC?.status === 'done' && RUN && !RUN.classified && html`<p class="chg-warn">No TS was kept: none had an IRC that reached two minima.</p>`}
       <div class="chg-cards">${ms.map((m) => html`<div class="chg-group">
         <div class="chg-group-head"><span class="chg-dot" style=${`background:${color(m)}`}></span>${mechanisms[m] && html`<img class="chg-mech-mini" src=${mechSrc(m, 120, 70)} alt="" title=${mechanisms[m].key} />`}</div>

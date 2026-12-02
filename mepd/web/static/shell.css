@@ -331,6 +331,7 @@
 .chg-kind { font: 600 12px var(--font-ui); padding: 1px 6px; border-radius: 4px; background: var(--chip, #eef1f5); color: var(--heading); }
 .chg-kind.channel { background: color-mix(in srgb, #2f8f55 16%, transparent); color: #24683f; }
 .chg-kind.offtarget { background: color-mix(in srgb, #9a958a 22%, transparent); }
+.chg-kind.alternate { background: color-mix(in srgb, #3868b8 14%, transparent); }
 .chg-cont { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 8px 10px; text-align: left; cursor: pointer;
   border: 1px solid var(--border); border-radius: 4px; background: var(--panel); color: inherit; font: inherit; }
 .chg-cont:hover { border-color: var(--accent); }
