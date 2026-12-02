@@ -2390,8 +2390,8 @@ requires-dist = [
     { name = "qcdata", specifier = ">=0.19.0" },
     { name = "qcdata", extras = ["view"], marker = "extra == 'viz'", specifier = ">=0.19.0" },
     { name = "qcinf", specifier = ">=0.4.1" },
-    { name = "qcopt", marker = "python_full_version >= '3.11' and extra == 'ase'", path = "deploy/wheels/qcopt-0.2.0+irc2-py3-none-any.whl" },
-    { name = "qcopt", marker = "python_full_version >= '3.11' and extra == 'gxtb'", path = "deploy/wheels/qcopt-0.2.0+irc2-py3-none-any.whl" },
+    { name = "qcopt", marker = "python_full_version >= '3.11' and extra == 'ase'", path = "deploy/wheels/qcopt-0.2.0+irc1-py3-none-any.whl" },
+    { name = "qcopt", marker = "python_full_version >= '3.11' and extra == 'gxtb'", path = "deploy/wheels/qcopt-0.2.0+irc1-py3-none-any.whl" },
     { name = "qcref", specifier = ">=0.3.0" },
     { name = "rdchiral", marker = "extra == 'retro'", specifier = ">=1.1" },
     { name = "rdkit", specifier = ">=2025.3.6" },
@@ -4466,8 +4466,8 @@ wheels = [
 
 [[package]]
 name = "qcopt"
-version = "0.2.0+irc2"
-source = { path = "deploy/wheels/qcopt-0.2.0+irc2-py3-none-any.whl" }
+version = "0.2.0+irc1"
+source = { path = "deploy/wheels/qcopt-0.2.0+irc1-py3-none-any.whl" }
 dependencies = [
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
@@ -4476,7 +4476,7 @@ dependencies = [
     { name = "qcref", version = "0.5.1", source = { registry = "https://pypi.org/simple" } },
 ]
 wheels = [
-    { filename = "qcopt-0.2.0+irc2-py3-none-any.whl", hash = "sha256:7cb29025b512e3ee5405fed60cdda32eac84d1f866ddb6a45c56d2a2014958cd" },
+    { filename = "qcopt-0.2.0+irc1-py3-none-any.whl", hash = "sha256:9d97ae6aae7a5aed79c89a8c401a5560ea5c2878c012384bdf6596a6ffbb4f35" },
 ]
 
 [package.metadata]
