@@ -19,10 +19,12 @@
 import { html, useEffect, useMemo, useRef, useState } from '../lib.js';
 import { api, attempt } from '../api.js';
 import { guideView, openJob, prefs, set, state, update, useStore } from '../store.js';
-import { depictUrl } from '../util.js';
+import { depictUrl, fmtKcal } from '../util.js';
 import { ProfilePicker, defaultProfile } from './Actions.js';
 import { Field, rememberedValues, requirementMet } from './ParamForm.js';
 import { spinName, usePreview } from './ReactorSetup.js';
+import { chainOf } from './PathsOverview.js';
+import { TsTally } from './JobView.js';
 
 const EXAMPLE = 'C=CCOC=C>>C=CCCC=O';
 const HARTREE_KCAL = 627.5094740631;
@@ -113,6 +115,46 @@ function useRunView(jobId) {
   }, [jobId, status]);
   return v && v.id === jobId ? v : null;
 }
+// A finished run's result (the Results tab's own), fetched once it is done.
+function useRunResult(jobId, done, rev) {
+  const [r, setR] = useState(null);
+  useEffect(() => {
+    if (!jobId || !done) return undefined;
+    let alive = true;
+    api.get(`/api/jobs/${encodeURIComponent(jobId)}/result`).then((d) => { if (alive) setR({ ...d, _id: jobId }); }).catch(() => {});
+    return () => { alive = false; };
+  }, [jobId, done, rev]);
+  return r && r._id === jobId ? r : null;
+}
+// Its routes to the product, as the Results tab has them: each direct channel (one step) and each verified route
+// through intermediates (result.routes), its steps by chainOf (PathsOverview: the levels between steps, the
+// intermediates' names), as high as its highest TS; lowest first. Energies in kcal/mol from the run's floor.
+const ROUTE_HUES = ['#2f6fdb', '#e0662f', '#1f9e74', '#8a55c9', '#c8417a', '#7a8b2b', '#2b97b8', '#b8862b'];
+const sgn = (x) => (x == null ? '–' : `${x > 0.05 ? '+' : ''}${x.toFixed(1)}`.replace('-', '−'));
+function routesOf(result) {
+  if (!result) return [];
+  const groups = (result.groups || []).filter(Boolean);
+  const entries = new Map(groups.flatMap((g) => g.entries || []).map((e) => [e.id, e]));
+  const tsOf = (id) => { const e = entries.get(id); return e && e.ts_index != null ? e.frames?.[e.ts_index]?.xyz || null : null; };
+  const out = [];
+  for (const g of groups.filter((x) => x.kind === 'channel')) {
+    for (const e of g.entries || []) {
+      const fr = e.frames || [];
+      if (e.ts_index == null || fr.length < 2) continue;
+      out.push({ key: e.id, label: e.label, kind: 'channel', steps: [{ id: e.id, label: e.label, from: 'start', to: 'end',
+        from_kcal: fr[0].energy_kcal, ts_kcal: fr[e.ts_index].energy_kcal, to_kcal: fr[fr.length - 1].energy_kcal, barrier_kcal: e.barrier_kcal }] });
+    }
+  }
+  for (const r of result.routes || []) {
+    if (r.verified !== false && (r.steps || []).length > 1) out.push({ key: r.label, label: r.label, kind: 'route', steps: r.steps });
+  }
+  return out.map((r) => {
+    const { chain, mids } = chainOf(r);
+    const tops = chain.map((x) => x.ts_kcal).filter((v) => v != null);
+    return { ...r, chain, mids, top: tops.length ? Math.max(...tops) : null, end: chain[chain.length - 1].hi, ts: chain.map((x) => tsOf(x.id)) };
+  }).sort((a, b) => (a.top ?? 1e9) - (b.top ?? 1e9)).map((r, i) => ({ ...r, n: i + 1, color: ROUTE_HUES[i % ROUTE_HUES.length] }));
+}
+
 const fmtTime = (s) => (s == null ? '' : s < 90 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`);
 
 const SP = 9, LIFT = 3, BASE = 3.2, GAP = 16;   // Å between conformers; Å per kcal/mol; lowest's height; between ends
@@ -212,8 +254,10 @@ function MolView({ symbols, xyz, bonds, empty }) {
 }
 
 // ---- the 3D overview ---------------------------------------------------------------------------------------
-function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, focus, bonds, hint, onHover, onPick, tall = false }) {
-  const host = useRef(null), viewer = useRef(null), byModel = useRef({}), mouse = useRef([0, 0]), chainPts = useRef([]);
+function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, routes = [], selRoute = null, selStep = null, routeTip,
+  focus, bonds, hint, onHover, onPick, tall = false }) {
+  const host = useRef(null), viewer = useRef(null), byModel = useRef({}), mouse = useRef([0, 0]), chainPts = useRef([]), routePts = useRef([]);
+  const tsModels = useRef([]);
   const [tip, setTip] = useState(null);
   const hoverRef = useRef(onHover), pickRef = useRef(onPick);
   hoverRef.current = onHover; pickRef.current = onPick;
@@ -231,6 +275,7 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, focus,
   const poolKey = data ? `${data.id}:${data.start.length}:${data.end.length}` : '';
   const tell = (id) => {
     if (id.chain != null) { setTip({ x: mouse.current[0], y: mouse.current[1], text: chainTip?.(id.chain) || '' }); return; }
+    if (id.route != null) { setTip({ x: mouse.current[0], y: mouse.current[1], text: routeTip?.(id.route) || '' }); return; }
     const at = place[id.side][id.i];
     setTip({ x: mouse.current[0], y: mouse.current[1], text: `${id.side === 'R' ? 'Reactant' : 'Product'} ${at.n} · ${kcal(at.rel)} kcal/mol` });
   };
@@ -246,7 +291,7 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, focus,
       });
     }
   }, [poolKey]);
-  const hasChains = chains.length > 0;
+  const hasChains = chains.length > 0 || routes.length > 0;
   useEffect(() => {
     const v = viewer.current;
     if (!v || !data) return;
@@ -268,9 +313,9 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, focus,
       const m = v.getModel(+id);
       if (!m) continue;
       const out = dropped[side].has(i);
-      const dim = !out && step >= 3 && (arcs.length || chains.length) && !inArcs.has(`${side}${i}`) && !isFocus(side, i);
+      const dim = routes.length > 0 || (!out && step >= 3 && (arcs.length || chains.length) && !inArcs.has(`${side}${i}`) && !isFocus(side, i));
       const big = isFocus(side, i);
-      const op = out ? 0.15 : dim ? 0.45 : 1;
+      const op = out ? 0.15 : routes.length ? 0.3 : dim ? 0.45 : 1;
       m.setStyle({}, { stick: { radius: big ? 0.22 : 0.15, opacity: op, ...(out ? { color: '#9a958a' } : {}) },
         sphere: { scale: big ? 0.3 : 0.22, opacity: op, ...(out ? { color: '#9a958a' } : {}) } });
     }
@@ -286,7 +331,7 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, focus,
         if (!dropped[side].has(i)) {
           v.addCylinder({ start: { x: at.x, y: 0.15, z: at.z }, end: { x: at.x, y: Math.max(0.3, at.y - 2.3), z: at.z }, radius: 0.07, color: stem, fromCap: 1, toCap: 1 });
         }
-        if (isFocus(side, i)) v.addSphere({ center: { x: at.x, y: at.y, z: at.z }, radius: 3.8, color: css('--accent', '#3868b8'), opacity: 0.16 });
+        if (isFocus(side, i) && !routes.length) v.addSphere({ center: { x: at.x, y: at.y, z: at.z }, radius: 3.8, color: css('--accent', '#3868b8'), opacity: 0.16 });
       });
       const top = Math.max(0, ...pl.filter(Boolean).map((a) => a.rel));
       for (let k = 0; k <= Math.min(10, Math.ceil(top)); k += top > 6 ? 2 : 1) {
@@ -330,6 +375,55 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, focus,
       }
     });
     chainPts.current = pts;
+    // A finished run: its routes to the product, side by side in depth (the lowest in front), each at its energies
+    // (kcal/mol from the run's floor, on one scale, above the conformers): levels as bars, TSs as beads. The selected
+    // one bold, with its numbers and its TS structures.
+    tsModels.current.forEach((m) => v.removeModel(m)); tsModels.current = [];
+    const rpts = [];
+    if (routes.length) {
+      const PLR = 0.3;
+      const top = Math.max(...['R', 'P'].flatMap((sd) => place[sd].filter(Boolean).map((a) => a.y)));
+      const lo = Math.min(0, ...routes.flatMap((r) => r.chain.flatMap((x) => [x.lo, x.hi]).filter((q) => q != null)));
+      const Y0 = top + 5 - lo * PLR;
+      const xL = place.R.center, xR = place.P.center, n = routes.length;
+      routes.forEach((r, ri) => {
+        const on = ri === selRoute, z = ((n - 1) / 2 - ri) * 7;
+        const m = r.chain.length, J = 2 * m, w = Math.min(4, (xR - xL) / J * 0.8);
+        const X = (j) => xL + (xR - xL) * j / J;
+        const level = (i) => (i === 0 ? r.chain[0].lo ?? 0 : r.chain[i - 1].hi ?? 0);
+        const Y = (e) => Y0 + e * PLR;
+        const pts = [];
+        const rad = on ? 0.32 : 0.12, op = on || selRoute == null ? 0.95 : 0.35;
+        for (let i = 0; i <= m; i += 1) {
+          const x = X(2 * i), yv = Y(level(i));
+          v.addCylinder({ start: { x: x - w / 2, y: yv, z }, end: { x: x + w / 2, y: yv, z }, radius: on ? 0.3 : 0.16, color: r.color, opacity: op, fromCap: 1, toCap: 1 });
+          pts.push({ x, y: yv, z });
+          if (on) v.addLabel(sgn(level(i)), { position: { x, y: yv - 1.6, z }, fontSize: 11, fontColor: r.color, backgroundOpacity: 0, alignment: 'topCenter' });
+        }
+        r.chain.forEach((st, i) => {
+          if (st.ts_kcal == null) return;
+          const a = { x: X(2 * i) + w / 2, y: Y(level(i)), z }, t = { x: X(2 * i + 1), y: Y(st.ts_kcal), z }, b = { x: X(2 * i + 2) - w / 2, y: Y(level(i + 1)), z };
+          v.addCurve({ points: [a, t, b], smooth: 6, radius: rad, color: r.color, opacity: op, fromArrow: false, toArrow: false });
+          v.addSphere({ center: t, radius: on && selStep === i ? 0.9 : on ? 0.6 : 0.35, color: r.color, opacity: op });
+          pts.push(t);
+          if (on) {
+            v.addLabel(sgn(st.ts_kcal), { position: { ...t, y: t.y + 1.2 }, fontSize: 12, fontColor: r.color, backgroundColor: css('--panel', '#ffffff'),
+              backgroundOpacity: 0.85, alignment: 'bottomCenter' });
+            const xyz = r.ts[i];
+            if (xyz) {        // the TS itself, above its bead
+              const mdl = v.addModel(xyz, 'xyz');
+              const atoms = mdl.selectedAtoms({});
+              const c = atoms.reduce((s0, at) => [s0[0] + at.x, s0[1] + at.y, s0[2] + at.z], [0, 0, 0]).map((q) => q / Math.max(1, atoms.length));
+              atoms.forEach((at) => { at.x += t.x - c[0]; at.y += t.y + 5.5 - c[1]; at.z += t.z - c[2]; });
+              mdl.setStyle({}, { stick: { radius: selStep === i ? 0.17 : 0.12 }, sphere: { scale: selStep === i ? 0.24 : 0.18 } });
+              tsModels.current.push(mdl);
+            }
+          }
+        });
+        rpts.push({ ri, P: pts });
+      });
+    }
+    routePts.current = rpts;
     if (bonds) {
       data.start.forEach((c, i) => {
         if (dropped.R.has(i)) return;
@@ -341,7 +435,7 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, focus,
       });
     }
     v.render();
-  }, [poolKey, place, dropped, step, JSON.stringify(arcs), JSON.stringify(chains), [...focus].join(), JSON.stringify(bonds), hint]);
+  }, [poolKey, place, dropped, step, JSON.stringify(arcs), JSON.stringify(chains), routes.map((r) => r.key).join(), selRoute, selStep, [...focus].join(), JSON.stringify(bonds), hint]);
   // Picking by the nearest conformer centre on screen, within its drawn size: atoms alone are small targets (half
   // the clicks on a conformer missed), and 3Dmol's transparent shapes still hide what is behind them.
   const nearest = (ev) => {
@@ -356,6 +450,15 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, focus,
         const d = Math.hypot(ev.pageX - s.x, ev.pageY - s.y);
         if (d < r && d < bd) { bd = d; best = { side, i }; }
       });
+    }
+    if (best) return best;
+    // a route of a finished run, near a level or a TS
+    for (const { ri, P } of routePts.current) {
+      for (const q of P) {
+        const s = v.modelToScreen(q);
+        const d = Math.hypot(ev.pageX - s.x, ev.pageY - s.y);
+        if (d < 14 && d < bd) { bd = d; best = { route: ri }; }
+      }
     }
     if (best) return best;
     // a path search's chain, near any of its images or the middle of a segment (conformers win when both are near)
@@ -375,7 +478,7 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, focus,
   const onMove = (e) => {
     const r = host.current.getBoundingClientRect(); mouse.current = [e.clientX - r.left, e.clientY - r.top];
     if (e.buttons) return;
-    const id = nearest(e), k = id ? (id.chain != null ? `C${id.chain}` : `${id.side}${id.i}`) : '';
+    const id = nearest(e), k = id ? (id.chain != null ? `C${id.chain}` : id.route != null ? `T${id.route}` : `${id.side}${id.i}`) : '';
     if (k !== lastHover.current) { lastHover.current = k; hoverRef.current?.(id); if (!id) setTip(null); }
     if (id) tell(id);
   };
@@ -669,6 +772,16 @@ export function ChannelsSetup() {
         state, liveId: pieces.length > 1 && newest ? `${rp.stream}/${newest[0]}` : rp.stream, outcomes: rp.outcomes || [] };
     }));
   }, [RUN, progC, cmp?.id, recC?.status]);
+  // once done: what it found, as on its Results tab
+  const result = useRunResult(jobC, recC?.status === 'done', recC?.result_rev);
+  const routes = useMemo(() => routesOf(result), [result]);
+  const [selRoute, setSelRoute] = useState(null), [selStep, setSelStep] = useState(null);
+  useEffect(() => { setSelRoute(routes.length ? 0 : null); setSelStep(null); }, [routes.map((r) => r.key).join()]);
+  const routeTip = (ri) => {
+    const r = routes[ri];
+    return r ? `${r.kind === 'channel' ? r.label : `Route ${r.n}`} · ${r.chain.length} step${r.chain.length > 1 ? 's' : ''} · highest TS ${fmtKcal(r.top)} kcal/mol · click to see its steps` : '';
+  };
+  const openEntry = (id) => openJob(jobC, null, id);
   const chainsT = useThrottled(chainsKey, 1000);        // redrawn at most once a second
   const chains = useMemo(() => JSON.parse(chainsT), [chainsT]);
   const openSearch = (c) => {
@@ -789,6 +902,8 @@ export function ChannelsSetup() {
     const hm = hoverMech ?? [...Array(nMech).keys()].find((m) => !mechOff.has(m));
     if (hm != null) bonds = mechanisms[hm]?.atoms;
     hint = 'Arcs: each mechanism’s three closest-fit pairs · dashed: red breaks, green forms';
+  } else if (step === 3 && jobC && routes.length) {
+    hint = 'Each route to the product at its energies (kcal/mol from the lowest reactant structure found), the lowest in front · click one to see its steps';
   } else if (step === 3 && jobC) {
     hint = chains.length ? 'Each path search between its two conformers, as it relaxes · height: energy along it above the line between its ends · click one to open it'
       : 'The path searches appear here as they start';
@@ -800,10 +915,12 @@ export function ChannelsSetup() {
   }
   if (hover) focus.add(`${hover.side}${hover.i}`);
   const pick = (id) => {
+    if (id.route != null) { setSelRoute(id.route); setSelStep(null); return; }
     if (id.chain != null) { if (chains[id.chain]) openSearch(chains[id.chain]); return; }
     setSel(id.side, id.i); setSelPath(null);
   };
-  const sceneChains = step === 3 && jobC ? chains.map((c) => ({ ...c, color: color(c.m), on: c.stream === selChain || c.stream === hoverChain })) : [];
+  const showRoutes = step === 3 && !!jobC && routes.length > 0;
+  const sceneChains = step === 3 && jobC && !showRoutes ? chains.map((c) => ({ ...c, color: color(c.m), on: c.stream === selChain || c.stream === hoverChain })) : [];
 
   // ---- the stepper: each finished step's result
   const results = [
@@ -964,42 +1081,39 @@ export function ChannelsSetup() {
     const nDone = chains.filter((c) => ['done', 'failed', 'none', 'stopped'].includes(c.state)).length;
     const total = chains.length || RUN?.pairs?.length || recC?.params?.search_pairs?.length || 0;
     const finished = recC && !runningC;
-    // what the run kept, in short: each channel; the best few routes through intermediates (a route as high as its
-    // highest step); the off-target exits as one line. The rest is on the results page.
-    const keptTs = new Map();
-    chains.forEach((c) => c.outcomes.forEach((o) => { const x = keptTs.get(o.title) || { ...o, n: 0 }; x.n += 1; keptTs.set(o.title, x); }));
-    const all = [...keptTs.values()];
-    const byB = (a, b) => (a.barrier_kcal ?? 1e9) - (b.barrier_kcal ?? 1e9);
-    const channelsFound = all.filter((o) => o.kind === 'channel').sort(byB);
-    const routes = new Map();
-    all.filter((o) => o.kind === 'alternate').forEach((o) => {
-      const name = o.title.split(' · ')[0], r = routes.get(name) || { title: name, steps: 0, barrier_kcal: null };
-      r.steps += 1;
-      if (o.barrier_kcal != null && (r.barrier_kcal == null || o.barrier_kcal > r.barrier_kcal)) r.barrier_kcal = o.barrier_kcal;
-      routes.set(name, r);
-    });
-    const routesFound = [...routes.values()].sort(byB);
-    const exits = all.filter((o) => o.kind === 'offtarget').sort(byB);
-    const found = all;
     const ms = [...new Set(chains.map((c) => c.m))].sort((a, b) => a - b);
+    // while it runs, the searches are the page; once its routes are in, they wait behind a fold
+    const searchCards = (cards) => (routes.length ? html`<details class="chg-more"><summary>The ${chains.length} path searches, and where each led</summary>${cards}</details>` : cards);
     panel = html`
-      <h2>${runningC ? `Searching ${total} path${total === 1 ? '' : 's'}` : `${total} path search${total === 1 ? '' : 'es'}`}${help('paths', 'How paths are searched')}</h2>
+      <h2>${runningC ? `Searching ${total} path${total === 1 ? '' : 's'}` : result ? 'What the run found' : `${total} path search${total === 1 ? '' : 'es'}`}${help('paths', 'How paths are searched')}</h2>
       ${runningC && html`<p class="chg-run"><span class="chg-spin" aria-hidden="true"></span>${stopping ? 'Stopping: optimizing and checking the TSs found so far…'
         : recC.status === 'queued' ? 'Waiting for a free slot…' : nDone >= total && total ? 'Optimizing each TS and following its IRC…' : `${nDone} of ${total} searched`}${elapsed(recC) != null ? ` · ${fmtTime(elapsed(recC))}` : ''}
         ${!stopping && recC.status === 'running' && html`<button class="btn small" title="Ends the path searches at their next step; the TSs found so far are still optimized and checked by IRC" onClick=${stopRun}>Stop and keep what's found</button>`}</p>`}
       ${recC?.status === 'failed' && html`<p class="chg-warn">The run failed; <a href="#" onClick=${(e) => { e.preventDefault(); openJob(jobC, 'log'); }}>its log</a> says why.</p>`}
       ${recC?.status === 'cancelled' && html`<p class="chg-warn">The run was cancelled.</p>`}
       ${!recC && html`<p class="chg-warn">That run is not in this session.</p>`}
-      ${finished && RUN?.classified && found.length > 0 && html`<div class="chg-found">
-        ${channelsFound.map((o) => html`<p><span class="chg-kind channel">${o.title}</span>
-          <b>${o.barrier_kcal != null ? `${o.barrier_kcal.toFixed(1)} kcal/mol` : ''}</b><span class="muted"> · from ${o.n} search${o.n > 1 ? 'es' : ''}</span></p>`)}
-        ${routesFound.slice(0, 3).map((r) => html`<p><span class="chg-kind alternate">${r.title}</span>
-          <b>${r.barrier_kcal != null ? `${r.barrier_kcal.toFixed(1)} kcal/mol` : ''}</b><span class="muted"> · ${r.steps} step${r.steps > 1 ? 's' : ''} through intermediates, its highest</span></p>`)}
-        ${routesFound.length > 3 && html`<p class="muted small">${routesFound.length - 3} more route${routesFound.length - 3 > 1 ? 's' : ''} through intermediates</p>`}
-        ${exits.length > 0 && html`<p><span class="chg-kind offtarget">Off-target exits</span><span class="muted">${exits.length}, the lowest ${exits[0].barrier_kcal != null ? `${exits[0].barrier_kcal.toFixed(1)} kcal/mol` : ''}: steps to other species</span></p>`}
-        <p class="chg-note">Barriers from the lowest reactant structure the run found; each TS checked by an IRC. Every one is on the results page.</p></div>`}
+      ${finished && result && html`<${TsTally} t=${result.ts_tally || {}} />`}
+      ${finished && result && routes.length > 0 && html`<div class="chg-stats">
+        <div><span>Lowest route</span><b>${fmtKcal(routes[0].top)} kcal/mol</b></div>
+        <div><span>Routes to the product</span><b>${routes.length}</b></div>
+        <div><span>Reaction energy</span><b>${sgn(routes[0].end)} kcal/mol</b></div></div>
+      <div class="chg-routes">${routes.map((r, ri) => html`<div class=${`chg-route ${ri === selRoute ? 'on' : ''}`}>
+        <button type="button" class="chg-route-h" aria-expanded=${ri === selRoute} onClick=${() => { setSelRoute(ri === selRoute ? null : ri); setSelStep(null); }}>
+          <i style=${`background:${r.color}`}></i><b>${r.kind === 'channel' ? r.label : `Route ${r.n}`}</b>
+          <span class="muted">${r.kind === 'channel' ? 'one step' : `${r.chain.length} steps, ${r.mids.filter((x) => x.name.startsWith('intermediate')).length} intermediate${r.mids.filter((x) => x.name.startsWith('intermediate')).length === 1 ? '' : 's'}`}</span>
+          <b class="chg-route-e" title="Its highest TS, from the lowest reactant structure: the route is as hard as that">${fmtKcal(r.top)}</b></button>
+        ${ri === selRoute && html`<table class="po-table chg-steps-t">
+          <thead><tr><th>Step</th><th>From → to</th><th class="num" title="TS minus the species the step starts from">ΔE‡</th><th class="num" title="TS, from the start">TS</th><th></th></tr></thead>
+          <tbody>${r.chain.map((x, i) => html`<tr class=${selStep === i ? 'on' : ''} onClick=${() => setSelStep(selStep === i ? null : i)}>
+            <td>${i + 1}</td><td><span title=${x.fromSmiles}>${x.fromName}</span> → <span title=${x.toSmiles}>${x.toName}</span></td>
+            <td class="num">${x.step != null ? fmtKcal(x.step) : '–'}</td><td class="num">${sgn(x.ts_kcal)}</td>
+            <td><button class="btn-link" title=${`${x.label}: its TS and IRC on the Results tab`} onClick=${(e) => { e.stopPropagation(); openEntry(x.id); }}>Open</button></td></tr>`)}</tbody></table>
+          ${r.kind === 'route' && html`<p class="small muted">${r.label} on the Results tab.</p>`}`}
+      </div>`)}</div>
+      <p class="chg-note">Electronic energies, kcal/mol from the lowest reactant structure the run found; each TS checked by an IRC. A route is as high as its highest TS.</p>`}
+      ${finished && result && !routes.length && recC?.status === 'done' && html`<p class="chg-warn">No route to the product: no TS here has an IRC that joins it, step by step, to the two ends.</p>`}
       ${finished && recC?.status === 'done' && RUN && !RUN.classified && html`<p class="chg-warn">No TS was kept: none had an IRC that reached two minima.</p>`}
-      <div class="chg-cards">${ms.map((m) => html`<div class="chg-group">
+      ${searchCards(html`<div class="chg-cards">${ms.map((m) => html`<div class="chg-group">
         <div class="chg-group-head"><span class="chg-dot" style=${`background:${color(m)}`}></span>${mechanisms[m] && html`<img class="chg-mech-mini" src=${mechSrc(m, 120, 70)} alt="" title=${mechanisms[m].key} />`}</div>
         ${chains.filter((c) => c.m === m).map((c) => {
           const tR = data?.start?.[c.s] && thumbOf(`${data.id}:R${c.s}`, data.symbols, data.start[c.s].xyz);
@@ -1012,10 +1126,10 @@ export function ChannelsSetup() {
             <span class="chg-card-s">${c.state === 'running' && html`<span class="chg-spin sm" aria-hidden="true"></span>`}${chainStatus(c)}</span>
             <span class="chg-card-a"><button class="btn small" disabled=${c.state === 'queued'} title="This path search on the run's Live tab" onClick=${(e) => { e.stopPropagation(); openSearch(c); }}>Open</button></span>
           </div>`;
-        })}</div>`)}</div>
+        })}</div>`)}</div>`)}
       ${!chains.length && runningC && html`<p class="chg-note">Each path search appears here, and in the scene, as it starts.</p>`}
       <div class="chg-go">
-        ${finished && recC?.status === 'done' && html`<button class="btn primary" onClick=${() => openJob(jobC, 'result')}>See the channels ›</button>`}
+        ${finished && recC?.status === 'done' && html`<button class="btn primary" onClick=${() => openJob(jobC, 'result')}>All results ›</button>`}
         ${!runningC && html`<button class="btn" onClick=${chooseAgain}>Choose other paths</button>`}
         ${runningC && html`<button class="btn" onClick=${() => openJob(jobC)}>The run's page</button>`}</div>`;
   } else {
@@ -1077,8 +1191,9 @@ export function ChannelsSetup() {
       <aside class="chg-panel" aria-live="polite">${panel}</aside>
       <div class="chg-view">
         <${Scene} data=${step === 0 ? null : data} place=${place} dropped=${dropped} step=${step} arcs=${arcs} chains=${sceneChains} chainTip=${chainTip}
+          routes=${showRoutes ? routes : []} selRoute=${selRoute} selStep=${selStep} routeTip=${routeTip}
           focus=${focus} bonds=${bonds} hint=${sceneHint} onPick=${pick} tall=${step === 3 && !!jobC}
-          onHover=${(id) => { if (id?.chain != null) { setHover(null); setHoverChain(chains[id.chain]?.stream ?? null); } else { setHoverChain(null); setHover(id); } }} />
+          onHover=${(id) => { if (id?.route != null) { setHover(null); setHoverChain(null); return; } if (id?.chain != null) { setHover(null); setHoverChain(chains[id.chain]?.stream ?? null); } else { setHoverChain(null); setHover(id); } }} />
         ${step > 0 && data && place && !(step === 3 && jobC) && html`<${Compare} data=${data} place=${place} dropped=${dropped} sel=${sel} setSel=${(side, i) => { setSel(side, i); setSelPath(null); }}
           onToggle=${step === 1 ? toggleDrop : null} compared=${compared} bonds=${step === 2 ? bonds : null} />`}
       </div>

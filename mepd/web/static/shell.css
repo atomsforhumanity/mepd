@@ -337,6 +337,21 @@
 .chg-cont:hover { border-color: var(--accent); }
 .chg-cont-t { font-size: 13px; color: var(--heading); }
 .chg-cont-s { font: 500 11px var(--font-mono); color: var(--muted); }
+/* a finished run: its routes to the product, as on the Results tab */
+.chg-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.chg-stats div { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: 1px solid var(--border); border-radius: 4px; }
+.chg-stats span { font-size: 11px; color: var(--muted); }
+.chg-stats b { font-size: 14px; color: var(--heading); }
+.chg-routes { display: flex; flex-direction: column; gap: 4px; }
+.chg-route { border: 1px solid var(--border); border-radius: 4px; background: var(--panel); }
+.chg-route.on { border-color: var(--accent); }
+.chg-route-h { display: flex; align-items: baseline; gap: 8px; width: 100%; padding: 7px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.chg-route-h i { width: 10px; height: 10px; border-radius: 2px; flex: none; align-self: center; }
+.chg-route-h .muted { font-size: 12px; }
+.chg-route-e { margin-left: auto; font-variant-numeric: tabular-nums; }
+.chg-route .chg-steps-t { margin: 0 10px 8px; width: calc(100% - 20px); font-size: 12.5px; }
+.chg-route .chg-steps-t tr { cursor: pointer; }
+.chg-route > p { margin: 0 10px 8px; }
 /* where each end's conformer count comes from */
 .chg-ftab { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 6px; }
 .chg-ftab th { text-align: right; font: 600 11px var(--font-mono); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 2px 6px; }

@@ -122,9 +122,15 @@ between its two conformers, redrawn as it relaxes: its images sit along the
 line between the two ends, raised by their energy above that line (high first
 guesses level off at the top; the numbers are in the list). Click a chain, or
 **Open** in the list, for that search on the run's Live tab. When the run is
-done, the list says where each search's TS went (a channel and its barrier,
-or none kept) and **See the channels** opens the results. **Choose other
-paths** goes back to the list of paths with these ones locked in.
+done, the page shows what the run found, as its Results tab does: every route
+to the product (a direct channel, or a route through intermediates), lowest
+first, each as high as its highest TS. The scene draws them side by side at
+their energies, the lowest in front, with the selected one's numbers and TS
+structures; click one, in the scene or the list, for its steps (ΔE‡ from the
+species before each step, TS from the lowest reactant structure). **Open** on
+a step shows its TS and IRC on the Results tab. The path searches, and where
+each led, are folded under the list. **Choose other paths** goes back to the
+list of paths with these ones locked in.
 
 Every calculation the setup starts links back to it from its own page
 (**‹ Reaction channels setup**), and the first step lists your earlier setups
