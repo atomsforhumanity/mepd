@@ -145,6 +145,9 @@ class ConformerInputs:
     rdkit_ewin_kcal: Optional[float] = None
     rdkit_torsion_prefs: str = "both"
     rmsd_cutoff: float = 0.1
+    # When more distinct conformers are found than `n_conformers`: "diverse" keeps the most different ones
+    # (_diverse_subset, farthest-point), "lowest" the most stable (the first of the energy-sorted list).
+    selection: str = "diverse"
     optimize_with_mmff: bool = True
     random_seed: int = 0
     crest: CrestInputs = field(default_factory=CrestInputs)
@@ -189,7 +192,7 @@ def generate_conformers(
 
     kept = _subselect_conformers(
         candidates, n_max=inputs.n_conformers, rmsd_cutoff=inputs.rmsd_cutoff,
-        stats=stats,
+        stats=stats, selection=getattr(inputs, "selection", "diverse"),
     )
     stats["n_kept"] = len(kept)
     stats["seconds"] = round(time.perf_counter() - started, 3)
@@ -769,7 +772,7 @@ def _diverse_subset(conformers: list[StructureNode], n_max: int) -> list[Structu
 
 def _subselect_conformers(
     conformers: list[StructureNode], n_max: Optional[int], rmsd_cutoff: float,
-    stats: dict | None = None,
+    stats: dict | None = None, selection: str = "diverse",
 ) -> list[StructureNode]:
     """Keep every conformer whose `qcinf.snap_rmsd` (symmetry/permutation-aware,
     Kabsch-aligned; bohr) is at least `rmsd_cutoff` from every conformer
@@ -808,6 +811,12 @@ def _subselect_conformers(
         # Reported rather than swallowed: a pool that loses most of its
         # candidates here is a generation failure, not a rigid molecule.
         stats["n_rejected_not_isomorphic"] = n_not_isomorphic
+        stats["n_distinct"] = len(selected)          # before any cap
+        stats["selection"] = "lowest" if selection == "lowest" else "diverse"
     if n_max is not None and len(selected) > n_max:
-        selected = _diverse_subset(selected, n_max)
+        # The input geometry is kept either way. "lowest": then the most stable (the list comes input first, then
+        # most-stable-first), so the lowest the backend found is kept whenever n_max > 1; "diverse": the most
+        # different (_diverse_subset), which can leave out a low-energy conformer. Barriers are measured from the
+        # lowest reactant structure a run finds (conformers kept and IRC ends), not from this list.
+        selected = selected[:n_max] if selection == "lowest" else _diverse_subset(selected, n_max)
     return selected

@@ -266,6 +266,10 @@ class ChannelsParams(Params):
                           "deduplication; a larger pool is thinned to the most different ones (farthest-point "
                           "selection), not cut at the low-energy end. 0 = every distinct conformer.",
                           cli="--n-conformers", group="Conformers", ge=0)
+    conformer_selection: Literal["diverse", "lowest"] = P(
+        "diverse", "Which ones are kept", "When an end has more distinct conformers than it keeps: the most different "
+        "ones (farthest-point by snap-RMSD, the input first), or the lowest in energy.", cli="--conformer-selection",
+        group="Conformers", labels={"diverse": "Most different", "lowest": "Lowest energy"})
     n_embed: int = P(0, "RDKit embeddings", "0 = automatic by size.", cli="--n-embed",
                      group="Conformers", advanced=True, ge=0, requires="backend=rdkit")
     rdkit_ewin: Optional[float] = P(None, "RDKit energy window (kcal/mol)", cli="--rdkit-ewin",
@@ -975,7 +979,7 @@ def _build_ts(ctx: JobContext, p: TsParams) -> list[str]:
 
 
 # Settings that decide what a channels run's conformer pools contain.
-_POOL_KEYS = ("backend", "n_conformers", "rmsd_cutoff", "random_seed", "minimize_ends")
+_POOL_KEYS = ("backend", "n_conformers", "rmsd_cutoff", "random_seed", "minimize_ends", "conformer_selection")
 _POOL_KEYS_BY_BACKEND = {"rdkit": ("n_embed", "rdkit_ewin"), "crest": ("crest_method", "crest_ewin", "crest_timeout")}
 _POOL_FILES = (".xyz", ".energies", ".gradients", "_grad_shapes.txt")
 

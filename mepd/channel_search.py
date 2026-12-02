@@ -1047,6 +1047,8 @@ class ChannelsOptions:
     keep_conformers: Optional[Path] = None
     # --pools-only: stop once both final pools are written (conformers/), before pairing
     pools_only: bool = False
+    # --conformer-selection: which conformers a capped pool keeps, "diverse" (most different) or "lowest" (most stable)
+    conformer_selection: str = "diverse"
     direct_only: Optional[bool] = None
     validate_minima_with_hessian: bool = True
     hessian_minimum_frequency_cutoff: float = -20.0
@@ -1139,6 +1141,8 @@ class ChannelsOptions:
             raise InputsError("--search-budget must be >= 0.")
         if self.max_path_searches < 0:
             raise InputsError("--max-path-searches must be >= 0.")
+        if self.conformer_selection not in ("diverse", "lowest"):
+            raise InputsError("--conformer-selection is diverse or lowest.")
         if self.keep_conformers is not None:
             read_keep_conformers(self.keep_conformers)
             if self.pair_from != "both":
@@ -1351,6 +1355,7 @@ def run_channels(
         rdkit_torsion_prefs=rdkit_torsion_prefs,
         rmsd_cutoff=rmsd_cutoff,
         random_seed=random_seed,
+        selection=options.conformer_selection,
         crest=CrestInputs(
             method=crest_method,
             threads=crest_threads,

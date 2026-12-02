@@ -394,6 +394,12 @@ def channels(
         "into a folder with paired results and another keep list (or none) is refused. --pair-from both only. "
         "Kept as <output>/keep_conformers.json.",
     ),
+    conformer_selection: str = typer.Option(
+        "diverse", "--conformer-selection",
+        help="When an end has more distinct conformers than --n-conformers: diverse (default) keeps the most "
+        "different ones (farthest-point by snap-RMSD, the input first), lowest the most stable (the input, then "
+        "the lowest in energy).",
+    ),
     pools_only: bool = typer.Option(
         False, "--pools-only",
         help="Stop as soon as both final conformer pools are written (conformers/start.xyz and end.xyz, with "
