@@ -65,7 +65,7 @@ function Diagram({ paths, lowest, current, onPick, top = 'TS' }) {
 // An intermediate sits at the lower of the two geometries found for it (the
 // end of one step, the start of the next), and each step's barrier is
 // measured from the species before it.
-function chainOf(route) {
+export function chainOf(route) {
   const st = route.steps;
   const levels = [0];
   for (let i = 0; i < st.length - 1; i += 1) {

@@ -263,7 +263,7 @@ function RefiningNote({ job, onWatch }) {
 }
 
 // What the TSs found do, in one line: how many make up routes to the product, how many lead elsewhere.
-function TsTally({ t }) {
+export function TsTally({ t }) {
   if (!t.route && !t.offtarget) return null;
   const parts = [t.direct ? `${t.direct} direct` : null, t.multistep ? `${t.multistep} in multi-step routes` : null].filter(Boolean);
   return html`<p class="small muted ts-tally" title="Distinct transition states, by where their IRC leads. Off-target exits are saddles the searches found on the way that lead to other species: expected, not errors.">
