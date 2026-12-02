@@ -639,8 +639,9 @@ export function ChannelsSetup() {
   const RUN = useRunView(jobC);
   const progC = useStore((s) => (jobC ? s.progress[jobC] : null));
   const runningC = !!(recC && ['queued', 'running'].includes(recC.status));
-  const [stopping, setStopping] = useState(false);
-  useEffect(() => { setStopping(false); }, [jobC]);
+  const [stopAsked, setStopAsked] = useState(false);
+  useEffect(() => { setStopAsked(false); }, [jobC]);
+  const stopping = !!recC?.stopping || stopAsked;
   const [selChain, setSelChain] = useState(null), [hoverChain, setHoverChain] = useState(null);
   const mechIndex = useMemo(() => Object.fromEntries(mechanisms.map((mc, m) => [mc.key, m])), [cmp?.id]);
   const chainsKey = useMemo(() => {
@@ -662,7 +663,7 @@ export function ChannelsSetup() {
       const ys = plot ? plot.y.map((q) => (Number.isFinite(q) ? Math.round(q * 10) / 10 : null)) : null;
       const inner = ys ? ys.slice(1, -1).filter((q) => q != null) : [];
       const state = !st ? (final ? 'none' : 'queued') : st.finished ? (st.status === 'failed' ? 'failed' : 'done')
-        : st.updated && now - st.updated < 30 ? 'running' : 'idle';
+        : final ? 'stopped' : st.updated && now - st.updated < 30 ? 'running' : 'idle';
       return { stream: rp.stream, s: toA('R', rp.start), p: toA('P', rp.end), m: mechIndex[rp.mechanism] ?? 0, mech: rp.mechanism,
         xs: plot ? plot.x.map((q) => Math.round(q * 1000) / 1000) : null, ys, peak: inner.length ? Math.max(...inner) : null,
         state, liveId: pieces.length > 1 && newest ? `${rp.stream}/${newest[0]}` : rp.stream, outcomes: rp.outcomes || [] };
@@ -674,7 +675,7 @@ export function ChannelsSetup() {
     update((s) => { s.liveSelection = { ...(s.liveSelection || {}), [jobC]: c.liveId }; });
     openJob(jobC, 'live');
   };
-  const stopRun = () => attempt(async () => { await api.post(`/api/jobs/${encodeURIComponent(jobC)}/stop-analyze`); setStopping(true); });
+  const stopRun = () => attempt(async () => { await api.post(`/api/jobs/${encodeURIComponent(jobC)}/stop-analyze`); setStopAsked(true); });
   const chooseAgain = () => {
     if (chains.length) setPaths(chains.map((c) => ({ s: c.s, p: c.p, m: c.m, locked: true })));
     setSelChain(null);
@@ -687,7 +688,7 @@ export function ChannelsSetup() {
   };
   const chainStatus = (c) => (c.state === 'queued' ? 'waiting'
     : RUN?.classified && !runningC ? outcomeText(c)
-      : `${c.state === 'done' ? 'searched' : c.state === 'failed' ? 'failed' : c.state === 'none' ? 'not searched' : 'searching'}${c.peak != null ? ` · highest +${c.peak.toFixed(1)}` : ''}`);
+      : `${c.state === 'done' ? 'searched' : c.state === 'failed' ? 'failed' : c.state === 'none' ? 'not searched' : c.state === 'stopped' ? 'stopped before it finished' : 'searching'}${c.peak != null ? ` · highest +${c.peak.toFixed(1)}` : ''}`);
   const chainTip = (ci) => {
     const c = chains[ci];
     if (!c) return '';
@@ -960,7 +961,7 @@ export function ChannelsSetup() {
         <button class="btn small" onClick=${() => cancel(jobB)}>Stop</button></p>`}
       <div class="chg-go"><button class="btn primary" disabled=${nMech <= mechOff.size} onClick=${() => { setStep(3); if (!paths.length) setPaths(suggest([])); }}>Next ›</button></div>`;
   } else if (step === 3 && jobC) {
-    const nDone = chains.filter((c) => ['done', 'failed', 'none'].includes(c.state)).length;
+    const nDone = chains.filter((c) => ['done', 'failed', 'none', 'stopped'].includes(c.state)).length;
     const total = chains.length || RUN?.pairs?.length || recC?.params?.search_pairs?.length || 0;
     const finished = recC && !runningC;
     // the TSs the run kept, each once, lowest first
@@ -972,7 +973,7 @@ export function ChannelsSetup() {
       <h2>${runningC ? `Searching ${total} path${total === 1 ? '' : 's'}` : `${total} path search${total === 1 ? '' : 'es'}`}${help('paths', 'How paths are searched')}</h2>
       ${runningC && html`<p class="chg-run"><span class="chg-spin" aria-hidden="true"></span>${stopping ? 'Stopping: optimizing and checking the TSs found so far…'
         : recC.status === 'queued' ? 'Waiting for a free slot…' : nDone >= total && total ? 'Optimizing each TS and following its IRC…' : `${nDone} of ${total} searched`}${elapsed(recC) != null ? ` · ${fmtTime(elapsed(recC))}` : ''}
-        ${!stopping && recC.status === 'running' && html`<button class="btn small" title="Ends the path searches at their next step; the TSs found so far are still optimized and checked by IRC" onClick=${stopRun}>Stop</button>`}</p>`}
+        ${!stopping && recC.status === 'running' && html`<button class="btn small" title="Ends the path searches at their next step; the TSs found so far are still optimized and checked by IRC" onClick=${stopRun}>Stop and keep what's found</button>`}</p>`}
       ${recC?.status === 'failed' && html`<p class="chg-warn">The run failed; <a href="#" onClick=${(e) => { e.preventDefault(); openJob(jobC, 'log'); }}>its log</a> says why.</p>`}
       ${recC?.status === 'cancelled' && html`<p class="chg-warn">The run was cancelled.</p>`}
       ${!recC && html`<p class="chg-warn">That run is not in this session.</p>`}
@@ -985,7 +986,7 @@ export function ChannelsSetup() {
         ${chains.filter((c) => c.m === m).map((c) => {
           const tR = data?.start?.[c.s] && thumbOf(`${data.id}:R${c.s}`, data.symbols, data.start[c.s].xyz);
           const tP = data?.end?.[c.p] && thumbOf(`${data.id}:P${c.p}`, data.symbols, data.end[c.p].xyz);
-          return html`<div class=${`chg-card ${selChain === c.stream ? 'on' : ''} chg-st-${c.state}`}
+          return html`<div class=${`chg-card ${selChain === c.stream ? 'on' : ''} chg-st-${c.state}`} data-stream=${c.stream}
               onMouseEnter=${() => setHoverChain(c.stream)} onMouseLeave=${() => setHoverChain(null)}
               onClick=${() => { setSelChain(selChain === c.stream ? null : c.stream); setSelState({ R: c.s, P: c.p }); }}>
             <span class="chg-thumbs">${tR ? html`<img src=${tR} alt="" />` : html`<span class="chg-ph"></span>`}${tP ? html`<img src=${tP} alt="" />` : html`<span class="chg-ph"></span>`}</span>
