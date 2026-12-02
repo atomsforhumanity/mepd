@@ -8,7 +8,8 @@ conventions ("axtb": CODATA 2022 units, integer electron count, smooth cutoffs) 
 small molecules (axtb's README and bench/ report).
 
 `GXTBCalculator(backend="axtb")` routes its energies, gradients and Hessians here; minimizations, TS
-optimizations and IRCs are the same Python drivers (Sella, geomeTRIC) either way.
+optimizations and IRCs are the same Python drivers either way (the engine's minimizer and ts_optimizer: qcopt by
+default; Sella, geomeTRIC or LBFGS only when a caller asks for them).
 
 Also here, each in one in-process call (mepd#40, mepd#41):
 * g-xTB in implicit solvent, the composite E_gxtb + [E_GFN2+ALPB/GBSA - E_GFN2] (mepd.solvation),
@@ -273,6 +274,60 @@ def _warn_rungs(res: dict, what: str) -> dict | None:
     return rungs or None
 
 
+# Where a point whose SCF failed on every rung was asked from (the innermost match wins): (file, function) -> label.
+_CALLERS = ((("_qcopt.py", "irc"), "IRC"), (("_qcopt.py", "transition_state"), "TS optimization"),
+            (("_qcopt.py", "minimize"), "minimization"),
+            (("fneb.py", None), "FSM string"), (("neb_core.py", None), "NEB band"), (("neb.py", None), "NEB band"),
+            (("compute.py", "energies"), "single point"), (("compute.py", "frequencies"), "Hessian"))
+
+
+def _caller() -> dict:
+    """The mepd / qcopt frames above point() (innermost first) and a label: IRC, TS optimization, minimization,
+    saddle escape (mepd.minimize's displaced re-minimizations), FSM string, NEB band, single point or other; and
+    whether a qcopt optimizer was the asker (it retries a failed step with a smaller one, silently, up to 3 times)."""
+    import traceback
+
+    def ours(filename):
+        parts = Path(filename).parts
+        parts = parts[parts.index("site-packages") + 1:] if "site-packages" in parts else parts
+        return "mepd" in parts or "qcopt" in parts
+
+    frames = [(Path(f.filename).name, f.name, f.lineno, (f.line or "").strip()[:160])
+              for f in traceback.extract_stack()[:-3] if ours(f.filename)]
+    frames.reverse()
+    label = "other"
+    if any(f == "compute.py" and fn == "minimize" and "sign * step" in line for f, fn, _, line in frames):
+        label = "saddle escape"
+    else:
+        for fname, func, _, line in frames:
+            hit = next((lab for (f, fn), lab in _CALLERS if f == fname and fn in (None, func) and lab), None)
+            if hit:
+                label = hit
+                break
+    # qcopt's optimizers (api minimize / transition_state) retry a failed step silently; its IRC ends the branch
+    qopt = any(f == "api.py" and fn in ("minimize", "transition_state", "optimize") for f, fn, _, _ in frames)
+    return {"caller": label, "in_qcopt_optimizer": qopt,
+            "stack": [f"{f}:{fn}:{ln}" for f, fn, ln, _ in frames[:20]]}
+
+
+def _record_failure(numbers, positions, charge, uhf, method: str, settings: dict, errors: list) -> None:
+    """One JSON line per point whose SCF failed on every rung, in $OUT_DIR/scf_failures.jsonl when OUT_DIR is set (the
+    afh runner's output folder): the molecule, the geometry (bohr), each rung's message, the caller and
+    $MEPD_CONTEXT. A record only: whatever happens here, the point still raises as before."""
+    folder = os.environ.get("OUT_DIR")
+    if not folder:
+        return
+    try:
+        rec = {"method": _label(method), "numbers": [int(z) for z in numbers], "charge": int(charge), "uhf": uhf,
+               "geometry_bohr": np.asarray(positions, dtype=float).round(10).tolist(), "settings": settings,
+               "rungs": list(errors), "context": os.environ.get("MEPD_CONTEXT"), "pid": os.getpid(),
+               "time": round(time.time(), 3), **_caller()}
+        with open(Path(folder) / "scf_failures.jsonl", "a") as fh:
+            fh.write(json.dumps(rec, default=str) + "\n")
+    except Exception:  # noqa: BLE001  (a record must never change a result)
+        pass
+
+
 def point(node, *, threads: int = 1, conventions: str | None = None, settings: dict | None = None,
           molden: bool = False, solvation: dict | None = None, method: str = METHOD) -> dict:
     """Energy (Eh) and gradient (Eh/bohr, (N, 3)) of `node`. An SCF that does not converge is
@@ -327,6 +382,8 @@ def point(node, *, threads: int = 1, conventions: str | None = None, settings: d
             out["molden"] = res.get("molden")
         return out
     _log("--grad", t0, c0, False)
+    if errors and all(_scf_failure(e) for e in errors):
+        _record_failure(numbers, positions, charge, uhf, method, settings, errors)
     raise ElectronicStructureError(msg=f"axtb {_label(method)} calculation failed: " + " | ".join(errors))
 
 

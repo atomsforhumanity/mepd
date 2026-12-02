@@ -1142,9 +1142,8 @@ class GXTBCalculator(Engine):
 
         With qcopt, qcopt alone: a qcopt IRC that fails raises its ElectronicStructureError ("qcopt IRC failed:
         <qcopt's reason>"), whose text the callers keep. (Until 2026-12-02 such an IRC was run again with Sella,
-        branch ends "sella (qcopt: <why>)"; the channels paper names one IRC code, and the pinned qcopt 0.2.0+irc2
-        refines a TS whose branch makes no descent, also soft ones, and shortens a first step that jumps up:
-        tests/test_irc_no_descent.py.)"""
+        branch ends "sella (qcopt: <why>)"; the channels paper names one IRC code. The pinned qcopt 0.2.0+irc1
+        refines a TS whose branch makes no descent and runs once more: tests/test_irc_no_descent.py.)"""
         if self._ts_optimizer() == "qcopt":
             from mepd.engines import _qcopt
 
