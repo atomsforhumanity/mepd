@@ -991,3 +991,100 @@ def test_a_smiles_embeds_to_the_same_geometry_whatever_ran_before():
     m = Chem.AddHs(Chem.MolFromSmiles("CCCCCC"))
     AllChem.EmbedMultipleConfs(m, numConfs=5)            # use up some of RDKit's random stream
     assert np.allclose(np.asarray(smiles_to_structure("CCCC").geometry), first)
+
+
+def _frames_of(fp):
+    lines = fp.read_text().splitlines()
+    out, i = [], 0
+    while i < len(lines):
+        if not lines[i].strip():
+            i += 1
+            continue
+        n = int(lines[i])
+        out.append([ln.split()[1:4] for ln in lines[i + 2:i + 2 + n]])
+        i += 2 + n
+    return out
+
+
+def test_pools_only_stops_once_the_pools_are_written(tmp_path, monkeypatch, capsys):
+    import json
+
+    _install_fake_gxtb_with_coordinate_dependent_energy(monkeypatch)
+    inputs_fp = tmp_path / "inputs.toml"
+    _run_inputs_for_test().save(inputs_fp)
+    out = tmp_path / "pools"
+    _call_channels(start="CCCCCC", end="CC(C)CCC", inputs=inputs_fp, conformers_only=True, pools_only=True, output=out)
+    assert (out / "conformers" / "start.xyz").is_file() and (out / "conformers" / "start_pool.xyz").is_file()
+    assert not (out / "pair_mechanisms.json").exists() and not (out / "pairs").exists()
+    stats = json.loads((out / "stats.json").read_text())
+    assert stats["stopped_after"] == "pools" and "n_pairs" not in stats
+    assert "--pools-only" in capsys.readouterr().out
+
+
+def test_keep_conformers_keeps_the_chosen_final_conformers_and_their_floor(tmp_path, monkeypatch):
+    """The kept conformers are the source run's, as it numbered them (its saved pools in, the same merge out), and
+    the barrier floor stays the lowest reactant conformer even when it is left out."""
+    import json
+
+    import typer
+
+    _install_fake_gxtb_with_coordinate_dependent_energy(monkeypatch)
+    inputs_fp = tmp_path / "inputs.toml"
+    _run_inputs_for_test().save(inputs_fp)
+    raw = tmp_path / "raw"
+    _call_channels(start="CCCCCC", end="CC(C)CCC", inputs=inputs_fp, conformers_only=True, pools_only=True, output=raw)
+    # the same pool with energies (a minimized one has them), conformer 1 the lowest
+    from mepd.chain import Chain
+    from mepd.inputs import ChainInputs
+
+    nodes = list(Chain.from_xyz(raw / "conformers" / "start_pool.xyz", ChainInputs(), charge=0, spinmult=1).nodes)
+    for k, n in enumerate(nodes):
+        n._cached_energy = -236.0 + 0.001 * k - (0.01 if k == 1 else 0.0)
+    (tmp_path / "e").mkdir()
+    Chain.model_validate({"nodes": nodes, "parameters": ChainInputs()}).write_to_disk(tmp_path / "e" / "start_pool.xyz")
+    src = tmp_path / "src"
+    _call_channels(start="CCCCCC", end="CC(C)CCC", inputs=inputs_fp, conformers_only=True, pools_only=True, output=src,
+                   start_pool=tmp_path / "e" / "start_pool.xyz", end_pool=raw / "conformers" / "end_pool.xyz")
+    start = _frames_of(src / "conformers" / "start.xyz")
+    energies = [float(x) for x in (src / "conformers" / "start.energies").read_text().split()]
+    assert len(start) >= 3
+    low = energies.index(min(energies))
+    keep = [i for i in range(len(start)) if i != low][:2]
+    (tmp_path / "keep.json").write_text(json.dumps({"start": keep}))
+    out = tmp_path / "kept"
+    _call_channels(start="CCCCCC", end="CC(C)CCC", inputs=inputs_fp, conformers_only=True, pools_only=True, output=out,
+                   start_pool=src / "conformers" / "start_pool.xyz", end_pool=src / "conformers" / "end_pool.xyz",
+                   keep_conformers=tmp_path / "keep.json")
+    assert _frames_of(out / "conformers" / "start.xyz") == [start[i] for i in keep]
+    assert _frames_of(out / "conformers" / "end.xyz") == _frames_of(src / "conformers" / "end.xyz")   # not listed: whole
+    stats = json.loads((out / "stats.json").read_text())
+    assert stats["conformers"]["start"]["n_kept_by_choice"] == 2
+    assert stats["conformers"]["start"]["lowest_energy_before_keep"] == pytest.approx(min(energies))
+    assert json.loads((out / "keep_conformers.json").read_text()) == {"start": keep}
+    # a folder with paired results is not rerun with another choice of conformers (its pair folders would lie)
+    (out / "pair_mechanisms.json").write_text("[]")
+    (tmp_path / "keep2.json").write_text(json.dumps({"start": [keep[0]]}))
+    with pytest.raises(typer.BadParameter, match="another --output"):
+        _call_channels(start="CCCCCC", end="CC(C)CCC", inputs=inputs_fp, conformers_only=True, output=out,
+                       start_pool=src / "conformers" / "start_pool.xyz", end_pool=src / "conformers" / "end_pool.xyz",
+                       keep_conformers=tmp_path / "keep2.json")
+    (tmp_path / "keep3.json").write_text(json.dumps({"start": [0, 99]}))
+    with pytest.raises(typer.BadParameter, match="outside its pool"):
+        _call_channels(start="CCCCCC", end="CC(C)CCC", inputs=inputs_fp, conformers_only=True, output=tmp_path / "k3",
+                       start_pool=src / "conformers" / "start_pool.xyz", end_pool=src / "conformers" / "end_pool.xyz",
+                       keep_conformers=tmp_path / "keep3.json")
+
+
+def test_a_keep_conformers_file_is_checked(tmp_path):
+    import json
+
+    from mepd.channel_search import read_keep_conformers
+    from mepd.errors import InputsError
+
+    fp = tmp_path / "keep.json"
+    for bad in ({}, {"middle": [0]}, {"start": []}, {"start": [0, 0]}, {"end": [-1]}, [0, 1]):
+        fp.write_text(json.dumps(bad))
+        with pytest.raises(InputsError):
+            read_keep_conformers(fp)
+    fp.write_text(json.dumps({"end": [4, 1]}))
+    assert read_keep_conformers(fp) == {"end": [1, 4]}          # applied sorted

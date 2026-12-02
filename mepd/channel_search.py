@@ -1043,6 +1043,10 @@ class ChannelsOptions:
     max_path_searches: int = 0
     # --search-pairs: a JSON list of {"start": i, "end": j, "mechanism": key} to search exactly (see read_search_pairs)
     search_pairs: Optional[Path] = None
+    # --keep-conformers: {"start": [i, ...], "end": [j, ...]}, final-pool indices kept after the mirror merge
+    keep_conformers: Optional[Path] = None
+    # --pools-only: stop once both final pools are written (conformers/), before pairing
+    pools_only: bool = False
     direct_only: Optional[bool] = None
     validate_minima_with_hessian: bool = True
     hessian_minimum_frequency_cutoff: float = -20.0
@@ -1135,6 +1139,10 @@ class ChannelsOptions:
             raise InputsError("--search-budget must be >= 0.")
         if self.max_path_searches < 0:
             raise InputsError("--max-path-searches must be >= 0.")
+        if self.keep_conformers is not None:
+            read_keep_conformers(self.keep_conformers)
+            if self.pair_from != "both":
+                raise InputsError("--keep-conformers is for --pair-from both (sampled pools).")
         if self.search_pairs is not None:
             read_search_pairs(self.search_pairs)       # refuses an empty, malformed or repeated list
             if not self.atom_mapping or self.pair_from != "both" or self.method != "conformers":
@@ -1169,6 +1177,31 @@ def read_search_pairs(path) -> list[tuple[int, int, str]]:
             raise InputsError(f"--search-pairs: entry {k} repeats an earlier one: {e!r}")
         seen.add(entry)
         out.append(entry)
+    return out
+
+
+def read_keep_conformers(path) -> dict[str, list[int]]:
+    """--keep-conformers: {"start": [i, ...], "end": [j, ...]}, the conformers of each final pool (after the
+    mirror-image merge, numbered as conformers/<side>.xyz of a run with the same pools) to keep; a side left out
+    is kept whole. InputsError on an unreadable file, an unknown side, an empty side, or a negative or repeated
+    index (one outside the pool stops the run once the pool is known)."""
+    import json
+
+    try:
+        raw = json.loads(Path(path).read_text())
+    except (OSError, ValueError) as exc:
+        raise InputsError(f"--keep-conformers: cannot read {path}: {exc}") from None
+    if not isinstance(raw, dict) or not raw or set(raw) - {"start", "end"}:
+        raise InputsError('--keep-conformers: the file must hold {"start": [...], "end": [...]} (either or both).')
+    out = {}
+    for side, idx in raw.items():
+        try:
+            idx = [int(i) for i in idx]
+        except (TypeError, ValueError):
+            raise InputsError(f"--keep-conformers: {side} is not a list of indices: {idx!r}") from None
+        if not idx or min(idx) < 0 or len(set(idx)) != len(idx):
+            raise InputsError(f"--keep-conformers: {side} must list at least one index, none negative or repeated.")
+        out[side] = sorted(idx)
     return out
 
 
@@ -1481,6 +1514,40 @@ def run_channels(
     for label in pools:
         stats["conformers"][label]["n_mirror_images_merged"] = n_mirrors if label == mirror_side else 0
         stats["conformers"][label]["n_final"] = len(pools[label])
+    # A rerun into this folder must number its pairs as the earlier run did: finished pairs are found (and their
+    # TSs reloaded) by their pair_i_j folders, so another choice of conformers would attach them to other pairs.
+    keep = read_keep_conformers(options.keep_conformers) if options.keep_conformers is not None else None
+    try:
+        before = json.loads((output / "keep_conformers.json").read_text())
+    except (OSError, ValueError):
+        before = None
+    if before != keep and ((output / "pair_mechanisms.json").exists() or (output / "pairs").is_dir()):
+        raise InputsError(f"--keep-conformers: {output} holds a run that kept {before or 'every conformer'}; this run "
+                          f"keeps {keep or 'every conformer'}, so the same pair folders would name other pairs. "
+                          "Use another --output.")
+    floor_before_keep = None
+    if keep is not None:
+        # The caller's choice among the final pools, numbered as a run with these pools numbers them (the merge
+        # above came out as theirs did): kept after it, so the merge never sees a pool it did not make. Barriers
+        # stay measured from the lowest reactant conformer, kept or not (barrier floor rule).
+        es = []
+        for node in pools["start"]:
+            try:
+                es.append(float(node.energy))
+            except Exception:
+                pass
+        if es:
+            floor_before_keep = min(es)
+            stats["conformers"]["start"]["lowest_energy_before_keep"] = floor_before_keep
+        for label, idx in keep.items():
+            if idx[-1] >= len(pools[label]):
+                raise InputsError(f"--keep-conformers: {label} index {idx[-1]} is outside its pool of {len(pools[label])}.")
+            pools[label] = [pools[label][i] for i in idx]
+            stats["conformers"][label]["n_kept_by_choice"] = len(idx)
+            stats["conformers"][label]["n_final"] = len(idx)
+        (output / "keep_conformers.json").write_text(json.dumps(keep, indent=2) + "\n")
+        _log("--keep-conformers: " + ", ".join(f"{len(i)} {'reactant' if k == 'start' else 'product'} conformer(s)"
+                                               for k, i in keep.items()) + " kept.")
     built_chosen = None   # --pair-from with --atom-mapping: which of the built pairs (all in the pools) to search
     if pair_from != "both":
         from mepd.discovery.network_expansion import build_partners
@@ -1585,6 +1652,12 @@ def run_channels(
     Chain.model_validate(
         {"nodes": end_confs, "parameters": ChainInputs()}
     ).write_to_disk(conformers_dir / "end.xyz")
+    if options.pools_only:
+        stats["stopped_after"] = "pools"       # not a finished search that found nothing
+        _write_stats()
+        _log(f"--pools-only: {len(start_confs)} x {len(end_confs)} conformers ({len(start_confs) * len(end_confs)} "
+             f"pair(s)); stopping before pairing.")
+        return {"start": start_confs, "end": end_confs, "pairs": []}
 
     structures = start_confs + end_confs
     n_start = len(start_confs)
@@ -1725,6 +1798,8 @@ def run_channels(
                 run_inputs.engine.compute_energies([node])
                 e = node.energy
             energies.append(float(e))
+        if floor_before_keep is not None:      # --keep-conformers left the lowest out: still the floor
+            energies.append(floor_before_keep)
         run_inputs.path_min_inputs.network_floor_hartree = min(energies)
         stats["network_floor_hartree"] = min(energies)
     _run_msmep_pairs(

@@ -379,7 +379,26 @@ def channels(
         "the pools the table came from (--start-pool/--end-pool, e.g. an earlier --conformers-only run's "
         "conformers/start.xyz and end.xyz). Only the listed pairs are mapped, each for its listed mechanisms; one "
         "that does not give its mechanism, an index outside a pool, or a repeated entry stops the run. "
-        "--pairs-per-mechanism and --max-pairs do not apply. The list is kept as <output>/search_pairs.json.",
+        "--pairs-per-mechanism and --max-pairs do not apply. With --keep-conformers, start and end number the "
+        "KEPT conformers (as this run's pair_mechanisms.json does), not the source run's. The list is kept as "
+        "<output>/search_pairs.json.",
+    ),
+    keep_conformers: Optional[Path] = typer.Option(
+        None, "--keep-conformers",
+        help='Keep only these conformers of the final pools: a JSON {"start": [i, ...], "end": [j, ...]} of '
+        "indices as a run with the same pools numbers them (its conformers/start.xyz and end.xyz), applied after "
+        "the mirror-image merge (so give the run that run's conformers/*_pool.xyz as --start-pool/--end-pool: "
+        "the merge then comes out the same). Applied sorted: kept conformer k is the k-th smallest index listed. "
+        "A side left out is kept whole. Pairs, pair_mechanisms.json and --search-pairs then use the kept "
+        "conformers' numbering; barriers stay measured from the lowest reactant conformer, kept or not. A rerun "
+        "into a folder with paired results and another keep list (or none) is refused. --pair-from both only. "
+        "Kept as <output>/keep_conformers.json.",
+    ),
+    pools_only: bool = typer.Option(
+        False, "--pools-only",
+        help="Stop as soon as both final conformer pools are written (conformers/start.xyz and end.xyz, with "
+        "their saved pools), before pairing or atom mapping: what --conformers-only does, without its "
+        "pair mapping.",
     ),
     direct_only: Optional[bool] = typer.Option(
         None, "--direct-only/--allow-multistep",

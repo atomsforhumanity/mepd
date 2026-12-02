@@ -688,8 +688,12 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
         path_txt = (d / "path.txt").read_text().strip() if (d / "path.txt").exists() else ""
         alternates.append({"title": f"Alternate channel {_trailing_int(d)}", "steps": steps, "path": path_txt})
 
-    # Floor: lowest reactant conformer, and every reactant-side IRC end.
+    # Floor: lowest reactant conformer (one left out by --keep-conformers included), and every reactant-side IRC end.
     floor_candidates = [_node_energy(n) for n in (start_pool.nodes if start_pool is not None else [])]
+    try:
+        floor_candidates.append(json.loads((out / "stats.json").read_text())["conformers"]["start"]["lowest_energy_before_keep"])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
     for item in loaded + [s for a in alternates for s in a["steps"]]:
         irc = item["irc"]
         if irc is None or ref_start is None:
