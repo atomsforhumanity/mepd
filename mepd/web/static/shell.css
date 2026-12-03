@@ -609,6 +609,7 @@
 .ln-feed li.good { color: var(--chart-3); } .ln-feed li.warn { color: var(--warn); } .ln-feed li.muted { color: var(--muted); }
 .ln-counts { margin: 0; }
 .ln-link { display: flex; align-items: center; gap: 10px; margin: 6px 0 4px; }
+.job-view > .ln-link { margin: 6px 24px 4px; }   /* in line with the page's title and tabs */
 .ln-empty { padding: 40px; text-align: center; }
 .ln-label.product { font: 700 14px var(--font-ui); fill: var(--accent-strong); }
 

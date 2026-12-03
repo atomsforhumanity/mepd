@@ -18,6 +18,10 @@ change** at the bottom of the page.
 
 ## Pages
 
+The site is split into tools, one per kind of question, in the rail down
+the left: **Reaction channels**, the **Nanoreactor** and **Reaction networks**
+(experimental). The **Workbench** holds everything else on one canvas.
+
 - [Explore](explore): the network map, with one arrow per step, columns by
   the easiest way in, a barrier filter, and each molecule's neighbourhood.
 - [Orbitals](orbitals): the whole system's HOMO and LUMO, and each

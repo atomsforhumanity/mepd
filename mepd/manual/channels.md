@@ -2,10 +2,10 @@
 
 Reaction channels finds the transition states of one reaction: not only the
 one a single path search happens to cross, but the others that the two ends'
-conformers and atom mappings lead to, each checked by an IRC. The reaction box
-on the first screen (**Find its TSs**) runs it with the default settings.
-**Path › Reaction channels** (or `#/channels/new`) takes you through it step
-by step, so you can see and choose what gets searched.
+conformers and atom mappings lead to, each checked by an IRC.
+**Reaction channels** in the rail (or `/channels`; **Start** on Home opens it
+with the reaction typed there) takes you through it step by step, so you can
+see and choose what gets searched.
 
 The guided setup draws both ends in one 3D scene: reactant conformers on the
 left, product conformers on the right, each at a height set by its energy above
