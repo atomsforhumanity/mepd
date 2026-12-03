@@ -7,9 +7,9 @@ import { openChannelsSetup } from '../store.js';
 import { openTool, RailIcon } from './Rail.js';
 
 const EXAMPLE_REACTION = 'C=CCOC=C>>C=CCCC=O';
-// What the channels picture shows, in numbers (the guided run it was taken from: data/runs/channels-setup/devstop/ws6,
-// run j_c74ba5ef, 9 paths searched).
-const PICTURED = 'the oxy-Cope rearrangement with two waters; six routes to the product, the lowest over 49.7 kcal/mol through three intermediates';
+// What the channels picture shows, in numbers (Jan, 2026-12-03: "Show claisen"; the guided run it was taken from:
+// data/runs/tool-sites/ws, run j_360c0ebd, 6 paths searched), the same reaction the box starts with.
+const PICTURED = 'the Claisen rearrangement; two channels found, the chair TS at 32.8 kcal/mol in front and one at 69.8 behind it';
 
 const Arrow = () => html`<svg class="home-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>`;
 
@@ -24,7 +24,7 @@ export function Home() {
 
     <section class="home-feature" aria-labelledby="home-ch">
       <a class="home-shot" href="#/channels" onClick=${(e) => { e.preventDefault(); openTool('channels'); }}>
-        <img src="/static/img/home-channels.webp" alt="Reaction channels on the oxy-Cope rearrangement with two waters: the reactant's and product's conformers below, the six routes found between them above, the lowest drawn bold at its energies with its four transition states" />
+        <img src="/static/img/home-channels.webp" alt="Reaction channels on the Claisen rearrangement: the reactant's and product's conformers below, and the two channels found between them above at their energies, the lowest (32.8 kcal/mol) drawn bold with its chair transition state" />
       </a>
       <div class="home-feature-text">
         <span class="home-label">${RailIcon.channels} Reaction channels</span>

@@ -48,7 +48,7 @@
 .home-shot img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .home-shot:hover { border-color: var(--accent); box-shadow: var(--shadow); }
 .home-feature { display: grid; grid-template-columns: minmax(0, 1.6fr) minmax(300px, 1fr); gap: 36px; align-items: center; }
-.home-feature .home-shot { aspect-ratio: 16 / 10; }
+.home-feature .home-shot { aspect-ratio: 5 / 4; }
 .home-feature h2 { margin: 12px 0 10px; font: 600 34px/1.12 var(--font-serif); color: var(--heading); text-wrap: balance; }
 .home-feature p { margin: 0; font-size: 16px; line-height: 1.5; color: var(--text); }
 .home-row { display: flex; gap: 8px; margin-top: 22px; }
