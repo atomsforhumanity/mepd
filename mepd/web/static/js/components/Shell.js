@@ -9,6 +9,7 @@ import { closeDrawer, goBack, openTab, replaceView, set, state, upLevel, useStor
 import { cls } from '../util.js';
 import { toolStart } from '../tools.js';
 import { useMap } from '../quests.js';
+import { FurtherReading, pageTopic } from './FurtherReading.js';
 import { ProfilesView } from './Profiles.js';
 import { ReferencesView } from './References.js';
 import { QuestMap } from './Welcome.js';
@@ -54,6 +55,7 @@ export function TopBar() {
   const demo = useStore((s) => s.demo);
   const auth = useStore((s) => s.auth);
   const sandboxes = useStore((s) => s.sandboxes || []);
+  const topic = useStore((s) => pageTopic(s.view, s));
   const toggle = (d) => (view.drawer === d ? closeDrawer() : set({ view: { ...view, drawer: d } }));
   return html`
     <header class="topbar wb-topbar">
@@ -71,6 +73,7 @@ export function TopBar() {
       ${sandboxes.length > 0 && view.tab !== 'sandbox' && html`<button class="btn small sandbox-return"
         title=${`Back to the reactor: ${sandboxes[0].names}${sandboxes.length > 1 ? ` (and ${sandboxes.length - 1} more)` : ''}`}
         onClick=${() => set({ view: { tab: 'sandbox', jobId: null, sandbox: sandboxes[0] } })}>◉ Reactor</button>`}
+      <${FurtherReading} topic=${topic} className="wb-top-btn" />
       <button class=${cls('wb-top-btn', view.drawer === 'learn' && 'on')} onClick=${() => toggle('learn')} title="How things work, words, references, your tools">
         ${Icon.learn}<span>Learn</span></button>
       <button class=${cls('wb-top-btn icon-only', view.drawer === 'settings' && 'on')} onClick=${() => toggle('settings')} aria-label="Settings" title="Settings: level of theory and preferences">
