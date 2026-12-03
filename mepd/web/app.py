@@ -1858,6 +1858,13 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
 
         return references()
 
+    @app.get("/api/further-reading")
+    def get_further_reading():
+        """Each page's further reading: the work that led to it (top bar)."""
+        from mepd.web.references import further_reading
+
+        return further_reading()
+
     # --------------------------------------------------------- profiles
     @app.get("/api/profiles/{name}", response_class=PlainTextResponse)
     def get_profile(name: str):

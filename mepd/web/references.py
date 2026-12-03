@@ -295,3 +295,138 @@ def references() -> list[dict]:
                    "note": m["method"], "cite": m["cite"]} for stage, m in RETRO.items()],
     }
     return [_with_links(e) for e in [*_OTHER, expansion, nanoreactor, retro, kinetics, complexes]]
+
+
+# ------------------------------------------------------------ further reading
+# "Further reading" (FurtherReading.js): per topic, the work that led to that page. Edit here only.
+# Topics: "home", the tools ("channels", "nanoreactor", "networks"), and the workbench's pages
+# ("graph", "reaction", "analyze:<view>", "job:<op>" for a calculation's page by its operation).
+#   refs:   the References section "All references for ..." opens, or None
+#   dois:   citations taken from references() by DOI (never new ones; the test checks)
+#   stacks: True shows STACKS_CHANNELS
+# Each DOI's link reads LABELS[doi][0]; its title (Crossref, checked 2026-12-03) is shown under it.
+
+# Our Stacks pubs on the TS channels search. Not released yet: fill in each "url" (and the
+# collection's) once Jan has uploaded them; until one is set they show as "(links coming)".
+# Pub 1 (the Method) first. Titles change with the final rerun: update them here.
+STACKS_CHANNELS = {
+    "label": "Stacks pubs on the TS channels search",
+    "url": None,
+    "pubs": [
+        {"title": "Searching for the lowest transition state from several conformer pairs and atom mappings", "url": None},
+        {"title": "Of 20 Claisen conformer pairs searched alone, 10 reach the chair TS and 8 a higher TS", "url": None},
+        {"title": "At g-xTB, 54.3% of 111,163 Reaction-QM reactions have a route below the listed TS", "url": None},
+        {"title": "Most routes below Reaction-QM's TSs pass through an intermediate, two thirds by highest TS",
+         "url": None},
+        {"title": "The dataset's pair finds a lower route for 46 of 161 Reaction-QM reactions, five pairs 121",
+         "url": None},
+        {"title": "The TS channels search misses a lower route in about 1 in 7 valid Reaction-QM reactions", "url": None},
+        {"title": "In 6.0% of Reaction-QM reactions, the TS's IRC misses a listed reactant or product", "url": None},
+        {"title": "At DFT, 20 of 50 g-xTB routes below Reaction-QM TSs stay lower, and in 24 a TS fails", "url": None},
+    ],
+}
+
+LABELS = {
+    "10.26434/chemrxiv.15006363/v1": ("Estrada Pabón et al., ChemRxiv 2026",
+                                      "A Recursive Algorithm for Finding Multi-Step Reaction Mechanisms"),
+    "10.1038/nchem.2099": ("Wang et al., Nat. Chem. 2014", "Discovering chemistry with an ab initio nanoreactor"),
+    "10.1002/jcc.23271": ("Zimmerman, J. Comput. Chem. 2013",
+                          "Automated discovery of chemically reasonable elementary reaction steps"),
+    "10.1038/s43588-021-00101-3": ("Zhao and Savoie, Nat. Comput. Sci. 2021",
+                                   "Simultaneously improving reaction coverage and computational cost in automated "
+                                   "reaction prediction tasks"),
+    "10.1006/jcat.2001.3396": ("Campbell, J. Catal. 2001", "Finding the Rate-Determining Step in a Mechanism"),
+    "10.1021/ja9000097": ("Stegelmann et al., J. Am. Chem. Soc. 2009",
+                          "Degree of Rate Control: How Much the Energies of Intermediates and Transition States "
+                          "Control Rates"),
+    "10.1063/1.438959": ("Miller et al., J. Chem. Phys. 1980", "Reaction path Hamiltonian for polyatomic molecules"),
+    "10.1021/acs.jcim.5b00654": ("Riniker and Landrum, J. Chem. Inf. Model. 2015",
+                                 "Better Informed Distance Geometry: Using What We Know To Improve Conformation "
+                                 "Generation"),
+    "10.1039/C9CP06869D": ("Pracht et al., Phys. Chem. Chem. Phys. 2020",
+                           "Automated exploration of the low-energy chemical space with fast quantum chemical methods"),
+    "10.1002/anie.202214477": ("Plett and Grimme, Angew. Chem. 2023",
+                               "Automated and Efficient Generation of General Molecular Aggregate Structures"),
+    "10.1021/acs.jctc.1c00471": ("Ehlert et al., J. Chem. Theory Comput. 2021",
+                                 "Robust and Efficient Implicit Solvation Model for Fast Semiempirical Methods"),
+    "10.1021/cr00002a004": ("Hansch et al., Chem. Rev. 1991",
+                            "A survey of Hammett substituent constants and resonance and field parameters"),
+    "10.1021/jp962071j": ("Svensson et al., J. Phys. Chem. 1996",
+                          "ONIOM: A Multilayered Integrated MO + MM Method for Geometry Optimizations and Single "
+                          "Point Energy Predictions"),
+    "10.1002/anie.200802019": ("Senn and Thiel, Angew. Chem. 2009", "QM/MM Methods for Biomolecular Systems"),
+    "10.1021/acs.jcim.1c00203": ("Eberhardt et al., J. Chem. Inf. Model. 2021",
+                                 "AutoDock Vina 1.2.0: New Docking Methods, Expanded Force Field, and Python Bindings"),
+}
+
+_MSMEP = "10.26434/chemrxiv.15006363/v1"
+_NANOREACTOR = {"refs": "Nanoreactor", "dois": ["10.1038/nchem.2099"]}
+_CHANNELS = {"refs": "Reaction channels", "stacks": True}
+_EXPANSION = {"refs": "Reaction network expansion", "dois": ["10.1002/jcc.23271", "10.1038/s43588-021-00101-3"]}
+_PATHS = {"refs": "Path search", "dois": [_MSMEP]}
+_QMMM = {"refs": "QM/MM", "dois": ["10.1021/jp962071j", "10.1002/anie.200802019"]}
+_PROTEIN = {"refs": "Reactions in a protein (QM/MM)", "dois": ["10.1021/acs.jcim.1c00203"]}
+_VRI = {"refs": "Valley-ridge inflection", "dois": ["10.1063/1.438959"]}
+
+FURTHER_READING = {
+    # Home: what its tools start (Reaction channels, Nanoreactor, Reaction networks).
+    "home": {"refs": None, "stacks": True, "dois": ["10.1038/nchem.2099", "10.1002/jcc.23271"]},
+    "channels": _CHANNELS,
+    "nanoreactor": _NANOREACTOR,
+    "networks": _EXPANSION,
+    # The workbench.
+    "graph": _PATHS,
+    "reaction": _PATHS,
+    "analyze:reactions": _PATHS,
+    "analyze:kinetics": {"refs": "Kinetics", "dois": ["10.1006/jcat.2001.3396", "10.1021/ja9000097"]},
+    # A calculation's page: the References section its "?" (explain.json) points at, and the
+    # citations of that section's main method(s). (A tool's own runs show the tool's topic.)
+    "job:channels-more": _CHANNELS,
+    "job:nanoreactor-more": _NANOREACTOR,
+    "job:ts": _PATHS,
+    "job:network-splits": _PATHS,
+    "job:conformers": {"refs": "Conformers", "dois": ["10.1021/acs.jcim.5b00654", "10.1039/C9CP06869D"]},
+    "job:complex": {"refs": "Complexes", "dois": ["10.1002/anie.202214477"]},
+    "job:solvent": {"refs": "Solvent effects and reaction conditions", "dois": ["10.1021/acs.jctc.1c00471"]},
+    "job:substituents": {"refs": "Substituent effects", "dois": ["10.1021/cr00002a004"]},
+    "job:vri": _VRI,
+    "job:vri-check": _VRI,
+    "job:vri-surface": _VRI,
+    "job:qmmm-build": _QMMM,
+    "job:qmmm-inspect": _QMMM,
+    "job:qmmm-reaction": _QMMM,
+    "job:qmmm-embed": _QMMM,
+    "job:qmmm-protein-sites": _PROTEIN,
+    "job:qmmm-protein-build": _PROTEIN,
+}
+
+# Pages with no published work in references() to point at (yet): no button is shown.
+FURTHER_READING_NONE_YET = {
+    "jobs": "the list of calculations",
+    "design": "molecule builder (RDKit); its orbital panels have their own References sections",
+    "analyze:landscape": "mepd's own drawing of the kinetics run",
+    "job:retrosynthesis": "its search (Retro*) is cited by arXiv id only, with no link",
+    "job:reaction-retry": "its \"?\" points at a References section (Solvation) that does not exist",
+    **{f"job:{op}": "no References section for this operation" for op in [
+        "tsopt", "design-tsopt", "optimize", "design-optimize", "hessian-sample", "hessian-global",
+        "mechanochem", "variant-fast", "variant-reopt", "orbitals"]},
+}
+
+
+def further_reading() -> dict:
+    """{topics: {topic: {refs, links: [{label, title, url} | {label, url, pubs}]}}, none_yet: {topic: why}}"""
+    by_doi = {}
+    for group in references():
+        for item in group["items"]:
+            for c in item["cite"]:
+                if c["url"]:
+                    by_doi.setdefault(c["url"].removeprefix("https://doi.org/").lower(), c)
+    topics = {}
+    for topic, entry in FURTHER_READING.items():
+        links = [STACKS_CHANNELS] if entry.get("stacks") else []
+        for doi in entry.get("dois", []):
+            label, title = LABELS[doi]
+            links.append({"label": label, "title": title, "text": by_doi[doi.lower()]["text"],
+                          "url": by_doi[doi.lower()]["url"]})
+        topics[topic] = {"refs": entry.get("refs"), "links": links}
+    return {"topics": topics, "none_yet": FURTHER_READING_NONE_YET}
