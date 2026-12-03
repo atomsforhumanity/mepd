@@ -1257,3 +1257,16 @@ circle.ld-hit { fill: transparent; stroke: none; pointer-events: all; }
 .chg-conf:hover { border-color: var(--accent); }
 .chg-conf.on { background: var(--accent-soft); border-color: var(--accent); }
 .entry-confs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 4px 0 8px; }
+
+/* ---------- Further reading (components/FurtherReading.js): a page's sources, under its button */
+.fr { display: inline-flex; }
+.fr-btn { display: inline-flex; align-items: center; gap: 5px; height: 26px; padding: 0 8px; border: 1px solid var(--border-strong);
+  border-radius: var(--radius); background: var(--panel); color: var(--accent); font: 500 12px/1 var(--font-ui); cursor: pointer; white-space: nowrap; }
+.fr-btn svg, .fr .wb-top-btn svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; }
+.fr .wb-top-btn svg { width: 19px; height: 19px; stroke: var(--accent); }
+.fr-btn:hover, .fr-btn.on { border-color: var(--accent); background: var(--accent-soft); }
+.fr-pop { max-width: calc(100vw - 24px); }
+.fr-list { list-style: none; padding-left: 0 !important; gap: 8px !important; margin-top: 4px !important; }
+.fr-list > li { padding-left: 8px; border-left: 2px solid var(--border-strong); overflow-wrap: anywhere; }
+.fr-title { font-size: 12px; color: var(--muted); }
+.fr-pubs { margin-top: 4px !important; font-size: 12px; color: var(--muted); }
