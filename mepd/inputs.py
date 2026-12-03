@@ -530,6 +530,10 @@ class AtomMappingInputs:
     # ...a mapping with more bond changes than SLAPMapper's minimal one must
     # beat its relaxed barrier by more than this (kcal/mol), or SLAPMapper's is kept.
     relax_margin: float = 5.0
+    # channels --pair-from: a built partner that breaks bonds is first minimized with the broken pairs kept at
+    # least built_pair_mapping.KEEP_APART_ANGSTROM apart, then freely (--build-keep-apart). Off by default: the
+    # default builds stay as they were (Jan, 2026-12-03: options, not new defaults).
+    build_keep_apart: bool = False
     rebuild_on_split: str = None
     # metric "rmsd-geodesic": only candidates within this many standard
     # deviations of the lowest endpoint RMSD are scored by geodesic distance.

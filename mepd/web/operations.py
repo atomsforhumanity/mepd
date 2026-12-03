@@ -298,6 +298,12 @@ class ChannelsParams(Params):
         labels={"both": "Both sides sampled", "start": "Reactant conformers, products built",
                 "end": "Product conformers, reactants built",
                 "start+end": "Each side's conformers, partners built"}, requires="search=all")
+    build_keep_apart: bool = P(False, "Keep broken bonds apart when building", "Partners built: one that breaks bonds "
+                               "(a Diels-Alder's reactants built from its product) is first minimized with the broken "
+                               "pairs kept at least 3.2 Å apart, then freely; without it such pieces can fall back "
+                               "together and the build is dropped. Off: as mepd channels builds by default.",
+                               cli="--build-keep-apart", kind="switch", group="Pairs", advanced=True,
+                               requires="search=all")
     rebuild_splits_from: Literal["none", "start", "end"] = P(
         "none", "Rebuild at splits", "Experimental: at every split, rebuild each new leg's product from its "
         "start (or its start from its product), kept only if bonds and stereochemistry survive.",

@@ -45,7 +45,7 @@ def _no_optimizer(monkeypatch):
     """Minimization returns the embedded guess."""
     import mepd.built_pair_mapping as bp
 
-    monkeypatch.setattr(bp, "_minimize", lambda guesses, run_inputs: list(guesses))
+    monkeypatch.setattr(bp, "_minimize", lambda guesses, run_inputs, apart=None: list(guesses))
 
 
 def _rank_by_bond_changes(monkeypatch, seen: list):
@@ -97,7 +97,7 @@ def test_failed_build_falls_back_to_an_equivalent_site_and_says_so(monkeypatch):
     start, end = _acetone_and_enol()
     m = check_atom_mapping(start, end)
     given = bp._edges(realign_end_to_start(m, end))
-    monkeypatch.setattr(bp, "_minimize", lambda guesses, ri: [None if bp._edges(g) == given else g for g in guesses])
+    monkeypatch.setattr(bp, "_minimize", lambda guesses, ri, apart=None: [None if bp._edges(g) == given else g for g in guesses])
     _rank_by_bond_changes(monkeypatch, [])
     lines: list = []
     out = bp.build_and_rank(start, end, [m], "start", RunInputs(engine_name="gxtb"), echo=lines.append)
@@ -132,7 +132,7 @@ def test_partners_whose_bonds_change_are_dropped_with_a_warning(monkeypatch):
 
     start, end = _acetone_and_enol()
 
-    def minimize(guesses, run_inputs):     # every one-H product fails to minimize
+    def minimize(guesses, run_inputs, apart=None):     # every one-H product fails to minimize
         return [None if len(bp._edges(start) ^ bp._edges(g)) == 2 else g for g in guesses]
 
     monkeypatch.setattr(bp, "_minimize", minimize)
@@ -250,3 +250,63 @@ def test_built_pairs_are_scored_by_the_atom_mapping_metric(monkeypatch, metric):
     else:   # geodesic-distance, and snap-gi-xtb without xtb: the GI length
         cand = sel.MappingCandidate(label="pair", end_structure=end, atom_map=None)
         assert got == pytest.approx(float(sel._interpolate(cand, start, ri)[1].length))
+
+
+def test_a_build_that_breaks_bonds_keeps_its_pieces_apart_while_it_first_relaxes():
+    """Butadiene + ethene built in cyclohexene's frame (a Diels-Alder's reactants from its product): minimized at
+    once, the pieces embedded ~3 Å apart with sp3 carbons fall back into the ring and the build was dropped. Held
+    apart first (the one-sided spring really acts on the optimization: the broken pairs stay >= ~3 Å), then
+    minimized freely, they stay a complex with exactly the reactants' bonds."""
+    import numpy as np
+    from qcref.constants import ANGSTROM_TO_BOHR
+
+    import mepd.built_pair_mapping as bp
+    from mepd.discovery.network_expansion import embed_product
+    from mepd.inputs import RunInputs
+    from mepd.nodes.node import StructureNode
+
+    ring = _embedded("C1=CCCCC1", 3)            # C0=C1 the new double bond; C2-C3 and C4-C5 the bonds formed
+    have = bp._edges(ring)
+    broken = [(2, 3), (4, 5)]
+    assert set(broken) <= have
+    want = have - set(broken)
+    xyz = embed_product(list(ring.symbols), np.asarray(ring.geometry).reshape(-1, 3) / ANGSTROM_TO_BOHR, want)
+    guess = ring.model_copy(update={"geometry": np.asarray(xyz) * ANGSTROM_TO_BOHR})
+    ri = RunInputs(engine_name="gxtb")
+
+    def gap(structure, i, j):
+        x = np.asarray(structure.geometry).reshape(-1, 3) / ANGSTROM_TO_BOHR
+        return float(np.linalg.norm(x[i] - x[j]))
+
+    held = bp._keep_apart_engine(ri.engine, broken).compute_geometry_optimization(
+        StructureNode(structure=guess), keywords={"coordsys": "cart", "maxit": 500})[-1].structure
+    assert min(gap(held, i, j) for i, j in broken) > 3.0
+    built = bp._minimize([guess], ri, [broken])[0]
+    assert built is not None and bp._edges(built) == want
+
+
+def test_keeping_broken_bonds_apart_is_an_option_off_by_default(monkeypatch):
+    """--build-keep-apart changes which partners survive, so it is opt-in (Jan, 2026-12-03: options in mepd web, the
+    code's defaults unchanged): by default no build is held apart; with it, a build that breaks a bond is."""
+    import mepd.built_pair_mapping as bp
+    from mepd.atom_mapping import check_atom_mapping
+    from mepd.channel_search import ChannelsOptions
+    from mepd.inputs import AtomMappingInputs, RunInputs
+
+    assert AtomMappingInputs().build_keep_apart is False and ChannelsOptions().build_keep_apart is False
+    seen = []
+
+    def minimize(guesses, run_inputs, apart=None):
+        seen.append(apart)
+        return list(guesses)
+
+    monkeypatch.setattr(bp, "_minimize", minimize)
+    _rank_by_bond_changes(monkeypatch, [])
+    start, end = _acetone_and_enol()           # the enol built from acetone breaks a C-H bond
+    ri = RunInputs(engine_name="gxtb")
+    bp.build_and_rank(start, end, [check_atom_mapping(start, end)], "start", ri, echo=lambda s: None)
+    assert seen and all(not any(a or []) for a in seen)
+    seen.clear()
+    ri.atom_mapping_inputs.build_keep_apart = True
+    bp.build_and_rank(start, end, [check_atom_mapping(start, end)], "start", ri, echo=lambda s: None)
+    assert any(any(a or []) for a in seen)

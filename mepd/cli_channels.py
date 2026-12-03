@@ -115,6 +115,12 @@ def channels(
         "(xyz + energies) and a scores.txt comparing all three selection metrics "
         "per candidate go to <output>/realign_debug/.",
     ),
+    build_keep_apart: bool = typer.Option(
+        False, "--build-keep-apart",
+        help="--pair-from: a built partner that breaks bonds (e.g. a Diels-Alder's reactants built from its product) "
+        "is first minimized with the broken pairs kept at least 3.2 A apart, then freely. Without it, such pieces "
+        "embedded ~3 A apart can fall straight back together on minimization and the build is dropped. Off by default.",
+    ),
     atom_mapping_candidates: int = typer.Option(
         3, "--atom-mapping-candidates",
         help="--pair-from with --atom-mapping: the most path searches. Every conformer builds its partner "

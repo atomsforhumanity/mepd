@@ -1004,6 +1004,7 @@ class ChannelsOptions:
     atom_mapping: bool = True
     debug_dump: bool = False
     atom_mapping_candidates: int = 3
+    build_keep_apart: bool = False
     explore_mechanisms: int = 0
     relax_mechanisms: Optional[int] = None
     relax_margin: Optional[float] = None
@@ -1218,6 +1219,7 @@ def apply_options(run_inputs: RunInputs, options: ChannelsOptions) -> None:
     run_inputs.path_min_inputs.hessian_minimum_frequency_cutoff = options.hessian_minimum_frequency_cutoff
     run_inputs.path_min_inputs.hessian_minima_rescue_displacement = options.hessian_minima_rescue_displacement
     run_inputs.atom_mapping_inputs.n_candidates = options.atom_mapping_candidates
+    run_inputs.atom_mapping_inputs.build_keep_apart = options.build_keep_apart
     run_inputs.atom_mapping_inputs.metric = options.atom_mapping_metric
     if options.atom_mapping_rmsd_window is not None:
         run_inputs.atom_mapping_inputs.rmsd_window = options.atom_mapping_rmsd_window
