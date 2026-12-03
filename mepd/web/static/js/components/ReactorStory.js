@@ -106,6 +106,6 @@ export function ReactorStory({ job }) {
         <b>Collide</b> (with “keep going” on), or drag an atom of one molecule into another and hold it there.</p>
       <div class="row">${again && html`<button class="btn primary" onClick=${() => reactorFor(again)}>Run it again</button>`}</div>
     </div>`}
-    ${!busy && html`<p class="small muted story-again">${n > 0 && again && html`<a href="#" onClick=${(e) => { e.preventDefault(); reactorFor(again); }}>Run the reactor again</a> · `}<a href="#" onClick=${(e) => { e.preventDefault(); set({ view: { tab: 'welcome', jobId: null } }); }}>Try another molecule</a></p>`}
+    ${!busy && html`<p class="small muted story-again">${n > 0 && again && html`<a href="#" onClick=${(e) => { e.preventDefault(); reactorFor(again); }}>Run the reactor again</a> · `}<a href="#" onClick=${(e) => { e.preventDefault(); set({ view: { tab: 'reactor-setup', jobId: null, mix: '' } }); }}>Try other molecules</a></p>`}
   </div>`;
 }

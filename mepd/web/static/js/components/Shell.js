@@ -7,6 +7,7 @@ import { html, useEffect, useState } from '../lib.js';
 import { api } from '../api.js';
 import { closeDrawer, goBack, openTab, replaceView, set, state, upLevel, useStore } from '../store.js';
 import { cls } from '../util.js';
+import { toolStart } from '../tools.js';
 import { useMap } from '../quests.js';
 import { ProfilesView } from './Profiles.js';
 import { ReferencesView } from './References.js';
@@ -33,7 +34,7 @@ export function useSandboxes() {
       if (v.tab === 'sandbox' && v.sandbox && !v.sandbox.symbols) {
         // An address (#/reactor/<id>): the reactor it names, if it still runs.
         const sb = list.find((x) => x.id === v.sandbox.id);
-        replaceView(sb ? { ...v, sandbox: sb } : { tab: 'graph', jobId: null }, { sandboxes: list });
+        replaceView(sb ? { ...v, sandbox: sb } : toolStart('nanoreactor'), { sandboxes: list });   // ended: the Nanoreactor page
       } else if (!backToReactor && list.length && v.tab === 'graph') {
         replaceView({ tab: 'sandbox', jobId: null, sandbox: list[0] }, { sandboxes: list });
       } else set({ sandboxes: list });

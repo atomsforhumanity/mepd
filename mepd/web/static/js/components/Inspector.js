@@ -441,7 +441,7 @@ function WorkspaceSummary({ workspace }) {
       </div>
       ${best ? html`<button class="bulb" onClick=${() => openReaction(best.e.id)} title=${`${name(best.e.source)} → ${name(best.e.target)}`}>
           <span class="bulb-mark" aria-hidden="true">◆</span><b>Watch the fastest step</b><span class="bulb-num">${fmtKcal(best.v)}</span></button>`
-        : !ss.length ? html`<button class="bulb" onClick=${() => set({ view: { tab: 'welcome', jobId: null } })}>
+        : !ss.length ? html`<button class="bulb" onClick=${() => set({ view: { tab: 'design', jobId: null } })}>
           <span class="bulb-mark" aria-hidden="true">◆</span><b>Add a molecule</b></button>` : null}
       <p class="small muted ws-tip">Click anything to see what you can do with it. Shift-click for several.</p>
     </div>

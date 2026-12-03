@@ -249,7 +249,12 @@ export function parseHash(hash) {
   const m = /^#\/([^?]*)(?:\?(.*))?$/.exec(hash || '');
   if (!m) return null;
   const parts = m[1].split('/').filter(Boolean).map(decodeURIComponent);
-  const q = Object.fromEntries((m[2] || '').split('&').filter(Boolean).map((kv) => kv.split('=').map(decodeURIComponent)));
+  // Split each pair at its first '=' only: a reaction typed into the address keeps its own (rx=C=CCOC=C>>C=CCCC=O).
+  const q = Object.fromEntries((m[2] || '').split('&').filter(Boolean).map((kv) => {
+    const at = kv.indexOf('=');
+    const [k, val] = at < 0 ? [kv, ''] : [kv.slice(0, at), kv.slice(at + 1)];
+    try { return [decodeURIComponent(k), decodeURIComponent(val)]; } catch { return [k, val]; }
+  }));
   const drawer = ['settings', 'learn'].includes(q.d) ? q.d : null;
   const base = { jobId: null, drawer };
   switch (parts[0]) {
