@@ -19,7 +19,7 @@
 import { html, useEffect, useMemo, useRef, useState } from '../lib.js';
 import { api, attempt } from '../api.js';
 import { guideView, openJob, prefs, set, state, update, useStore } from '../store.js';
-import { depictUrl, fmtKcal } from '../util.js';
+import { depictUrl, fmtAgo, fmtKcal } from '../util.js';
 import { ProfilePicker, defaultProfile } from './Actions.js';
 import { Field, rememberedValues, requirementMet } from './ParamForm.js';
 import { spinName, usePreview } from './ReactorSetup.js';
@@ -651,10 +651,13 @@ export function ChannelsSetup() {
   const allJobs = useStore((s) => s.jobs);
   const [text, setText] = useState(view.rx || EXAMPLE);
   useEffect(() => { if (view.rx) setText(view.rx); }, [view.rx]);
+  const [touched, setTouched] = useState(false);   // step 1 edited since this setup was opened
+  const aFiles = useRef(null);                      // the uploaded ends this page's setup was made from
+  const ownRx = useRef(null);                       // a reaction this page put in the address itself
   const [step, setStep] = useState(jobC ? 3 : jobA ? 1 : 0);
   // the address changed from outside (a link, Back, a fresh #/channels/new): follow it
   useEffect(() => { if (jobC) setStep(3); else if (!jobA) setStep((s) => (s > 1 ? 0 : s)); else setStep((s) => (s === 0 ? 1 : s)); }, [jobA, jobC]);
-  useEffect(() => { if (!jobA && view.rx) setStep(0); }, [view.rx]);     // a new reaction's address: start at its first step
+  useEffect(() => { if (!jobA && view.rx && view.rx !== ownRx.current) setStep(0); }, [view.rx]);     // a new reaction's address: start at its first step
   const [profile, setProfile] = useState(() => defaultProfile());
   const [spinMode, setSpinMode] = useState('species');
   const [otherMult, setOtherMult] = useState(1);
@@ -690,6 +693,12 @@ export function ChannelsSetup() {
   const names = (side) => side.map((m) => info[m]?.name || info[m]?.canonical || m).join(' + ');
   const step1Ok = useFiles || (smilesReady && !missing && !chargeOff && spinOk && !same
     && !(demo && reaction.length > demo.max_smiles_length));
+  // The setup on the page belongs to one reaction, spin and pair of ends. Step 1 edited to another makes Next start a
+  // new setup instead of reopening this one's conformers (Jan: a new SMILES + Next after a Claisen run showed the
+  // Claisen's); the old one stays under Or continue one.
+  const filesKey = useFiles ? [files.R, files.P].map((f) => `${f.name}:${f.size}:${f.lastModified}`).join('|') : '';
+  const changed = !!jobA && step1Ok && touched && ((useFiles ? filesKey !== aFiles.current : reaction !== (view.rx || ''))
+    || (recA?.multiplicity != null && mult !== recA.multiplicity));
 
   // ---- step 2: the conformers (job A) and their comparison (job B)
   const A = useGuide(jobA), B = useGuide(jobB);
@@ -896,6 +905,7 @@ export function ChannelsSetup() {
         label: `Reaction channels setup: conformers, ${label}` });
       prefs.set('profile', profile);
       setDropped({ R: new Set(), P: new Set() }); setSelState({ R: null, P: null }); setPaths([]); setDiscarded(new Set()); setMechOff(new Set()); setNote('');
+      aFiles.current = filesKey; setTouched(false); ownRx.current = useFiles ? '' : reaction;
       set({ view: { ...state.view, job: jobs[0].id, cmp: null, chrun: null, rx: useFiles ? '' : reaction } });
     });
     setBusy(null);
@@ -1025,10 +1035,20 @@ export function ChannelsSetup() {
     const v = guideView(j);
     if (!v) return;
     setDropped({ R: new Set(), P: new Set() }); setSelState({ R: null, P: null }); setPaths([]); setDiscarded(new Set()); setMechOff(new Set()); setNote('');
+    setTouched(false); aFiles.current = null;
     if (v.rx) setText(v.rx);
     set({ view: v });
     setStep(v.chrun ? 3 : 1);
   };
+  // a new setup for what step 1 now holds (its conformers not found yet); the old one is kept, under Or continue one
+  const startOver = () => {
+    setDropped({ R: new Set(), P: new Set() }); setSelState({ R: null, P: null }); setPaths([]); setDiscarded(new Set()); setMechOff(new Set()); setNote('');
+    setTouched(false); aFiles.current = null;
+    ownRx.current = useFiles ? '' : reaction;
+    set({ view: { ...state.view, job: null, cmp: null, chrun: null, rx: useFiles ? '' : reaction } });
+    setStep(1);
+  };
+  const toStep = (i) => (changed && i >= 1 ? startOver() : setStep(i));
 
   let panel;
   if (step === 0) {
@@ -1036,7 +1056,7 @@ export function ChannelsSetup() {
       <h2>What reacts?${help('what-goes-in', 'What goes in')}</h2>
       <label class="chg-rx"><span class="sr-only">Reaction SMILES</span>
         <input class=${`mono ${text.trim() && !useFiles && (!parsed || mols.some((m) => info[m]?.error)) ? 'bad' : ''}`} spellcheck="false" autocomplete="off"
-          placeholder=${`reactants>>products, e.g. ${EXAMPLE}`} value=${text} disabled=${useFiles} onInput=${(e) => setText(e.target.value)} /></label>
+          placeholder=${`reactants>>products, e.g. ${EXAMPLE}`} value=${text} disabled=${useFiles} onInput=${(e) => { setText(e.target.value); setTouched(true); }} /></label>
       ${!useFiles && smilesReady && html`<div class="chg-scheme">
         <img src=${depictUrl(smilesOf(R), 260, 110)} alt=${names(R)} /><span aria-hidden="true">→</span><img src=${depictUrl(smilesOf(Pr), 260, 110)} alt=${names(Pr)} /></div>`}
       ${!useFiles && smilesReady && html`<p class="chg-facts">${atoms} atoms · charge ${signed(chargeR).replace('+', '')} · ${spinName(mult)}${!missing && !chargeOff && !same ? html` · <span class="chg-ok">same atoms on both sides</span>` : ''}</p>`}
@@ -1049,21 +1069,22 @@ export function ChannelsSetup() {
       ${!useFiles && same && html`<p class="chg-warn">Both sides are the same molecules.</p>`}
       <details class="chg-more"><summary>More</summary>
         <label class="field"><span class="field-label">Spin</span>
-          ${!useFiles && html`<select value=${spinMode} onChange=${(e) => { setSpinMode(e.target.value); if (e.target.value === 'other') setOtherMult(mult); }}>
+          ${!useFiles && html`<select value=${spinMode} onChange=${(e) => { setSpinMode(e.target.value); setTouched(true); if (e.target.value === 'other') setOtherMult(mult); }}>
             <option value="species">From the reactants: ${spinName(fromSpecies)}</option>
             <option value="lowest">Lowest: ${spinName(lowest)}</option>
             <option value="other">Other…</option>
           </select>`}
-          ${(spinMode === 'other' || useFiles) && html`<input type="number" min="1" step="1" aria-label="Multiplicity" value=${otherMult} onInput=${(e) => setOtherMult(parseInt(e.target.value, 10) || 1)} />`}</label>
+          ${(spinMode === 'other' || useFiles) && html`<input type="number" min="1" step="1" aria-label="Multiplicity" value=${otherMult} onInput=${(e) => { setOtherMult(parseInt(e.target.value, 10) || 1); setTouched(true); }} />`}</label>
         <div class="field"><span class="field-label">Use my own structures (.xyz)</span>
-          <label class="chg-file">Reactant <input type="file" accept=".xyz" onChange=${(e) => setFiles({ ...files, R: e.target.files[0] || null })} /></label>
-          <label class="chg-file">Product <input type="file" accept=".xyz" onChange=${(e) => setFiles({ ...files, P: e.target.files[0] || null })} /></label>
+          <label class="chg-file">Reactant <input type="file" accept=".xyz" onChange=${(e) => { setFiles({ ...files, R: e.target.files[0] || null }); setTouched(true); }} /></label>
+          <label class="chg-file">Product <input type="file" accept=".xyz" onChange=${(e) => { setFiles({ ...files, P: e.target.files[0] || null }); setTouched(true); }} /></label>
           ${useFiles && html`<label class="chg-file">Charge <input type="number" step="1" value=${charge} onInput=${(e) => setCharge(parseInt(e.target.value, 10) || 0)} /></label>`}</div>
       </details>
-      <div class="chg-go"><button class="btn primary" disabled=${!step1Ok} onClick=${() => setStep(1)}>Next ›</button></div>
+      <div class="chg-go"><button class="btn primary" disabled=${!step1Ok} onClick=${() => toStep(1)}>Next ›</button></div>
+      ${changed && html`<p class="small muted">A new setup for this reaction; the one you had stays under Or continue one.</p>`}
       ${setups.length > 0 && html`<section class="chg-sec chg-continue"><h3>Or continue one</h3>
         ${setups.map((j) => html`<button type="button" class="chg-cont" onClick=${() => resume(j)}>
-          <span class="chg-cont-t">${setupTitle(j)}</span><span class="chg-cont-s">${setupStage(j)}</span></button>`)}</section>`}`;
+          <span class="chg-cont-t">${setupTitle(j)}</span><span class="chg-cont-s">${setupStage(j)} · ${fmtAgo(j.created)}</span></button>`)}</section>`}`;
   } else if (step === 1 && (!jobA || !A || ['failed', 'missing'].includes(A.stage))) {
     panel = html`
       <h2>Find each end's conformers${help('conformers', 'How conformers are found')}</h2>
@@ -1252,8 +1273,8 @@ export function ChannelsSetup() {
   useThumbsVersion();
   return html`<div class="chg">
     <ol class="chg-steps">${STEPS.map((t, i) => html`<li><button class=${`${i === step ? 'on' : ''} ${i < step ? 'done' : ''}`}
-      disabled=${i !== step && !reachable.slice(0, i + 1).every(Boolean)} onClick=${() => setStep(i)}>
-      <span class="chg-n">${i + 1}</span><span class="chg-t">${t}</span>${results[i] && i !== step && html`<span class="chg-r">${results[i]}</span>`}</button></li>`)}</ol>
+      disabled=${i !== step && (!reachable.slice(0, i + 1).every(Boolean) || (changed && i >= 2))} onClick=${() => toStep(i)}>
+      <span class="chg-n">${i + 1}</span><span class="chg-t">${t}</span>${results[i] && i !== step && !(changed && i >= 1) && html`<span class="chg-r">${results[i]}</span>`}</button></li>`)}</ol>
     <div class="chg-body">
       <aside class="chg-panel" aria-live="polite">${panel}</aside>
       <div class="chg-view">
