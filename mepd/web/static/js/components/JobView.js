@@ -3,6 +3,7 @@
 import { Component, html, useEffect, useMemo, useRef, useState } from '../lib.js';
 import { api, attempt, refreshState } from '../api.js';
 import { familyOf, goBack, guideView, historyDepth, openGuide, openJob, pageJobId, prefs, select, set, state, toast, update, useStore } from '../store.js';
+import { jobTool, toolStart } from '../tools.js';
 import { JobPill, STATUS_LABEL, copy, steeringOf, downloadText, entryToXyz, fmtDuration, fmtKcal, jobElapsed, reactionOfEdge, safeName, structureName, subsetXyz, tsFrameIndex } from '../util.js';
 import { EnergyPlot } from './EnergyPlot.js';
 import { ParamForm, clampToSchema, defaultsFor, rememberValues, rememberedValues } from './ParamForm.js';
@@ -1147,7 +1148,7 @@ export function JobView({ jobId: openedId }) {
   return html`
     <div class="job-view">
       <div class="view-head">
-        <button class="btn-icon" title=${historyDepth() > 0 ? 'Back' : 'All calculations'} onClick=${() => goBack({ tab: 'jobs', jobId: null })}>←</button>
+        <button class="btn-icon" title=${historyDepth() > 0 ? 'Back' : jobTool(job) ? 'Back to its tool' : 'All calculations'} onClick=${() => goBack(jobTool(job) ? guideView(job) || toolStart(jobTool(job)) : { tab: 'jobs', jobId: null })}>←</button>
         <div class="job-head-main">
           <h2>${job.title}<${Why} id=${`op.${job.op}`} label=${job.title} /></h2>
           ${simple ? html`<div class="small muted">${page.status === 'done' ? '' : html`<span class=${`pill ${page.status}`}>${STATUS_LABEL[page.status]}</span> `}${targets.map((t) => t.label).join(', ')}${' · '}<a href="#" onClick=${(e) => { e.preventDefault(); setTab('result'); }}>All results</a></div>` : html`<div class="small muted">

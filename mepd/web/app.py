@@ -26,7 +26,8 @@ from typing import Any, Literal, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
+                               StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
@@ -34,6 +35,7 @@ from mepd.reaction_smiles import ReactionSmilesError, is_reaction_smiles, reacti
 
 from mepd.web import chem
 from mepd.web import steering as _steering
+from mepd.web.auth import TOOL_PAGES
 from mepd.web.jobs import Broadcaster, JobManager, _reduce_chain_payload
 from mepd.web.sessions import Sessions
 from mepd.web.operations import OPERATIONS
@@ -3210,6 +3212,17 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+    # A tool's own address (/channels, /nanoreactor, /networks; a query such as ?rx=A>>B is kept) opens the app
+    # on that tool's page.
+    def _tool_page(route: str):
+        def go(request: Request):
+            query = request.url.query
+            return RedirectResponse(f"/#{route}{'?' + query if query else ''}", status_code=307)
+        return go
+
+    for _path, _route in TOOL_PAGES.items():
+        app.add_api_route(_path, _tool_page(_route), methods=["GET"], include_in_schema=False)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

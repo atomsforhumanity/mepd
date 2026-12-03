@@ -8,6 +8,7 @@ import { api, attempt } from '../api.js';
 import { openJob, openReactorList, set, toast, useStore } from '../store.js';
 import { depictUrl } from '../util.js';
 import { ProfilePicker, defaultProfile } from './Actions.js';
+import { ToolRuns } from './ToolRuns.js';
 
 export const SPINS = [[1, 'singlet'], [2, 'doublet'], [3, 'triplet'], [4, 'quartet'], [5, 'quintet']];
 const SPIN_OF_WORD = Object.fromEntries(SPINS.map(([m, w]) => [w, m]));
@@ -237,6 +238,7 @@ export function ReactorSetup() {
       ${(!spinOk || rowSpinBad) && html`<p class="nrs-warn small">${!spinOk
         ? `${electrons} electrons cannot be a ${spinName(boxMult)}: an ${electrons % 2 ? 'odd' : 'even'} count takes an ${electrons % 2 ? 'even' : 'odd'} multiplicity.`
         : 'A species has a spin its electrons cannot have (marked).'}</p>`}
+      <${ToolRuns} tool="nanoreactor" />
     </section>
     <aside class="nrs-run" aria-label="Conditions and run">
       <div class="nrs-level">

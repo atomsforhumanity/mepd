@@ -3,6 +3,7 @@
 // The server is the source of truth for workspace/jobs; this store mirrors
 // /api/state and then applies SSE events.
 import { useEffect, useRef, useState } from './lib.js';
+import { jobTool, toolStart } from './tools.js';
 
 const listeners = new Set();
 
@@ -39,7 +40,7 @@ export const state = {
   // What the canvas shows (tab: 'welcome' Home, 'graph' Explore, 'analyze', 'jobs', 'job',
   // 'design' and 'sandbox' modes) and which drawer is open over it ('settings' | 'learn' | null).
   // The old Settings ('profiles') and References ('refs') pages open as drawers (see `set`).
-  view: { tab: 'graph', jobId: null, drawer: null },
+  view: { tab: 'welcome', jobId: null, drawer: null },   // the site opens on Home (Home.js)
   connectMode: false,
   exploreView: _pref('exploreView', 'map'),   // Explore's canvas: 'map' (NetworkMap.js) or 'graph' (the editable Graph.js)
   network: '',           // which network Explore shows: '' the parent, else a variant id (mepd.web.variants)
@@ -225,8 +226,9 @@ export function formatHash(v, analyze = state.analyze) {
     case 'network': path = v.example ? `/network/example/${encodeURIComponent(v.example)}` : `/network/${encodeURIComponent(v.jobId || '')}`; break;
     case 'design': path = '/design'; break;
     case 'sandbox': path = `/reactor/${encodeURIComponent(sandboxId(v))}`; break;
-    case 'reactor-setup': path = '/reactor/new'; break;   // (+ ?mix=, below)
-    case 'channels-setup': path = '/channels/new'; break;   // (+ ?rx=, below)
+    case 'reactor-setup': path = '/nanoreactor'; break;   // (+ ?mix=, below; #/reactor/new still opens it)
+    case 'channels-setup': path = '/channels'; break;   // (+ ?rx=, below; #/channels/new still opens it)
+    case 'networks': path = '/networks'; break;
     default: path = '/explore';
   }
   const q = [];
@@ -264,7 +266,9 @@ export function parseHash(hash) {
     case 'design': return { ...base, tab: 'design' };
     case 'reactor': return parts[1] === 'new' ? { ...base, tab: 'reactor-setup', mix: q.mix || '' }
       : { ...base, tab: 'sandbox', sandbox: parts[1] ? { id: parts[1] } : null };
-    case 'channels': return parts[1] === 'new' ? { ...base, tab: 'channels-setup', rx: q.rx || '', job: q.job || null, cmp: q.cmp || null, chrun: q.run || null } : null;
+    case 'channels': return { ...base, tab: 'channels-setup', rx: q.rx || '', job: q.job || null, cmp: q.cmp || null, chrun: q.run || null };
+    case 'nanoreactor': return { ...base, tab: 'reactor-setup', mix: q.mix || '' };
+    case 'networks': return { ...base, tab: 'networks' };
     default: return null;
   }
 }
@@ -293,9 +297,13 @@ export function goBack(fallback) {
 export function upLevel() {
   const v = state.view;
   if (v.drawer) { set({ view: { ...v, drawer: null } }); return; }
+  // A tool's calculation goes back to its tool (a guided channels run to its setup page).
+  const tool = v.tab === 'job' && jobTool(state.jobs[v.jobId]);
+  if (tool) { set({ view: guideView(state.jobs[v.jobId]) || toolStart(tool) }); return; }
   if (v.tab === 'job') { set({ view: { tab: 'jobs', jobId: null } }); return; }
   if (v.tab === 'reaction') { goToPage(v.from); return; }
-  if (v.tab === 'network') { set({ view: v.jobId ? { tab: 'graph', jobId: null } : { tab: 'welcome', jobId: null } }); return; }
+  if (v.tab === 'network') { set({ view: toolStart('networks') }); return; }
+  if (['welcome', 'channels-setup', 'reactor-setup', 'networks'].includes(v.tab)) return;   // a tool's first screen: nothing above it
   if (v.tab !== 'graph') set({ view: { tab: 'graph', jobId: null } });
 }
 if (typeof window !== 'undefined' && window.history) {

@@ -20,8 +20,8 @@ const Icon = {
 };
 
 // Interactive reactors still running in this workspace: a way back to them
-// (and, on a fresh load while one runs, straight back into it, once).
-function useSandboxes() {
+// (and, on a fresh load into Explore while one runs, straight back into it, once). Called once, by the app.
+export function useSandboxes() {
   const root = useStore((s) => s.workspace.root);
   const tab = useStore((s) => s.view.tab);
   const sandboxes = useStore((s) => s.sandboxes || []);
@@ -34,7 +34,7 @@ function useSandboxes() {
         // An address (#/reactor/<id>): the reactor it names, if it still runs.
         const sb = list.find((x) => x.id === v.sandbox.id);
         replaceView(sb ? { ...v, sandbox: sb } : { tab: 'graph', jobId: null }, { sandboxes: list });
-      } else if (!backToReactor && list.length && ['welcome', 'graph'].includes(v.tab)) {
+      } else if (!backToReactor && list.length && v.tab === 'graph') {
         replaceView({ tab: 'sandbox', jobId: null, sandbox: list[0] }, { sandboxes: list });
       } else set({ sandboxes: list });
       backToReactor = true;
@@ -52,7 +52,7 @@ export function TopBar() {
   const root = useStore((s) => s.workspace.root);
   const demo = useStore((s) => s.demo);
   const auth = useStore((s) => s.auth);
-  const sandboxes = useSandboxes();
+  const sandboxes = useStore((s) => s.sandboxes || []);
   const toggle = (d) => (view.drawer === d ? closeDrawer() : set({ view: { ...view, drawer: d } }));
   return html`
     <header class="topbar wb-topbar">
@@ -113,25 +113,12 @@ export function ModeBar() {
       <button class="mode-done" onClick=${() => openTab('graph')} title="Back to Explore (the design is kept)">Done</button>
     </div>`;
   }
-  if (view.tab === 'reactor-setup') {
-    return html`<div class="mode-bar">
-      <strong>Nanoreactor</strong>
-      <span class="spacer"></span>
-      <button class="mode-done" onClick=${() => goBack({ tab: 'welcome', jobId: null })} title="Back to where you were (nothing is added until you launch)">Exit</button>
-    </div>`;
-  }
-  if (view.tab === 'channels-setup') {
-    return html`<div class="mode-bar">
-      <strong>Reaction channels</strong>
-      <span class="spacer"></span>
-      <button class="mode-done" onClick=${() => goBack({ tab: 'welcome', jobId: null })} title="Back to where you were (nothing is added until you start the search)">Exit</button>
-    </div>`;
-  }
+  // (The tools' own pages, the Nanoreactor and Reaction channels setups, have no bar: the rail is the way out.)
   if (view.tab === 'sandbox') {
     return html`<div class="mode-bar">
       <strong>Reactor</strong>
       <span class="spacer"></span>
-      <button class="mode-done" onClick=${() => openTab('graph')} title="Back to Explore (the reactor keeps running for 15 minutes; ◉ Reactor brings you back)">Exit</button>
+      <button class="mode-done" onClick=${() => goBack({ tab: 'reactor-setup', jobId: null, mix: '' })} title="Back to where you were (the reactor keeps running for 15 minutes; the Nanoreactor page brings you back)">Exit</button>
     </div>`;
   }
   return null;

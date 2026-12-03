@@ -128,12 +128,12 @@ export function QuestMap() {
 // sampled after it. Network replays glycine. Image recipe: data/runs/landing-demos/{shot2.py,crop.py}; the
 // network's, shot_stage.py (the stage at a 1530 px window, 2x, cropped round glycine). The network run is hot
 // (1000 K, 1 min simulated): at room temperature glycine's lowest barrier is ~46 kcal/mol and nothing forms.
-const GUIDED = { temperature: 1000, time_s: 60 };
+export const GUIDED = { temperature: 1000, time_s: 60 };
 const HERO = { slug: 'glycine-live', img: '/static/img/landing-scale-network.webp' };
 const SN2 = { slug: 'sn2', ts: 'j_85e27dbc' };
 const EXAMPLE_REACTION = '[Cl-].CBr>>ClC.[Br-]';
 
-async function grow(text, label) {
+export async function grow(text, label) {
   return attempt(async () => {
     const added = await api.post('/api/structures', { text, optimize: false });
     if (!added?.length) throw new Error('nothing to grow from');
@@ -279,12 +279,12 @@ export function WelcomeView() {
 // Examples: finished studies that open as your own copy (mepd/web/examples). A replay opens its live
 // network view. A study opens the copy you made before if it still has `job` (else a new copy), and lands
 // on that calculation's page when one is given.
-function useExamples() {
+export function useExamples() {
   const [list, setList] = useState([]);
   useEffect(() => { api.get('/api/examples').then((r) => setList(r || [])).catch(() => setList([])); }, []);
   return list;
 }
-async function openExample(x, job = null) {
+export async function openExample(x, job = null) {
   if (x.kind === 'replay') { set({ view: { tab: 'network', jobId: null, example: x.slug } }); return null; }
   const out = await attempt(() => api.post(`/api/examples/${encodeURIComponent(x.slug)}/open`, { reuse: true, job }),
     `Opened “${x.title}”, your own copy`);
