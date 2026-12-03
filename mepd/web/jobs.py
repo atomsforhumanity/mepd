@@ -63,6 +63,24 @@ def _alive(pid: int, jdir: Path) -> bool:
         return True   # no /proc (macOS): trust the pid
 
 
+def _descendants(pid: int) -> list[int]:
+    """Every process under `pid`, children first (Linux /proc; [] elsewhere)."""
+    kids: dict[int, list[int]] = {}
+    for d in Path("/proc").glob("[0-9]*") if Path("/proc").is_dir() else []:
+        try:
+            stat = (d / "stat").read_text()
+            ppid = int(stat[stat.rindex(")") + 2:].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        kids.setdefault(ppid, []).append(int(d.name))
+    out, todo = [], list(kids.get(pid, []))
+    while todo:
+        p = todo.pop()
+        out.append(p)
+        todo += kids.get(p, [])
+    return out
+
+
 def _find_run(jdir: Path) -> Optional[int]:
     """The pid of a mepd run whose command line names `jdir` (Linux)."""
     for d in Path("/proc").glob("[0-9]*") if Path("/proc").is_dir() else []:
@@ -795,6 +813,15 @@ class JobManager:
             os.killpg(os.getpgid(proc.pid), sig)
         except ProcessLookupError:
             pass
+        except OSError as exc:
+            # The group could not be signalled (seen on mepd.afh.org with CREST jobs, 2026-12-03: Stop answered
+            # 500): the run itself and every process under it, one by one, so Stop still stops it.
+            log.warning("job %s: could not signal its process group (%s); signalling its processes", jid, exc)
+            for pid in [proc.pid, *_descendants(proc.pid)]:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    pass
 
     def retry(self, jid: str) -> dict:
         job = self.get(jid)

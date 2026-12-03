@@ -2409,14 +2409,25 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
     async def job_result(jid: str):
         return await page_result(J(), J().get(jid))
 
+    def _stopping(what: str, fn):
+        # Stopping a calculation never answers a bare 500: an unexpected error says what it was (in the page's
+        # notice), and is logged with its traceback.
+        try:
+            return fn()
+        except (WorkspaceError, HTTPException):
+            raise
+        except Exception as exc:
+            logging.getLogger(__name__).exception("could not %s", what)
+            raise WorkspaceError(f"could not {what}: {type(exc).__name__}: {exc}") from exc
+
     @app.post("/api/jobs/{jid}/cancel")
     async def cancel(jid: str):
-        return J().cancel(jid)
+        return _stopping(f"stop {jid}", lambda: J().cancel(jid))
 
     @app.post("/api/jobs/{jid}/stop-analyze")
     async def stop_and_analyze(jid: str):
         """End a running search early and analyze what it found (Stop & analyze)."""
-        return J().stop_and_analyze(jid)
+        return _stopping(f"stop {jid} early", lambda: J().stop_and_analyze(jid))
 
     @app.post("/api/jobs/{jid}/retry")
     async def retry(jid: str):
