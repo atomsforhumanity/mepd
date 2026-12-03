@@ -340,3 +340,35 @@ def test_a_live_plot_never_carries_nan_to_the_browser():
                                  "monitors": {"branch-0": {"plot": {"x": [float("nan"), 1.0], "y": [0.0, float("inf")]}}}})
     assert json.loads(json.dumps(out, allow_nan=False))["plot"]["x"] == [None]
     assert out["monitors"]["branch-0"]["plot"] == {"x": [None, 1.0], "y": [0.0, None]}
+
+
+# ---- a channel's distinct TS conformers (results._ts_conformers; Jan: "per channel, if we have multiple unique
+# conformers we should also show them") -----------------------------------------------------------------------
+def _ts_node(coords, hartree):
+    import numpy as np
+    from types import SimpleNamespace
+
+    geom = np.asarray(coords, dtype=float)
+    st = SimpleNamespace(geometry=geom, symbols=["C", "O", "C"], to_xyz=lambda: f"3\n\nC 0 0 0\nO 1 0 0\nC 2 0 0\n")
+    return SimpleNamespace(structure=st, energy=hartree, _cached_energy=hartree)
+
+
+def test_a_channel_lists_each_distinct_ts_conformer_once_lowest_first():
+    from mepd.web.results import _ts_conformers
+
+    chair = [[0, 0, 0], [2.6, 0, 0], [2.6, 3.4, 0]]
+    boat = [[0, 0, 0], [2.6, 0, 0], [0.4, 3.9, 1.5]]
+    floor = -1.0
+    members = {
+        "ts_pair_2_10_leaf_0": _ts_node(boat, floor + 37.7 / 627.5095),
+        "ts_pair_1_7_leaf_0": _ts_node(chair, floor + 32.8 / 627.5095),
+        "ts_pair_3_12_leaf_0": _ts_node(chair, floor + 32.8 / 627.5095 + 1e-7),   # the chair again, from another pair
+        "ts_pair_9_9_leaf_0": None,                                                # a member whose TS file is gone
+    }
+    out = _ts_conformers(list(members), {k: v for k, v in members.items() if v is not None}, floor)
+    assert [round(c["barrier_kcal"], 1) for c in out] == [32.8, 37.7]
+    assert out[0]["members"] == ["ts_pair_1_7_leaf_0", "ts_pair_3_12_leaf_0"] and out[0]["id"] == "raw_ts_pair_1_7_leaf_0"
+    assert out[1]["members"] == ["ts_pair_2_10_leaf_0"] and out[1]["xyz"].startswith("3\n")
+    # within 0.1 kcal/mol but another geometry: still two conformers
+    twin = _ts_conformers(["a", "b"], {"a": _ts_node(chair, floor), "b": _ts_node(boat, floor + 1e-6)}, floor)
+    assert len(twin) == 2

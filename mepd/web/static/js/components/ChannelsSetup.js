@@ -128,7 +128,9 @@ function useRunResult(jobId, done, rev) {
 }
 // Its routes to the product, as the Results tab has them: each direct channel (one step) and each verified route
 // through intermediates (result.routes), its steps by chainOf (PathsOverview: the levels between steps, the
-// intermediates' names), as high as its highest TS; lowest first. Energies in kcal/mol from the run's floor.
+// intermediates' names), as high as its highest TS; lowest first. Energies in kcal/mol from the run's floor. Each
+// step also carries its distinct TS conformers (results.py ts_conformers, lowest first; Jan: "per channel, if we have
+// multiple unique conformers we should also show them").
 const ROUTE_HUES = ['#2f6fdb', '#e0662f', '#1f9e74', '#8a55c9', '#c8417a', '#7a8b2b', '#2b97b8', '#b8862b'];
 const sgn = (x) => (x == null ? '–' : `${x > 0.05 ? '+' : ''}${x.toFixed(1)}`.replace('-', '−'));
 function routesOf(result) {
@@ -151,7 +153,8 @@ function routesOf(result) {
   return out.map((r) => {
     const { chain, mids } = chainOf(r);
     const tops = chain.map((x) => x.ts_kcal).filter((v) => v != null);
-    return { ...r, chain, mids, top: tops.length ? Math.max(...tops) : null, end: chain[chain.length - 1].hi, ts: chain.map((x) => tsOf(x.id)) };
+    return { ...r, chain, mids, top: tops.length ? Math.max(...tops) : null, end: chain[chain.length - 1].hi, ts: chain.map((x) => tsOf(x.id)),
+      confs: chain.map((x) => entries.get(x.id)?.ts_conformers || []) };
   }).sort((a, b) => (a.top ?? 1e9) - (b.top ?? 1e9)).map((r, i) => ({ ...r, n: i + 1, color: ROUTE_HUES[i % ROUTE_HUES.length] }));
 }
 
@@ -254,7 +257,7 @@ function MolView({ symbols, xyz, bonds, empty }) {
 }
 
 // ---- the 3D overview ---------------------------------------------------------------------------------------
-function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, routes = [], selRoute = null, selStep = null, routeTip,
+function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, routes = [], selRoute = null, selStep = null, selConf = 0, routeTip,
   focus, bonds, hint, onHover, onPick, tall = false }) {
   const host = useRef(null), viewer = useRef(null), byModel = useRef({}), mouse = useRef([0, 0]), chainPts = useRef([]), routePts = useRef([]);
   const tsModels = useRef([]);
@@ -379,7 +382,7 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, routes
     // (kcal/mol from the run's floor, on one scale, above the conformers): levels as bars, TSs as beads. The selected
     // one bold, with its numbers and its TS structures.
     tsModels.current.forEach((m) => v.removeModel(m)); tsModels.current = [];
-    const rpts = [];
+    const rpts = [], fitPts = [];
     if (routes.length) {
       const PLR = 0.3;
       const top = Math.max(...['R', 'P'].flatMap((sd) => place[sd].filter(Boolean).map((a) => a.y)));
@@ -404,26 +407,74 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, routes
           if (st.ts_kcal == null) return;
           const a = { x: X(2 * i) + w / 2, y: Y(level(i)), z }, t = { x: X(2 * i + 1), y: Y(st.ts_kcal), z }, b = { x: X(2 * i + 2) - w / 2, y: Y(level(i + 1)), z };
           v.addCurve({ points: [a, t, b], smooth: 6, radius: rad, color: r.color, opacity: op, fromArrow: false, toArrow: false });
-          v.addSphere({ center: t, radius: on && selStep === i ? 0.9 : on ? 0.6 : 0.35, color: r.color, opacity: op });
+          const active = on && (selStep ?? (r.chain.length === 1 ? 0 : null)) === i;
+          v.addSphere({ center: t, radius: on && selStep === i ? 0.9 : on ? 0.6 : 0.35, color: r.color, opacity: active && selConf > 0 ? 0.55 : op });
           pts.push(t);
+          // the step's other TS conformers: beads up the same line at their own energies
+          const cs = r.confs?.[i] || [];
+          const others = cs.slice(1).filter((c) => c.barrier_kcal != null);
+          let stackTop = t.y;
+          if (on && others.length) {
+            const yTop = Y(Math.max(...others.map((c) => c.barrier_kcal)));
+            v.addCylinder({ start: t, end: { ...t, y: yTop }, radius: 0.06, color: r.color, opacity: 0.6, dashed: true, dashLength: 0.3, gapLength: 0.2 });
+            others.forEach((c, k) => v.addSphere({ center: { ...t, y: Y(c.barrier_kcal) }, radius: active && selConf === k + 1 ? 0.75 : 0.42,
+              color: r.color, opacity: active && selConf === k + 1 ? 1 : 0.7 }));
+            stackTop = Math.max(t.y, yTop);
+          }
           if (on) {
-            v.addLabel(sgn(st.ts_kcal), { position: { ...t, y: t.y + 1.2 }, fontSize: 12, fontColor: r.color, backgroundColor: css('--panel', '#ffffff'),
-              backgroundOpacity: 0.85, alignment: 'bottomCenter' });
-            const xyz = r.ts[i];
-            if (xyz) {        // the TS itself, above its bead
+            v.addLabel(sgn(st.ts_kcal), { position: others.length ? { ...t, x: t.x + 1.1 } : { ...t, y: t.y + 1.2 }, fontSize: 12, fontColor: r.color,
+              backgroundColor: css('--panel', '#ffffff'), backgroundOpacity: 0.85, alignment: others.length ? 'centerLeft' : 'bottomCenter' });
+            if (others.length) {
+              v.addLabel(others.map((c) => sgn(c.barrier_kcal)).join(' · '), { position: { ...t, x: t.x + 1.1, y: stackTop + 0.2 }, fontSize: 11,
+                fontColor: r.color, backgroundColor: css('--panel', '#ffffff'), backgroundOpacity: 0.85, alignment: 'bottomLeft' });
+            }
+            const xyz = active && cs[selConf] ? cs[selConf].xyz : r.ts[i];
+            if (xyz) {        // the TS itself (the chosen conformer of the step in view), above its bead
               const mdl = v.addModel(xyz, 'xyz');
               const atoms = mdl.selectedAtoms({});
               const c = atoms.reduce((s0, at) => [s0[0] + at.x, s0[1] + at.y, s0[2] + at.z], [0, 0, 0]).map((q) => q / Math.max(1, atoms.length));
-              atoms.forEach((at) => { at.x += t.x - c[0]; at.y += t.y + 5.5 - c[1]; at.z += t.z - c[2]; });
+              atoms.forEach((at) => { at.x += t.x - c[0]; at.y += stackTop + 5.5 - c[1]; at.z += t.z - c[2]; });
+              const ys = atoms.map((at) => at.y);
+              fitPts.push({ x: t.x, y: Math.max(...ys) + 0.8, z: t.z });
+              // its bonds being made and broken (heavy atoms under 2.45 Å, not bonded and not two bonds apart), dashed:
+              // undrawn, a TS reads as loose fragments, and two TS conformers can't be told apart
+              const nb = atoms.map((at) => new Set(at.bonds || []));
+              for (let a = 0; a < atoms.length; a += 1) {
+                for (let b2 = a + 1; b2 < atoms.length; b2 += 1) {
+                  const A = atoms[a], B = atoms[b2];
+                  if (A.elem === 'H' || B.elem === 'H' || nb[a].has(b2)) continue;
+                  const d = Math.hypot(A.x - B.x, A.y - B.y, A.z - B.z);
+                  if (d > 2.45 || [...nb[a]].some((k) => nb[b2].has(k))) continue;
+                  v.addCylinder({ start: { x: A.x, y: A.y, z: A.z }, end: { x: B.x, y: B.y, z: B.z }, radius: 0.07, color: '#7a8796',
+                    dashed: true, dashLength: 0.18, gapLength: 0.14, fromCap: 1, toCap: 1 });
+                }
+              }
               mdl.setStyle({}, { stick: { radius: selStep === i ? 0.17 : 0.12 }, sphere: { scale: selStep === i ? 0.24 : 0.18 } });
               tsModels.current.push(mdl);
             }
           }
         });
         rpts.push({ ri, P: pts });
+        fitPts.push(...pts);
       });
     }
     routePts.current = rpts;
+    // A finished run's routes, and the TS shown above the chosen one, kept in view with the conformers: recentred and
+    // zoomed out as far as needed (never in), so a high route's peak and its structure don't leave the frame.
+    if (routes.length && fitPts.length && host.current) {
+      const box = host.current.getBoundingClientRect();
+      const L = box.left + window.scrollX, T = box.top + window.scrollY, pad = 26;
+      const all = [...fitPts, ...['R', 'P'].flatMap((sd) => place[sd].filter(Boolean).flatMap((a) => [{ x: a.x, y: a.y + 4, z: a.z }, { x: a.x, y: a.y - 9, z: a.z }]))];
+      for (let k = 0; k < 6 && box.width > 0 && box.height > 0; k += 1) {
+        const sc = all.map((q) => v.modelToScreen(q));
+        const x0 = Math.min(...sc.map((q) => q.x)) - L, x1 = Math.max(...sc.map((q) => q.x)) - L;
+        const y0 = Math.min(...sc.map((q) => q.y)) - T, y1 = Math.max(...sc.map((q) => q.y)) - T;
+        if (x0 >= pad && y0 >= pad && x1 <= box.width - pad && y1 <= box.height - pad) break;
+        v.translate(box.width / 2 - (x0 + x1) / 2, (y0 + y1) / 2 - box.height / 2);   // (3Dmol's y runs up the screen)
+        const f = Math.min((box.width - 2 * pad) / Math.max(1, x1 - x0), (box.height - 2 * pad) / Math.max(1, y1 - y0));
+        if (f < 1) v.zoom(f * 0.96);
+      }
+    }
     if (bonds) {
       data.start.forEach((c, i) => {
         if (dropped.R.has(i)) return;
@@ -435,7 +486,7 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, routes
       });
     }
     v.render();
-  }, [poolKey, place, dropped, step, JSON.stringify(arcs), JSON.stringify(chains), routes.map((r) => r.key).join(), selRoute, selStep, [...focus].join(), JSON.stringify(bonds), hint]);
+  }, [poolKey, place, dropped, step, JSON.stringify(arcs), JSON.stringify(chains), routes.map((r) => r.key).join(), selRoute, selStep, selConf, [...focus].join(), JSON.stringify(bonds), hint]);
   // Picking by the nearest conformer centre on screen, within its drawn size: atoms alone are small targets (half
   // the clicks on a conformer missed), and 3Dmol's transparent shapes still hide what is behind them.
   const nearest = (ev) => {
@@ -775,8 +826,11 @@ export function ChannelsSetup() {
   // once done: what it found, as on its Results tab
   const result = useRunResult(jobC, recC?.status === 'done', recC?.result_rev);
   const routes = useMemo(() => routesOf(result), [result]);
-  const [selRoute, setSelRoute] = useState(null), [selStep, setSelStep] = useState(null);
+  const [selRoute, setSelRoute] = useState(null), [selStep, setSelStep] = useState(null), [selConf, setSelConf] = useState(0);
   useEffect(() => { setSelRoute(routes.length ? 0 : null); setSelStep(null); }, [routes.map((r) => r.key).join()]);
+  useEffect(() => setSelConf(0), [selRoute, selStep]);
+  // the step whose TS conformers are listed: the chosen one, or a direct channel's only step
+  const confStep = (r) => selStep ?? (r.chain.length === 1 ? 0 : null);
   const routeTip = (ri) => {
     const r = routes[ri];
     return r ? `${r.kind === 'channel' ? r.label : `Route ${r.n}`} · ${r.chain.length} step${r.chain.length > 1 ? 's' : ''} · highest TS ${fmtKcal(r.top)} kcal/mol · click to see its steps` : '';
@@ -1106,8 +1160,21 @@ export function ChannelsSetup() {
           <thead><tr><th>Step</th><th>From → to</th><th class="num" title="TS minus the species the step starts from">ΔE‡</th><th class="num" title="TS, from the start">TS</th><th></th></tr></thead>
           <tbody>${r.chain.map((x, i) => html`<tr class=${selStep === i ? 'on' : ''} onClick=${() => setSelStep(selStep === i ? null : i)}>
             <td>${i + 1}</td><td><span title=${x.fromSmiles}>${x.fromName}</span> → <span title=${x.toSmiles}>${x.toName}</span></td>
-            <td class="num">${x.step != null ? fmtKcal(x.step) : '–'}</td><td class="num">${sgn(x.ts_kcal)}</td>
+            <td class="num">${x.step != null ? fmtKcal(x.step) : '–'}</td><td class="num">${sgn(x.ts_kcal)}${(r.confs[i] || []).length > 1
+              && html`<span class="chg-nconf" title=${`${r.confs[i].length} distinct TS conformers for this step`}>${r.confs[i].length}</span>`}</td>
             <td><button class="btn-link" title=${`${x.label}: its TS and IRC on the Results tab`} onClick=${(e) => { e.stopPropagation(); openEntry(x.id); }}>Open</button></td></tr>`)}</tbody></table>
+          ${(() => {
+            const i = confStep(r), cs = i != null ? r.confs[i] || [] : [];
+            if (cs.length < 2) return null;
+            const pick = cs[selConf] || cs[0];
+            return html`<div class="chg-confs">
+              <span class="chg-confs-h">${cs.length} TS conformers${r.chain.length > 1 ? `, step ${i + 1}` : ''}</span>
+              <span class="chg-confs-row">${cs.map((c, k) => html`<button type="button" class=${`chg-conf ${k === selConf ? 'on' : ''}`} onClick=${() => setSelConf(k)}
+                title=${`${c.label}${c.members.length > 1 ? `, and ${c.members.length - 1} more path search${c.members.length > 2 ? 'es' : ''} that reached it` : ''}: shown in 3D`}>
+                ${sgn(c.barrier_kcal)}${c.members.length > 1 && html`<small>×${c.members.length}</small>`}</button>`)}
+                <button type="button" class="btn-link" title=${`${pick.label}: its TS and IRC on the Results tab`} onClick=${() => openEntry(pick.id)}>Open</button></span>
+              </div>`;
+          })()}
           ${r.kind === 'route' && html`<p class="small muted">${r.label} on the Results tab.</p>`}`}
       </div>`)}</div>
       <p class="chg-note">Electronic energies, kcal/mol from the lowest reactant structure the run found; each TS checked by an IRC. A route is as high as its highest TS.</p>`}
@@ -1191,7 +1258,7 @@ export function ChannelsSetup() {
       <aside class="chg-panel" aria-live="polite">${panel}</aside>
       <div class="chg-view">
         <${Scene} data=${step === 0 ? null : data} place=${place} dropped=${dropped} step=${step} arcs=${arcs} chains=${sceneChains} chainTip=${chainTip}
-          routes=${showRoutes ? routes : []} selRoute=${selRoute} selStep=${selStep} routeTip=${routeTip}
+          routes=${showRoutes ? routes : []} selRoute=${selRoute} selStep=${selStep} selConf=${selConf} routeTip=${routeTip}
           focus=${focus} bonds=${bonds} hint=${sceneHint} onPick=${pick} tall=${step === 3 && !!jobC}
           onHover=${(id) => { if (id?.route != null) { setHover(null); setHoverChain(null); return; } if (id?.chain != null) { setHover(null); setHoverChain(chains[id.chain]?.stream ?? null); } else { setHoverChain(null); setHover(id); } }} />
         ${step > 0 && data && place && !(step === 3 && jobC) && html`<${Compare} data=${data} place=${place} dropped=${dropped} sel=${sel} setSel=${(side, i) => { setSel(side, i); setSelPath(null); }}

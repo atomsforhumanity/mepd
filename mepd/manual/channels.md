@@ -128,7 +128,17 @@ first, each as high as its highest TS. The scene draws them side by side at
 their energies, the lowest in front, with the selected one's numbers and TS
 structures; click one, in the scene or the list, for its steps (ΔE‡ from the
 species before each step, TS from the lowest reactant structure). **Open** on
-a step shows its TS and IRC on the Results tab. The path searches, and where
+a step shows its TS and IRC on the Results tab.
+
+A channel, or a step of a route, often holds TSs from several path searches.
+Those that are different structures are its **TS conformers**: on the
+Claisen, the lowest channel's chair TS at 32.8 kcal/mol and a second at 37.7.
+Two searches count as one conformer when their energies agree within
+0.1 kcal/mol and their geometries match (a mirror image counts as the same).
+The step's TS energy is its lowest conformer's. The list shows each with how
+many searches reached it, and the scene draws the others as beads above the
+lowest, at their own energies; pick one to see it. The Results tab lists them
+on the channel's entry. Bonds being made and broken are drawn dashed. The path searches, and where
 each led, are folded under the list. **Choose other paths** goes back to the
 list of paths with these ones locked in.
 

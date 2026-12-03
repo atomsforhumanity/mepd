@@ -564,6 +564,11 @@ function ResultPanel({ job }) {
               ${entry.barrier_kcal != null && html`<span class="badge accent">ΔE‡ ${fmtKcal(entry.barrier_kcal)} kcal/mol</span>`}
             </div>
             ${entry.note && html`<div class="small mono muted note">${entry.note}</div>`}
+            ${(entry.ts_conformers || []).length > 1 && html`<div class="entry-confs small" title="Distinct TS conformers among the TS searches grouped here (energies from the lowest reactant structure); each opens its own TS and IRC">
+              <span class="muted">${entry.ts_conformers.length} TS conformers</span>
+              ${entry.ts_conformers.map((c) => html`<button type="button" class="chg-conf" onClick=${() => setEntryId(c.id)}
+                title=${`${c.label}${c.members.length > 1 ? `, and ${c.members.length - 1} more path search${c.members.length > 2 ? 'es' : ''} that reached it` : ''}`}>
+                ${fmtKcal(c.barrier_kcal)}${c.members.length > 1 && html`<small>×${c.members.length}</small>`}</button>`)}</div>`}
             <${Viewer3D} frames=${frameXyz} frame=${frame} labels=${labels && atomNumbers} labelBase=${1} height=${300} system=${job.qmmm} orbitals=${entry.subsystem ? { ...jobChem(job), charge: entry.subsystem.charge, multiplicity: entry.subsystem.multiplicity } : jobChem(job)} />
             ${multi && html`
               <div class="frame-bar">

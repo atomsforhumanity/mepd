@@ -711,6 +711,11 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
         product_candidates += [_node_energy(end) for end in (irc[0], irc[-1]) if _same_connectivity(end, ref_end)]
     product_floor = _min(product_candidates)
 
+    # Every TS search's own TS (out/ts/<label>.xyz), loaded once: each group's distinct TS conformers, and the raw list.
+    ts_dir = out / "ts"
+    ts_items = _ts_dir_items(ts_dir, charge, multiplicity) if ts_dir.is_dir() else []
+    ts_by_label = {label: node for label, node, _ in ts_items}
+
     def to_entries(items: list[dict], prefix: str) -> list[dict]:
         entries = []
         for k, item in enumerate(items):
@@ -724,8 +729,11 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             ts_index = None
             if item["irc"] is not None:
                 ts_index = max(range(len(nodes)), key=lambda i: _node_energy(nodes[i]) or -1e9)
-            entries.append(_entry(f"{prefix}{k}", item["title"], nodes, floor, note=note,
-                                  barrier=barrier, ts_index=ts_index))
+            entry = _entry(f"{prefix}{k}", item["title"], nodes, floor, note=note, barrier=barrier, ts_index=ts_index)
+            confs = _ts_conformers(item["members"], ts_by_label, floor)
+            if confs:
+                entry["ts_conformers"] = confs
+            entries.append(entry)
         return entries
 
     channels = _merge_same_ts([i for i in loaded if i["kind"] == "channel"])
@@ -758,9 +766,8 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
     groups.append(_group("Conformer pools", "conformers", conf_entries))
 
     # Every individual TS search (unclassified included), for digging in.
-    ts_dir = out / "ts"
     if ts_dir.is_dir():
-        items = _ts_dir_items(ts_dir, charge, multiplicity)
+        items = ts_items
         classified = {m for i in loaded for m in i["members"]} | \
             {m for a in alternates for s in a["steps"] for m in s["members"]}
         raw = []
@@ -862,6 +869,39 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
                          "improved": r.get("improved"), "leads_left": r.get("leads_left"), "seconds": r.get("seconds")})
         result["minmax_rounds"] = rows
     return result
+
+
+# A group's TS searches reached the same TS conformer when their energies agree within 0.1 kcal/mol and their
+# geometries match (channel_search._same_ts, at a tight RMSD; a mirror image counts as the same). Channels group their
+# members far more loosely (ChainInputs node_rms_thre / node_ene_thre, 5 bohr and 5 kcal/mol), so one channel can hold
+# several TS conformers: the Claisen's lowest channel holds a TS at 32.8 kcal/mol and another at 37.7.
+_TS_CONFORMER_KCAL = 0.1
+_TS_CONFORMER_RMSD_BOHR = 0.2
+
+
+def _ts_conformers(members: list[str], ts_by_label: dict, floor: Optional[float]) -> list[dict]:
+    """A group's distinct TS conformers, lowest first: [{id (its raw entry), label, members, barrier_kcal, xyz}]."""
+    from mepd.channel_search import _same_ts
+
+    found: list[tuple] = []      # (representative node, member labels)
+    for label in members:
+        node = ts_by_label.get(label)
+        if node is None:
+            continue
+        for rep, labels in found:
+            if _same_ts(node, rep, _TS_CONFORMER_RMSD_BOHR, _TS_CONFORMER_KCAL):
+                labels.append(label)
+                break
+        else:
+            found.append((node, [label]))
+    out = []
+    for node, labels in found:
+        e = _node_energy(node)
+        out.append({"id": f"raw_{labels[0]}", "label": labels[0], "members": labels,
+                    "barrier_kcal": _clean((e - floor) * HARTREE_TO_KCAL) if e is not None and floor is not None else None,
+                    "xyz": node.structure.to_xyz()})
+    out.sort(key=lambda c: (c["barrier_kcal"] is None, c["barrier_kcal"] or 0.0))
+    return out
 
 
 def _merge_same_ts(items: list[dict]) -> list[dict]:
@@ -2045,7 +2085,7 @@ def _log_warnings(log: Path, limit: int = 8) -> list[str]:
 
 
 # Bump when collectors change what they return, so cached results are rebuilt.
-RESULT_VERSION = 38   # 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
+RESULT_VERSION = 39   # 39: channels' entries list their distinct TS conformers (ts_conformers); 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
 
 
 def collect_cached(job: dict, job_dir: Path) -> dict:

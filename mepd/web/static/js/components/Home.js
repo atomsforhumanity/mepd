@@ -9,7 +9,7 @@ import { openTool, RailIcon } from './Rail.js';
 const EXAMPLE_REACTION = 'C=CCOC=C>>C=CCCC=O';
 // What the channels picture shows, in numbers (Jan, 2026-12-03: "Show claisen"; the guided run it was taken from:
 // data/runs/tool-sites/ws, run j_360c0ebd, 6 paths searched), the same reaction the box starts with.
-const PICTURED = 'the Claisen rearrangement; two channels found, the chair TS at 32.8 kcal/mol in front and one at 69.8 behind it';
+const PICTURED = 'the Claisen rearrangement; two channels found, the lowest over its chair TS at 32.8 kcal/mol (a second TS conformer at 37.7), the other at 69.8 behind it';
 
 const Arrow = () => html`<svg class="home-arrow" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5l7 7-7 7" /></svg>`;
 
@@ -24,7 +24,7 @@ export function Home() {
 
     <section class="home-feature" aria-labelledby="home-ch">
       <a class="home-shot" href="#/channels" onClick=${(e) => { e.preventDefault(); openTool('channels'); }}>
-        <img src="/static/img/home-channels.webp" alt="Reaction channels on the Claisen rearrangement: the reactant's and product's conformers below, and the two channels found between them above at their energies, the lowest (32.8 kcal/mol) drawn bold with its chair transition state" />
+        <img src="/static/img/home-channels.webp" alt="Reaction channels on the Claisen rearrangement: the reactant's and product's conformers below, and the two channels found between them above at their energies, the lowest (32.8 kcal/mol) drawn bold with its chair transition state, its second TS conformer (37.7) above it" />
       </a>
       <div class="home-feature-text">
         <span class="home-label">${RailIcon.channels} Reaction channels</span>
