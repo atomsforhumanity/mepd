@@ -123,3 +123,17 @@
   .tool-page { padding: 22px 16px 40px; }
   .tool-head h1 { font-size: 28px; }
 }
+
+/* Further reading (FurtherReading.js) on the tools' pages: at the end of a header row */
+.chg-top { display: flex; align-items: center; gap: 12px; }
+.chg-top > .chg-steps { min-width: 0; }
+.chg-top > .fr { margin-left: auto; flex: none; }
+.tool-h2 { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.tool-h2 > h2 { margin-bottom: 14px; }
+.tool-head-end { margin-left: auto; }
+.home-fr { margin-top: 12px; }
+.home-tool-foot { display: flex; align-items: center; gap: 16px; flex-wrap: wrap; }
+@media (max-width: 720px), (max-height: 520px) {
+  .chg-top { flex-wrap: wrap; }
+  .chg-top > .fr { margin-left: 0; }
+}

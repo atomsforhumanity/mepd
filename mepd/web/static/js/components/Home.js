@@ -5,6 +5,7 @@
 import { html, useState } from '../lib.js';
 import { openChannelsSetup } from '../store.js';
 import { openTool, RailIcon } from './Rail.js';
+import { FurtherReading } from './FurtherReading.js';
 
 const EXAMPLE_REACTION = 'C=CCOC=C>>C=CCCC=O';
 // What the channels picture shows, in numbers (Jan, 2026-12-03: "Show claisen"; the guided run it was taken from:
@@ -36,6 +37,7 @@ export function Home() {
           <button class="btn primary home-go" type="submit" disabled=${!rx.trim()}>Start<${Arrow} /></button>
         </form>
         <p class="home-cap small muted">Pictured: ${PICTURED}.</p>
+        <div class="home-fr"><${FurtherReading} topic="channels" /></div>
       </div>
     </section>
 
@@ -46,7 +48,8 @@ export function Home() {
         </a>
         <span class="home-label">${RailIcon.nanoreactor} Nanoreactor</span>
         <h3>What a mixture does when it is heated and squeezed</h3>
-        <a class="home-open" href="#/nanoreactor" onClick=${(e) => { e.preventDefault(); openTool('nanoreactor'); }}>Open<${Arrow} /></a>
+        <div class="home-tool-foot"><a class="home-open" href="#/nanoreactor" onClick=${(e) => { e.preventDefault(); openTool('nanoreactor'); }}>Open<${Arrow} /></a>
+          <${FurtherReading} topic="nanoreactor" /></div>
       </li>
       <li class="home-tool exp">
         <a class="home-shot" href="#/networks" onClick=${(e) => { e.preventDefault(); openTool('networks'); }}>
@@ -54,7 +57,8 @@ export function Home() {
         </a>
         <span class="home-label">${RailIcon.networks} Reaction networks <em class="exp-tag">Experimental</em></span>
         <h3>Unbiased prediction of reaction products</h3>
-        <a class="home-open" href="#/networks" onClick=${(e) => { e.preventDefault(); openTool('networks'); }}>Open<${Arrow} /></a>
+        <div class="home-tool-foot"><a class="home-open" href="#/networks" onClick=${(e) => { e.preventDefault(); openTool('networks'); }}>Open<${Arrow} /></a>
+          <${FurtherReading} topic="networks" /></div>
       </li>
     </ul>
   </div>`;

@@ -4,6 +4,7 @@ import { html, useState } from '../lib.js';
 import { toast } from '../store.js';
 import { GUIDED, PRESETS, grow, openExample, useExamples } from './Welcome.js';
 import { ToolRuns } from './ToolRuns.js';
+import { FurtherReading } from './FurtherReading.js';
 
 const HERO = { slug: 'glycine-live', img: '/static/img/landing-scale-network.webp' };
 
@@ -23,7 +24,7 @@ export function NetworksTool() {
   };
   return html`<div class="tool-page nt">
     <header class="tool-head">
-      <h1>Reaction networks</h1><span class="exp-tag">Experimental</span>
+      <h1>Reaction networks</h1><span class="exp-tag">Experimental</span><span class="tool-head-end"><${FurtherReading} topic="networks" /></span>
     </header>
     <p class="nt-note">Still being developed: its settings and results may change, and a run takes from minutes to hours.</p>
     <div class="nt-grid">

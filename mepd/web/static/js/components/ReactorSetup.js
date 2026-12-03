@@ -9,6 +9,7 @@ import { openJob, openReactorList, set, toast, useStore } from '../store.js';
 import { depictUrl } from '../util.js';
 import { ProfilePicker, defaultProfile } from './Actions.js';
 import { ToolRuns } from './ToolRuns.js';
+import { FurtherReading } from './FurtherReading.js';
 
 export const SPINS = [[1, 'singlet'], [2, 'doublet'], [3, 'triplet'], [4, 'quartet'], [5, 'quintet']];
 const SPIN_OF_WORD = Object.fromEntries(SPINS.map(([m, w]) => [w, m]));
@@ -206,7 +207,7 @@ export function ReactorSetup() {
   const steerNote = steerSpeed(atoms, methods, steerMethod);
   return html`<div class="nrs">
     <section class="nrs-recipe" aria-labelledby="nrs-in">
-      <h2 id="nrs-in">What goes in</h2>
+      <div class="tool-h2"><h2 id="nrs-in">What goes in</h2><${FurtherReading} topic="nanoreactor" /></div>
       <div class="nrs-head small" aria-hidden="true"><span>Species</span><span>SMILES</span><span>How many</span><span>Charge</span><span>Spin</span><span></span></div>
       ${rows.map((r, i) => html`<${SpeciesRow} key=${r.key} row=${r} info=${infoOf(r)} mult=${multOf(r)}
         autofocus=${i === rows.length - 1 && !r.smiles && rows.length > 1}

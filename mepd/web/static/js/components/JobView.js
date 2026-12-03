@@ -4,6 +4,7 @@ import { Component, html, useEffect, useMemo, useRef, useState } from '../lib.js
 import { api, attempt, refreshState } from '../api.js';
 import { familyOf, goBack, guideView, historyDepth, openGuide, openJob, pageJobId, prefs, select, set, state, toast, update, useStore } from '../store.js';
 import { jobTool, toolStart } from '../tools.js';
+import { FurtherReading } from './FurtherReading.js';
 import { JobPill, STATUS_LABEL, copy, steeringOf, downloadText, entryToXyz, fmtDuration, fmtKcal, jobElapsed, reactionOfEdge, safeName, structureName, subsetXyz, tsFrameIndex } from '../util.js';
 import { EnergyPlot } from './EnergyPlot.js';
 import { ParamForm, clampToSchema, defaultsFor, rememberValues, rememberedValues } from './ParamForm.js';
@@ -1167,6 +1168,7 @@ export function JobView({ jobId: openedId }) {
               onClick=${(e) => { e.preventDefault(); select({ structures: [t.id] }); set({ view: { tab: 'graph', jobId } }); }}>${t.label}</a>`)}`}
           </div>`}
         </div>
+        ${jobTool(job) && html`<${FurtherReading} topic=${jobTool(job)} />`}
         ${simple ? html`<details class="more-menu"><summary title="Run again, download, delete">⋯</summary><${JobControls} job=${run} /></details>`
           : html`<${JobControls} job=${run} />`}
       </div>
