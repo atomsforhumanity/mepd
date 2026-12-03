@@ -14,13 +14,14 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+import mepd.web  # noqa: E402
 from mepd.web.app import create_app  # noqa: E402
 from mepd.web.operations import OPERATIONS  # noqa: E402
 from mepd.web.references import (  # noqa: E402
     FURTHER_READING, FURTHER_READING_NONE_YET, STACKS_CHANNELS, further_reading, references,
 )
 
-JS = Path(__file__).resolve().parents[1] / "mepd" / "web" / "static" / "js"
+JS = Path(mepd.web.__file__).resolve().parent / "static" / "js"   # (the installed package's, as in the image)
 
 
 def _tool_topics() -> set[str]:

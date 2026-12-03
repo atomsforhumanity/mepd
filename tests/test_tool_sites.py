@@ -5,9 +5,10 @@ from pathlib import Path
 
 from fastapi.testclient import TestClient
 
+import mepd.web
 from mepd.web.app import create_app
 
-STATIC = Path(__file__).resolve().parents[1] / "mepd" / "web" / "static"
+STATIC = Path(mepd.web.__file__).resolve().parent / "static"   # (the installed package's, as in the image)
 
 
 def _ws(tmp_path, name="ws"):
