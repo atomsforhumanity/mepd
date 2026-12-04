@@ -30,7 +30,9 @@ import { TsTally } from './JobView.js';
 const EXAMPLE = 'C=CCOC=C>>C=CCCC=O';
 const HARTREE_KCAL = 627.5094740631;
 const STEPS = ['Reaction', 'Conformers', 'Mechanisms', 'Paths'];
-const MECH_COLORS = ['#3868b8', '#c06a24', '#2f7d4f', '#8a4fb0', '#b8344f', '#5b7a8c'];
+const CAT_FALLBACK = ['#3868b8', '#c06a24', '#2f7d4f', '#8a4fb0', '#b8344f', '#5b7a8c'];
+// the k-th category colour (mechanisms, routes), from the theme's tokens
+const catColor = (k) => css(`--cat-${(k % 6) + 1}`, CAT_FALLBACK[k % 6]);
 const ORD = (n) => `${n}${[, 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || 'th'}`;
 const signed = (q) => (q < 0 ? `−${-q}` : q > 0 ? `+${q}` : '0');
 const kcal = (x) => (x == null ? '–' : signed(+x.toFixed(1)));   // – : no energy
@@ -138,7 +140,6 @@ function useRunResult(jobId, done, rev) {
 // intermediates' names), as high as its highest TS; lowest first. Energies in kcal/mol from the run's floor. Each
 // step also carries its distinct TS conformers (results.py ts_conformers, lowest first; Jan: "per channel, if we have
 // multiple unique conformers we should also show them").
-const ROUTE_HUES = ['#2f6fdb', '#e0662f', '#1f9e74', '#8a55c9', '#c8417a', '#7a8b2b', '#2b97b8', '#b8862b'];
 const sgn = (x) => (x == null ? '–' : `${x > 0.05 ? '+' : ''}${x.toFixed(1)}`.replace('-', '−'));
 function routesOf(result) {
   if (!result) return [];
@@ -162,7 +163,7 @@ function routesOf(result) {
     const tops = chain.map((x) => x.ts_kcal).filter((v) => v != null);
     return { ...r, chain, mids, top: tops.length ? Math.max(...tops) : null, end: chain[chain.length - 1].hi, ts: chain.map((x) => tsOf(x.id)),
       confs: chain.map((x) => entries.get(x.id)?.ts_conformers || []) };
-  }).sort((a, b) => (a.top ?? 1e9) - (b.top ?? 1e9)).map((r, i) => ({ ...r, n: i + 1, color: ROUTE_HUES[i % ROUTE_HUES.length] }));
+  }).sort((a, b) => (a.top ?? 1e9) - (b.top ?? 1e9)).map((r, i) => ({ ...r, n: i + 1, color: catColor(i) }));
 }
 
 const fmtTime = (s) => (s == null ? '' : s < 90 ? `${s} s` : `${Math.floor(s / 60)} min ${String(s % 60).padStart(2, '0')} s`);
@@ -991,7 +992,7 @@ export function ChannelsSetup() {
   useEffect(() => { if (!runningA && !runningB && !runningC) return undefined; const t = setInterval(() => tick((n) => n + 1), 1000); return () => clearInterval(t); }, [runningA, runningB, runningC]);
 
   // ---- the scene's arcs, focus and hint for this step
-  const color = (m) => MECH_COLORS[m % MECH_COLORS.length];
+  const color = (m) => catColor(m);
   const arcs = [], focus = new Set();
   let bonds = null, hint = '';
   if (sel.R != null) focus.add(`R${sel.R}`);
