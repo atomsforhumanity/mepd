@@ -35,10 +35,16 @@ are not affected.
 
 The CLI options follow `--atom-mapping-rmsd-window`: None leaves the profile's value in place.
 
-The default output is byte-identical to v0.0.1. `tests/test_mappa_mapper.py` compares three pairs against a
-golden that 0ba55c6's own code wrote before the option existed: Claisen, RXN_0000000001 and
-RXN_0000000002, with the final run's settings. It checks pair_mechanisms.json, the path searches and every
-product structure, and it passes without MAPPA installed.
+The default output is byte-identical to v0.0.1.
+- `tests/test_mappa_mapper.py` compares the mechanism step on three pairs against a golden that 0ba55c6's own
+  code wrote in the paper's image (mepd-paper ...-20261202v001nosella): Claisen, RXN_0000000001 and
+  RXN_0000000002, with the final run's settings.
+- It checks pair_mechanisms.json, the path searches and every product structure.
+- In that image the check is byte for byte. There, v0.0.1 and this branch also wrote identical files with and
+  without the paper's numerics environment.
+- Elsewhere the endpoint-RMSD scores may differ in the last digit through numpy/BLAS (1.5e-16 relative on a
+  laptop venv), so they are compared to 1e-12 and every other byte exactly.
+- The test passes with MAPPA hidden; the two MAPPA tests are then skipped.
 
 Two new fields appear in the dumps of `AtomMappingInputs`, which are `mepd default-inputs` and the RunInputs
 summary. No search output file contains them.
@@ -60,7 +66,7 @@ the graphs SLAPMapper (binary) and the mechanism key read.
 always empty, and `mappa_event_slack = 2` is the next level up.
 
 **Exact counts:** MAPPA's event model only windows the mappings.
-- Decoding runs at `mappa_event_slack + 2`.
+- Decoding runs at `mappa_event_slack + 4`. On the valid Reaction-QM pairs, MAPPA's model count exceeded the exact count by at most 4.
 - Every returned witness is counted again with mepd's exact `_EditCount.cost`, and the slack is applied to
   that exact count.
 

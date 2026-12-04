@@ -42,8 +42,9 @@ BOHR_TO_ANGSTROM = 0.529177210903
 # directions with the single-edge sweep).
 MAPPA_SEARCH = {"iso_tolerance": 2.0, "seed_count": 1, "branch_limit": 100}
 # Decoding looks this many events beyond the kept window: MAPPA's event model can count a mapping above its
-# exact count, and the extra room lets such mappings still be counted exactly and kept.
-DECODE_MARGIN = 2
+# exact count (on the 111,169 valid Reaction-QM pairs: by 2 for 1,992 and by 4 for 37 of 7.2 M saved
+# witnesses, never below), and the extra room lets such mappings still be counted exactly and kept.
+DECODE_MARGIN = 4
 
 
 def _require_mappa() -> None:

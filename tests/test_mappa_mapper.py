@@ -2,9 +2,12 @@
 
 The default (SLAPMapper) must leave a channel search's mechanism step byte-identical to mepd v0.0.1
 (0ba55c6, the channels paper's runs): pair_mechanisms.json, the path searches and every product structure.
-The golden was written by that commit's code, before the option existed, on the Claisen rearrangement and two
-Reaction-QM reactions (the minimized IRC ends of their reference TSs), with the final run's mapping settings
-(endpoint-rmsd, 5 pairs per mechanism). This test needs no MAPPA."""
+The golden was written by that commit's code, before the option existed, in the paper's image
+(mepd-paper ...-20261202v001nosella), on the Claisen rearrangement and two Reaction-QM reactions (the minimized IRC
+ends of their reference TSs), with the final run's mapping settings (endpoint-rmsd, 5 pairs per mechanism).
+In that image the comparison is byte for byte. Elsewhere the endpoint-RMSD scores can differ in the last digit
+(another numpy/BLAS build: 1.5e-16 relative seen on a laptop venv), so they are compared to 1e-12 and every
+other byte exactly. This test needs no MAPPA."""
 import hashlib
 import json
 import tempfile
@@ -24,6 +27,7 @@ from mepd.nodes.node import StructureNode
 
 DATA = Path(__file__).parent / "data" / "mapping" / "mapper_golden"
 GOLDEN = json.loads((DATA / "expand_v0.0.1_0ba55c6.json").read_text())
+PAPER_IMAGE = Path("/opt/mepd/venv").is_dir()   # the image the paper's runs used
 
 
 def _expand(name: str, **ami_kw) -> dict:
@@ -42,8 +46,17 @@ def _expand(name: str, **ami_kw) -> dict:
 @pytest.mark.skipif(not HAS_SLAPMAPPER, reason="needs slapmapper (mepd[aam])")
 @pytest.mark.parametrize("name", sorted(GOLDEN))
 def test_default_mapper_is_byte_identical_to_v001(name):
-    assert _expand(name) == GOLDEN[name]
-    assert _expand(name, mapper="slap", mappa_event_slack=4) == GOLDEN[name]   # the slack is MAPPA's only
+    for got in (_expand(name), _expand(name, mapper="slap", mappa_event_slack=4)):   # the slack is MAPPA's only
+        if PAPER_IMAGE:
+            assert got == GOLDEN[name]
+            continue
+        want = GOLDEN[name]
+        assert got["candidates"] == want["candidates"]
+        assert got["structures_sha256"] == want["structures_sha256"]
+        a, b = json.loads(got["pair_mechanisms.json"]), json.loads(want["pair_mechanisms.json"])
+        assert [{k: v for k, v in r.items() if k != "score"} for r in a] == \
+               [{k: v for k, v in r.items() if k != "score"} for r in b]
+        assert all(abs(x["score"] - y["score"]) <= 1e-12 * abs(y["score"]) for x, y in zip(a, b))
 
 
 def test_options_default_to_the_profile_and_are_checked():

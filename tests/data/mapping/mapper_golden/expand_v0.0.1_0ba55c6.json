@@ -10,7 +10,7 @@
     1
    ]
   ],
-  "pair_mechanisms.json": "[\n  {\n    \"pair\": \"pair_0_2\",\n    \"start_conformer\": 0,\n    \"end_structure\": 1,\n    \"mechanism\": \"break C11-C8,H0-S7 | form C11-H0\",\n    \"score\": 4.410847255537036,\n    \"n_symmetry_variants\": 1\n  },\n  {\n    \"pair\": \"pair_0_1\",\n    \"start_conformer\": 0,\n    \"end_structure\": 1,\n    \"mechanism\": \"break C11-C8,H0-S7 | form C9-H0\",\n    \"score\": 1.5256125909664897,\n    \"n_symmetry_variants\": 1\n  }\n]\n",
+  "pair_mechanisms.json": "[\n  {\n    \"pair\": \"pair_0_2\",\n    \"start_conformer\": 0,\n    \"end_structure\": 1,\n    \"mechanism\": \"break C11-C8,H0-S7 | form C11-H0\",\n    \"score\": 4.410847255537036,\n    \"n_symmetry_variants\": 1\n  },\n  {\n    \"pair\": \"pair_0_1\",\n    \"start_conformer\": 0,\n    \"end_structure\": 1,\n    \"mechanism\": \"break C11-C8,H0-S7 | form C9-H0\",\n    \"score\": 1.52561259096649,\n    \"n_symmetry_variants\": 1\n  }\n]\n",
   "structures_sha256": [
    "bd985b9cad37a460ee461cd74eb91935a39ba339556dc5ee64d564dd9c2fad0a",
    "661fae8487981049b40611acc4728989eef11eaf3c6e1c8d84a0ad79d0d20051",
