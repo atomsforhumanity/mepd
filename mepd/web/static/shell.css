@@ -308,7 +308,7 @@
 .chg-group { display: flex; flex-direction: column; gap: 6px; }
 .chg-group-head { display: flex; align-items: center; gap: 8px; }
 .chg-mech-mini { height: 56px; width: auto; max-width: 140px; object-fit: contain; }
-.chg-card { display: grid; grid-template-columns: auto 1fr auto; grid-template-rows: auto auto; gap: 0 10px; align-items: center; padding: 6px 8px;
+.chg-card { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: auto auto; gap: 0 10px; align-items: center; padding: 6px 8px;
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); cursor: pointer; }
 .chg-card:hover { border-color: var(--accent); }
 .chg-card.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
@@ -411,6 +411,8 @@
   .chg-scene { height: 40vh; min-height: 260px; }
   .chg-compare { grid-template-columns: 1fr; }
   .chg-mol { height: 180px; }
+  .chg-card-t { white-space: normal; }
+  .chg-thumbs img, .chg-ph { width: 32px; height: 28px; }
 }
 @media (prefers-reduced-motion: reduce) { .chg-spin, .chg-card.fresh { animation: none; } }
 
