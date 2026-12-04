@@ -1330,7 +1330,7 @@ export function ChannelsSetup() {
   const sceneHint = !data ? (runningA ? 'Sampling and minimizing each end…' : 'Both ends’ conformers will appear here') : hint;
   useThumbsVersion();
   return html`<div class="chg">
-    <div class="chg-top"><ol class="chg-steps">${STEPS.map((t, i) => html`<li><button class=${`${i === step ? 'on' : ''} ${i < step ? 'done' : ''}`}
+    <div class="chg-top"><ol class="chg-steps" aria-label="Steps">${STEPS.map((t, i) => html`<li><button aria-current=${i === step ? 'step' : null} class=${`${i === step ? 'on' : ''} ${i < step ? 'done' : ''}`}
       disabled=${i !== step && (!reachable.slice(0, i + 1).every(Boolean) || (changed && i >= 2))} onClick=${() => toStep(i)}>
       <span class="chg-n">${i + 1}</span><span class="chg-t">${t}</span>${results[i] && i !== step && !(changed && i >= 1) && html`<span class="chg-r">${results[i]}</span>`}</button></li>`)}</ol>
       <${FurtherReading} topic="channels" /></div>
