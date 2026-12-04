@@ -328,7 +328,7 @@ def test_the_run_view_follows_each_search_by_its_stream_and_says_where_its_ts_we
     v = run_view(out, "done")
     by = {p["stream"]: p["outcomes"] for p in v["pairs"]}
     assert v["classified"]
-    assert by["pair_0_2"] == [{"kind": "channel", "title": "Channel 0", "barrier_kcal": round(0.05 * 627.5094740631, 1)}]
+    assert by["pair_0_2"] == [{"kind": "channel", "title": "Channel 1", "barrier_kcal": round(0.05 * 627.5094740631, 1)}]
     assert sorted(o["kind"] for o in by["pair_1_8"]) == ["channel", "offtarget"]
 
 

@@ -661,7 +661,8 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
         connects = lines[0].removeprefix("connects:").strip() if lines and lines[0].startswith("connects:") else ""
         return connects, [ln for ln in lines if not ln.startswith("connects:")]
 
-    # Classified groups on disk: (kind, title, folder, ts_node, irc, connects, member labels)
+    # Classified groups on disk: (kind, title, folder, ts_node, irc, connects, member labels). Titles count from 1
+    # (Jan, 2026-12-04: "Channel 1, 2, …" as everything else on the page counts); folders and entry ids keep 0.
     channel_dirs = sorted((out / "channels").glob("channel_*"), key=_trailing_int)
     offtarget_dirs = sorted((out / "offtarget-exit-channels").glob("offtarget_exit_channel_*"), key=_trailing_int)
     alt_dirs = sorted((out / "alternate-channels").glob("alternate_channel_*"), key=_trailing_int)
@@ -673,7 +674,7 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             if ts is None:
                 continue
             connects, mem = members(d)
-            loaded.append({"kind": kind, "title": f"{title} {_trailing_int(d)}", "ts": ts[0],
+            loaded.append({"kind": kind, "title": f"{title} {_trailing_int(d) + 1}", "ts": ts[0],
                            "irc": oriented_irc(d), "connects": connects, "members": mem})
     alternates = []
     for d in alt_dirs:
@@ -683,10 +684,10 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             if ts is None:
                 continue
             connects, mem = members(sd)
-            steps.append({"kind": "alternate", "title": f"Alternate {_trailing_int(d)} · step {_trailing_int(sd)}",
+            steps.append({"kind": "alternate", "title": f"Alternate {_trailing_int(d) + 1} · step {_trailing_int(sd) + 1}",
                           "ts": ts[0], "irc": oriented_irc(sd), "connects": connects, "members": mem})
         path_txt = (d / "path.txt").read_text().strip() if (d / "path.txt").exists() else ""
-        alternates.append({"title": f"Alternate channel {_trailing_int(d)}", "steps": steps, "path": path_txt})
+        alternates.append({"title": f"Alternate channel {_trailing_int(d) + 1}", "steps": steps, "path": path_txt})
 
     # Floor: lowest reactant conformer (one left out by --keep-conformers included), and every reactant-side IRC end.
     floor_candidates = [_node_energy(n) for n in (start_pool.nodes if start_pool is not None else [])]
@@ -2085,7 +2086,7 @@ def _log_warnings(log: Path, limit: int = 8) -> list[str]:
 
 
 # Bump when collectors change what they return, so cached results are rebuilt.
-RESULT_VERSION = 39   # 39: channels' entries list their distinct TS conformers (ts_conformers); 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
+RESULT_VERSION = 40   # 40: channel, off-target and alternate titles count from 1; 39: channels' entries list their distinct TS conformers (ts_conformers); 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
 
 
 def collect_cached(job: dict, job_dir: Path) -> dict:

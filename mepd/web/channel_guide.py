@@ -356,9 +356,9 @@ def run_view(output: Path, status: str, charge: int = 0, multiplicity: int = 1) 
             es = _energies(d / "ts.energies")
             names = [ln.strip() for ln in mem.read_text().splitlines() if ln.strip().startswith("ts_")]
             title = {"channel": "Channel", "offtarget": "Off-target exit", "alternate": "Alternate"}[kind]
-            num = d.name.rsplit("_", 1)[-1]
+            num = int(d.name.rsplit("_", 1)[-1]) + 1          # titles count from 1, as the Results tab's do
             if kind == "alternate":
-                title = f"Alternate {d.parent.name.rsplit('_', 1)[-1]} · step {num}"
+                title = f"Alternate {int(d.parent.name.rsplit('_', 1)[-1]) + 1} · step {num}"
             else:
                 title = f"{title} {num}"
             groups.append({"kind": kind, "title": title, "energy": es[0] if es else None, "members": names})
