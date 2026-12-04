@@ -53,8 +53,8 @@ reactant and product conformers sit side by side in two viewers you can turn and
 zoom, each over a strip of every conformer of that end sorted by energy; click
 a tile, step with ‹ ›, or click a conformer in the scene. The conformers are
 turned onto each end's lowest one, so stepping through them keeps the view.
-**Leave out** drops one from what gets compared; **Leave out those more than
-… kcal/mol above their end's lowest** drops many at once. Barriers are still
+**Leave out** drops one from what gets compared; **Leave out conformers above
+… (kcal/mol over their end's lowest)** drops many at once. Barriers are still
 measured from the lowest reactant conformer, even one you left out.
 
 **Compare N pairs** then compares every kept reactant conformer with every kept
