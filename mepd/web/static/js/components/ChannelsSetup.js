@@ -52,6 +52,12 @@ function atomDifference(a, b) {
   return [...more, ...fewer].join(', ');
 }
 const key3 = (s, p, m) => `${s}-${p}-${m}`;
+// a mechanism key ('break C13-O8 | form C10-C9') in words, for screen readers
+export function mechWords(key) {
+  const part = (s, verb) => { const x = String(s || '').trim().replace(/^(break|form)\s*/, ''); return `${verb} ${!x || x === 'none' ? 'nothing' : x.split(',').join(', ').replace(/-/g, '–')}`; };
+  const [b, f] = String(key || '').split('|');
+  return `${part(b, 'breaks')}; ${part(f, 'forms')}`;
+}
 // How a comparison ranks each mechanism's pairs, by --atom-mapping-metric (mepd.atom_mapping_metrics; the score it
 // writes to pair_mechanisms.json): what it measures, in plain words, and the unit of its score.
 const SCORING = {
@@ -575,7 +581,7 @@ function Compare({ data, place, dropped, sel, setSel, onToggle, compared, bonds 
               title=${`${side === 'R' ? 'Reactant' : 'Product'} ${pl[k].n} · ${kcal(pl[k].rel)} kcal/mol${gone ? ' · left out' : ''}`}
               onClick=${() => setSel(side, k)}>
             ${url ? html`<img src=${url} alt="" />` : html`<span class="chg-ph"></span>`}
-            <span class="chg-tile-n">${pl[k].n}</span><span class="chg-tile-e">${kcal(pl[k].rel)}</span>
+            <span class="chg-tile-n"><span class="sr-only">${side === 'R' ? 'Reactant' : 'Product'} </span>${pl[k].n}</span><span class="chg-tile-e">${kcal(pl[k].rel)}<span class="sr-only"> kcal/mol${gone ? ', left out' : ''}</span></span>
           </button>`;
         })}
       </div>
@@ -1194,7 +1200,7 @@ export function ChannelsSetup() {
           onMouseEnter=${() => setHoverMech(m)} onMouseLeave=${() => setHoverMech(null)}>
         <input type="checkbox" checked=${!mechOff.has(m)} onChange=${(e) => { const o = new Set(mechOff); if (e.target.checked) o.delete(m); else o.add(m); setMechOff(o); setPaths(suggest(paths, K, cap, o)); }} />
         <span class="chg-dot" style=${`background:${color(m)}`}></span>
-        <img class="chg-mech-pic" src=${mechSrc(m)} alt=${mc.key} title=${mc.key} />
+        <img class="chg-mech-pic" src=${mechSrc(m)} alt=${mechWords(mc.key)} title=${mc.key} />
         <span class="chg-mech-n">${queue(m).length} pairs</span></label>`)}</div>
       <p class="chg-legend"><span class="chg-break">breaks</span> · <span class="chg-form">forms</span></p>
       <details class="chg-more"><summary>More</summary>
@@ -1255,7 +1261,7 @@ export function ChannelsSetup() {
       ${finished && result && !routes.length && recC?.status === 'done' && html`<p class="chg-warn">No route to the product: no TS here has an IRC that joins it, step by step, to the two ends.</p>`}
       ${finished && recC?.status === 'done' && RUN && !RUN.classified && html`<p class="chg-warn">No TS was kept: none had an IRC that reached two minima.</p>`}
       ${searchCards(html`<div class="chg-cards">${ms.map((m) => html`<div class="chg-group">
-        <div class="chg-group-head"><span class="chg-dot" style=${`background:${color(m)}`}></span>${mechanisms[m] && html`<img class="chg-mech-mini" src=${mechSrc(m, 120, 70)} alt="" title=${mechanisms[m].key} />`}</div>
+        <div class="chg-group-head"><span class="chg-dot" style=${`background:${color(m)}`}></span>${mechanisms[m] && html`<img class="chg-mech-mini" src=${mechSrc(m, 120, 70)} alt=${mechWords(mechanisms[m].key)} title=${mechanisms[m].key} />`}</div>
         ${chains.filter((c) => c.m === m).map((c) => {
           const tR = data?.start?.[c.s] && thumbOf(`${data.id}:R${c.s}`, data.symbols, data.start[c.s].xyz);
           const tP = data?.end?.[c.p] && thumbOf(`${data.id}:P${c.p}`, data.symbols, data.end[c.p].xyz);
@@ -1284,7 +1290,7 @@ export function ChannelsSetup() {
         const out = dropped.R.has(sel.R) || dropped.P.has(sel.P);
         const why = out ? 'a conformer here is left out' : !row ? 'no atom mapping for this mechanism' : listed >= 0 ? 'in your paths' : '';
         return html`<div class="chg-pair-row"><span class="chg-dot" style=${`background:${color(m)}`}></span>
-          <img class="chg-mech-mini" src=${mechSrc(m, 90, 54)} alt="" title=${mechanisms[m].key} />
+          <img class="chg-mech-mini" src=${mechSrc(m, 90, 54)} alt=${mechWords(mechanisms[m].key)} title=${mechanisms[m].key} />
           <span class="chg-pair-r">${row && !out ? `${ORD(rankOf(sel.R, sel.P, m))} · ${scoreText(row[3])}` : ''}${why ? html`<span class="muted">${row && !out ? ' · ' : ''}${why}</span>` : ''}</span>
           <button class="btn small" disabled=${!!why} onClick=${() => { setPaths([...paths, { s: sel.R, p: sel.P, m, own: true, locked: true, fresh: true }]); setSelPath(paths.length); }}>Add</button></div>`;
       })}</div>`;
@@ -1293,7 +1299,7 @@ export function ChannelsSetup() {
       <p class="chg-order" title=${scoring.what}>Each mechanism's pairs in order of <b>${scoring.short}</b> (${metricLabel(metricUsed)}), lowest first: a search order, not a barrier.
         <button class="btn-link" onClick=${() => setStep(1)}>Change</button></p>
       <div class="chg-cards">${groups.map((m) => html`<div class="chg-group">
-        <div class="chg-group-head"><span class="chg-dot" style=${`background:${color(m)}`}></span><img class="chg-mech-mini" src=${mechSrc(m, 120, 70)} alt="" title=${mechanisms[m].key} /></div>
+        <div class="chg-group-head"><span class="chg-dot" style=${`background:${color(m)}`}></span><img class="chg-mech-mini" src=${mechSrc(m, 120, 70)} alt=${mechWords(mechanisms[m].key)} title=${mechanisms[m].key} /></div>
         ${paths.map((p, i) => [p, i]).filter(([p]) => p.m === m).map(([p, i]) => {
           const r = rankOf(p.s, p.p, p.m);
           const tR = thumbOf(`${data.id}:R${p.s}`, data.symbols, data.start[p.s].xyz), tP = thumbOf(`${data.id}:P${p.p}`, data.symbols, data.end[p.p].xyz);
