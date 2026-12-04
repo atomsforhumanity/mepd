@@ -20,7 +20,6 @@ export function Home() {
   return html`<div class="home">
     <header class="home-top">
       <h1>Minimum Energy Path Dynamics</h1>
-      <p class="home-lede">Tools that find transition states, reaction paths and the products molecules form, from quantum chemistry.</p>
     </header>
 
     <section class="home-feature" aria-labelledby="home-ch">
