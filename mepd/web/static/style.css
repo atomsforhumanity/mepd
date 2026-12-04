@@ -1703,3 +1703,6 @@ input.invalid { border-color: var(--danger); outline-color: var(--danger); }
 .rx-run.on { background: var(--accent); color: #fff; border-color: var(--accent); }
 .rx-run-n { margin-left: 4px; opacity: .7; }
 .rx-run-n::before { content: '·'; margin-right: 3px; }
+
+/* phones: 16 px inputs, or iOS Safari zooms the page when one takes focus (last, after the controls' own font) */
+@media (max-width: 640px) { input, select, textarea { font-size: 16px; } }
