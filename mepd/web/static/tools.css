@@ -39,11 +39,11 @@
 /* ---------- Home */
 .layout.tab-welcome .center { background: var(--bg); }
 .home { width: 100%; max-width: 1320px; margin: 0 auto; padding: 44px 48px 56px; box-sizing: border-box; display: flex; flex-direction: column; gap: 40px; }
-.home-top { position: relative; min-height: 150px; display: flex; align-items: center; }
+.home-top { position: relative; min-height: 340px; display: flex; align-items: center; }
+.home-top h1 { max-width: 46%; }
 .home-top h1 { position: relative; margin: 0; font: 600 50px/1.05 var(--font-serif); color: var(--heading); letter-spacing: -.5px; text-wrap: balance; }
-/* the network behind the title: fades out towards the title's side so the words stay clean */
-.home-net { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
-  -webkit-mask-image: linear-gradient(90deg, transparent 22%, #000 62%); mask-image: linear-gradient(90deg, transparent 22%, #000 62%); }
+/* the glycine network beside the title, as mepd's network view draws it */
+.home-net { position: absolute; top: 0; right: 0; width: min(54%, 620px); height: 100%; pointer-events: none; }
 @media (prefers-reduced-motion: no-preference) {
   .home-rise.pre { opacity: 0; transform: translateY(16px); }
   .home-rise.pre.in { opacity: 1; transform: none;
@@ -126,8 +126,9 @@
   .rail-busy { top: 4px; right: 10px; }
   .home { padding: 24px 16px 40px; gap: 28px; }
   .home-top h1 { font-size: 32px; }
-  .home-top { min-height: 120px; }
-  .home-net { opacity: .55; -webkit-mask-image: linear-gradient(90deg, transparent 30%, #000 85%); mask-image: linear-gradient(90deg, transparent 30%, #000 85%); }
+  .home-top { min-height: 0; flex-direction: column; align-items: stretch; }
+  .home-top h1 { max-width: none; }
+  .home-net { position: relative; width: 100%; height: 240px; margin-top: 8px; }
   .home-lede { font-size: 16px; }
   .home-feature h2 { font-size: 26px; }
   .home-tools { grid-template-columns: minmax(0, 1fr); gap: 28px; }
