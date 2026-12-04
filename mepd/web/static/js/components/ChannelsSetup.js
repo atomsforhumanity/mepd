@@ -1225,7 +1225,8 @@ export function ChannelsSetup() {
         ${ri === selRoute && html`<table class="po-table chg-steps-t">
           <thead><tr><th>Step</th><th>From → to</th><th class="num" title="TS minus the species the step starts from">ΔE‡</th><th class="num" title="TS, from the start">TS</th><th></th></tr></thead>
           <tbody>${r.chain.map((x, i) => html`<tr class=${selStep === i ? 'on' : ''} onClick=${() => setSelStep(selStep === i ? null : i)}>
-            <td>${i + 1}</td><td><span title=${x.fromSmiles}>${x.fromName}</span> → <span title=${x.toSmiles}>${x.toName}</span></td>
+            <td><button type="button" class="chg-step-b" aria-pressed=${selStep === i} aria-label=${`Step ${i + 1}: show its TS in 3D`}
+              onClick=${(e) => { e.stopPropagation(); setSelStep(selStep === i ? null : i); }}>${i + 1}</button></td><td><span title=${x.fromSmiles}>${x.fromName}</span> → <span title=${x.toSmiles}>${x.toName}</span></td>
             <td class="num">${x.step != null ? fmtKcal(x.step) : '–'}</td><td class="num">${sgn(x.ts_kcal)}${(r.confs[i] || []).length > 1
               && html`<span class="chg-nconf" title=${`${r.confs[i].length} distinct TS conformers for this step`}>${r.confs[i].length}</span>`}</td>
             <td><button class="btn-link" title=${`${x.label}: its TS and IRC on the Results tab`} onClick=${(e) => { e.stopPropagation(); openEntry(x.id); }}>Open</button></td></tr>`)}</tbody></table>
@@ -1255,7 +1256,8 @@ export function ChannelsSetup() {
               onMouseEnter=${() => setHoverChain(c.stream)} onMouseLeave=${() => setHoverChain(null)}
               onClick=${() => { setSelChain(selChain === c.stream ? null : c.stream); setSelState({ R: c.s, P: c.p }); }}>
             <span class="chg-thumbs">${tR ? html`<img src=${tR} alt="" />` : html`<span class="chg-ph"></span>`}${tP ? html`<img src=${tP} alt="" />` : html`<span class="chg-ph"></span>`}</span>
-            <span class="chg-card-t">${pairName(c.s, c.p)}</span>
+            <button type="button" class="chg-card-t" aria-pressed=${selChain === c.stream}
+              onClick=${(e) => { e.stopPropagation(); setSelChain(selChain === c.stream ? null : c.stream); setSelState({ R: c.s, P: c.p }); }}>${pairName(c.s, c.p)}</button>
             <span class="chg-card-s">${c.state === 'running' && html`<span class="chg-spin sm" aria-hidden="true"></span>`}${chainStatus(c)}</span>
             <span class="chg-card-a"><button class="btn small" disabled=${c.state === 'queued'} title="This path search on the run's Live tab" onClick=${(e) => { e.stopPropagation(); openSearch(c); }}>Open</button></span>
           </div>`;
@@ -1291,7 +1293,8 @@ export function ChannelsSetup() {
           return html`<div class=${`chg-card ${selPath === i ? 'on' : ''} ${p.locked ? 'locked' : ''} ${p.fresh ? 'fresh' : ''}`}
               onClick=${() => { setSelPath(selPath === i ? null : i); setSelState({ R: p.s, P: p.p }); }}>
             <span class="chg-thumbs">${tR ? html`<img src=${tR} alt="" />` : html`<span class="chg-ph"></span>`}${tP ? html`<img src=${tP} alt="" />` : html`<span class="chg-ph"></span>`}</span>
-            <span class="chg-card-t">${pairName(p.s, p.p)}</span>
+            <button type="button" class="chg-card-t" aria-pressed=${selPath === i}
+              onClick=${(e) => { e.stopPropagation(); setSelPath(selPath === i ? null : i); setSelState({ R: p.s, P: p.p }); }}>${pairName(p.s, p.p)}</button>
             <span class="chg-card-s" title=${scoring.what}>${p.own ? `added by you${r ? ` · ${ORD(r)}` : ''}` : r ? `${ORD(r)}` : ''}${scoreOf(p.s, p.p, p.m) != null ? ` · ${scoreText(scoreOf(p.s, p.p, p.m))}` : ''}${p.locked && !p.own ? ' · locked' : ''}</span>
             <span class="chg-card-a">${selPath === i && !p.own && html`<button class="btn small" aria-pressed=${!!p.locked} onClick=${(e) => { e.stopPropagation(); setPaths(paths.map((q, k) => (k === i ? { ...q, locked: !q.locked } : q))); }}>${p.locked ? 'Unlock' : 'Lock'}</button>`}
               <button class="btn small" title=${p.own ? 'Remove it' : 'Replace it with the next closest fit'} onClick=${(e) => { e.stopPropagation(); if (p.own) { setPaths(paths.filter((_, k) => k !== i)); setSelPath(null); } else swap(i); }}>${p.own ? 'Remove' : 'Swap'}</button></span>

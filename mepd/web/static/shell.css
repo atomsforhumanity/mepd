@@ -318,7 +318,10 @@
 .chg-thumbs { grid-row: 1 / span 2; display: flex; align-items: center; gap: 2px; color: var(--muted); font-size: 12px; }
 .chg-thumbs img, .chg-ph { width: 46px; height: 34px; object-fit: contain; border-radius: var(--radius); background: var(--viewer-bg, #fff); }
 .chg-ph { display: inline-block; }
-.chg-card-t { font: 600 13.5px var(--font-ui); color: var(--heading); line-height: 1.25; white-space: nowrap; }
+.chg-card-t { font: 600 13.5px var(--font-ui); color: var(--heading); line-height: 1.25; white-space: nowrap;
+  justify-self: start; padding: 0; border: 0; background: none; text-align: left; cursor: pointer; }
+.chg-step-b { min-width: 24px; min-height: 24px; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel); color: inherit; font: inherit; cursor: pointer; }
+.chg-step-b[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .chg-card-s { grid-column: 2; font-size: 12.5px; color: var(--muted); }
 .chg-card-a { grid-row: 1 / span 2; grid-column: 3; display: flex; gap: 4px; }
 .chg-own { align-self: flex-start; font-size: 13px; }
