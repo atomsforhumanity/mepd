@@ -1006,15 +1006,15 @@ export function ChannelsSetup() {
     if (hm != null) bonds = mechanisms[hm]?.atoms;
     hint = 'Arcs: each mechanism’s three closest-fit pairs · dashed: red breaks, green forms';
   } else if (step === 3 && jobC && routes.length) {
-    hint = 'Each route to the product at its energies (kcal/mol from the lowest reactant structure found), the lowest in front · click one to see its steps';
+    hint = 'Each route to the product at its energies (kcal/mol from the lowest reactant structure found), the lowest in front · select one to see its steps';
   } else if (step === 3 && jobC) {
-    hint = chains.length ? 'Each path search between its two conformers, as it relaxes · height: energy along it above the line between its ends · click one to open it'
+    hint = chains.length ? 'Each path search between its two conformers, as it relaxes · height: energy along it above the line between its ends · select one to open it'
       : 'The path searches appear here as they start';
   } else if (step === 3) {
     paths.forEach((p, i) => arcs.push({ s: p.s, p: p.p, color: color(p.m), on: selPath === i, lift: (i % 4) * 1.5 }));
-    hint = 'Click a conformer to select it; the pair below can be added under any mechanism';
+    hint = 'Select a conformer; the pair below can be added under any mechanism';
   } else if (step === 1) {
-    hint = 'Height: energy above each end’s lowest conformer · click one to look at it';
+    hint = 'Height: energy above each end’s lowest conformer · select one to look at it';
   }
   if (hover) focus.add(`${hover.side}${hover.i}`);
   const pick = (id) => {
@@ -1131,8 +1131,8 @@ export function ChannelsSetup() {
           ${useFiles && html`<label class="chg-file">Charge <input type="number" step="1" value=${charge} onInput=${(e) => setCharge(parseInt(e.target.value, 10) || 0)} /></label>`}</div>
       </details>
       <div class="chg-go"><button class="btn primary" disabled=${!step1Ok} onClick=${() => toStep(1)}>Next ›</button></div>
-      ${changed && html`<p class="small muted">A new setup for this reaction; the one you had stays under Or continue one.</p>`}
-      ${setups.length > 0 && html`<section class="chg-sec chg-continue"><h3>Or continue one</h3>
+      ${changed && html`<p class="small muted">A new setup for this reaction; the one you had stays under Continue a setup.</p>`}
+      ${setups.length > 0 && html`<section class="chg-sec chg-continue"><h3>Continue a setup</h3>
         ${setups.map((j) => html`<button type="button" class="chg-cont" onClick=${() => resume(j)}>
           <span class="chg-cont-t">${setupTitle(j)}</span><span class="chg-cont-s">${setupStage(j)} · ${fmtAgo(j.created)}</span></button>`)}</section>`}`;
   } else if (step === 1 && (!jobA || !A || ['failed', 'missing'].includes(A.stage))) {
@@ -1161,7 +1161,7 @@ export function ChannelsSetup() {
       ${A?.funnel && html`<${Funnel} funnel=${A.funnel} />`}
       ${place && (place.R.missing + place.P.missing) > 0 && html`<p class="chg-warn">${place.R.missing + place.P.missing} conformer${place.R.missing + place.P.missing > 1 ? 's have' : ' has'} no energy (shown as –, at the floor): ${place.R.missing + place.P.missing > 1 ? 'they were' : 'it was'} not minimized. Search again to get them.</p>`}
       ${(droppedA.R.size + droppedA.P.size) > 0 && html`<p class="chg-note">${droppedA.R.size + droppedA.P.size} left out · <button class="btn-link" onClick=${() => { const d = { R: new Set(), P: new Set() }; setDropped(d); if (pairsA.length && !builtMode) setPaths(suggest(paths, K, cap, mechOff, discarded, d)); }}>Put all back</button></p>`}
-      <div class="chg-row"><label class="field"><span class="field-label">Leave out those more than (kcal/mol above their end's lowest)</span>
+      <div class="chg-row"><label class="field"><span class="field-label">Leave out conformers above (kcal/mol over their end's lowest)</span>
         <input type="number" min="0" step="0.5" value=${above} placeholder="e.g. 3" onInput=${(e) => setAbove(e.target.value)} onKeyDown=${(e) => { if (e.key === 'Enter') leaveOutAbove(); }} /></label>
         <button class="btn small" disabled=${!(parseFloat(above) >= 0)} onClick=${leaveOutAbove}>Leave out</button></div>
       ${note && html`<p class="chg-note">${note}</p>`}
@@ -1181,7 +1181,7 @@ export function ChannelsSetup() {
           <label class="nrs-toggle" title="The product built in each reactant conformer's frame, and the reactants in each product conformer's (each atom where it is, the new bonds pulled to length, minimized; bonds that break kept apart while it first relaxes). Instead of every reactant with every product.">
             <input type="checkbox" class="switch" checked=${pairMode === 'built'} onChange=${(e) => setPairMode(e.target.checked ? 'built' : 'all')} />
             <span>Build partners<span class="small muted"> · ${kept('R') + kept('P')} conformers, each with the other end built in its frame</span></span></label>
-          <p class="chg-note">For reactions whose sampled ends are far from reacting (a Diels-Alder's diene must be s-cis over the dienophile). Which TS a built pair's search reaches still varies from run to run.</p>
+          <p class="chg-note">For reactions whose sampled ends are far from reacting (a Diels–Alder's diene must be s-cis over the dienophile). Which TS a built pair's search reaches still varies from run to run.</p>
         </details>
       </section>
       ${stale && !runningB && html`<p class="chg-warn">The comparison was made with other settings (${metricLabel(metricUsed)}, ${recB?.params?.explore_mechanisms ?? 0} explored): compare again to use these.</p>`}
@@ -1204,7 +1204,7 @@ export function ChannelsSetup() {
         <span class="chg-mech-n">${queue(m).length} pairs</span></label>`)}</div>
       <p class="chg-legend"><span class="chg-break">breaks</span> · <span class="chg-form">forms</span></p>
       <details class="chg-more"><summary>More</summary>
-        <div class="chg-row"><label class="field"><span class="field-label">Look for up to</span><input type="number" min="1" step="1" value=${explore} onInput=${(e) => setExplore(Math.max(1, parseInt(e.target.value, 10) || 1))} /></label>
+        <div class="chg-row"><label class="field"><span class="field-label">Mechanisms to look for</span><input type="number" min="1" step="1" value=${explore} onInput=${(e) => setExplore(Math.max(1, parseInt(e.target.value, 10) || 1))} /></label>
           <button class="btn small" disabled=${busy === 'compare' || runningB} onClick=${() => compare(explore)}>Look for more mechanisms</button></div>
         <p class="chg-note">Relays and exchanges through other molecules, compared the same way. Runs the comparison again.</p></details>
       ${runningB && html`<p class="chg-run"><span class="chg-spin" aria-hidden="true"></span>Comparing pairs again…${elapsed(recB) != null ? ` · ${elapsed(recB)} s` : ''}
@@ -1296,8 +1296,7 @@ export function ChannelsSetup() {
       })}</div>`;
     panel = html`
       <h2>Which paths to run?${help('paths', 'How paths are ordered')}</h2>
-      <p class="chg-order" title=${scoring.what}>Each mechanism's pairs in order of <b>${scoring.short}</b> (${metricLabel(metricUsed)}), lowest first: a search order, not a barrier.
-        <button class="btn-link" onClick=${() => setStep(1)}>Change</button></p>
+      <p class="chg-order" title=${scoring.what}>Each mechanism's pairs in order of <b>${scoring.short}</b> (${metricLabel(metricUsed)}), lowest first: a search order, not a barrier.${' '}<button class="btn-link" onClick=${() => setStep(1)}>Change</button></p>
       <div class="chg-cards">${groups.map((m) => html`<div class="chg-group">
         <div class="chg-group-head"><span class="chg-dot" style=${`background:${color(m)}`}></span><img class="chg-mech-mini" src=${mechSrc(m, 120, 70)} alt=${mechWords(mechanisms[m].key)} title=${mechanisms[m].key} /></div>
         ${paths.map((p, i) => [p, i]).filter(([p]) => p.m === m).map(([p, i]) => {
