@@ -44,6 +44,8 @@
   --danger: #b23b3b;
   --danger-soft: #f8e8e6;
   --edge-idle: #9baec0;
+  /* bonds that break / form, as the mechanism drawings and the 3D scene draw them (graphics: 3:1 on both themes) */
+  --bond-break: #d1453b; --bond-form: #2f8f55;
   /* Explore's barrier scale (NetworkMap.js): one hue, a low barrier dark, a high one pale; routes in amber */
   --ramp-lo: #17324a; --ramp-hi: #c5d0dc; --route: #b5651d;
   --node-bg: #ffffff;
