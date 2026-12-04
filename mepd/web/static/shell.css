@@ -367,7 +367,9 @@
 .chg-sec { display: flex; flex-direction: column; gap: 8px; padding-top: 10px; border-top: 1px solid var(--border); }
 .chg-sec h3 { display: flex; align-items: center; gap: 8px; margin: 0; font: 600 14px var(--font-ui); color: var(--heading); }
 .chg-sec .field { margin: 0; }
-.chg-metrics { display: grid; gap: 6px; }
+.chg-metrics { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.chg-metrics .stage-card { cursor: pointer; }
+.chg-metrics .stage-card:has(input:focus-visible) { outline: 2px solid var(--accent); outline-offset: 1px; }
 .chg-metrics .stage-card span { font-size: 12px; line-height: 1.35; }
 .chg-order { font-size: 13px; color: var(--muted); line-height: 1.45; }
 .chg-order b { color: var(--heading); font-weight: 600; }

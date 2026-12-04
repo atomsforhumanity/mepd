@@ -572,11 +572,11 @@ function Compare({ data, place, dropped, sel, setSel, onToggle, compared, bonds 
         </span>
       </div>
       <${MolView} symbols=${data.symbols} xyz=${i != null ? list[i].xyz : null} bonds=${side === 'R' ? bonds : null} empty="Pick one below" />
-      <div class="chg-rail" role="listbox" aria-label=${`${side === 'R' ? 'Reactant' : 'Product'} conformers by energy`}>
+      <div class="chg-rail" role="group" aria-label=${`${side === 'R' ? 'Reactant' : 'Product'} conformers by energy`}>
         ${order.map((k) => {
           const url = thumbOf(`${data.id}:${side}${k}`, data.symbols, list[k].xyz);
           const gone = dropped[side].has(k);
-          return html`<button type="button" role="option" aria-selected=${k === i}
+          return html`<button type="button" aria-pressed=${k === i}
               class=${`chg-tile ${k === i ? 'on' : ''} ${gone ? 'out' : ''} ${compared && !gone && !compared[side].has(k) ? 'new' : ''}`}
               title=${`${side === 'R' ? 'Reactant' : 'Product'} ${pl[k].n} · ${kcal(pl[k].rel)} kcal/mol${gone ? ' · left out' : ''}`}
               onClick=${() => setSel(side, k)}>
@@ -1172,9 +1172,9 @@ export function ChannelsSetup() {
       ${cmp && !runningB && html`<p class="chg-note">${cmp.built ? `${cmp.pairs.length} built pair${cmp.pairs.length === 1 ? '' : 's'}.` : cmp.pairs.length ? `${cmp.start.length} × ${cmp.end.length} pairs compared.` : ''}${notCompared ? ` ${notCompared} conformer${notCompared > 1 ? 's' : ''} put back since ${notCompared > 1 ? 'were' : 'was'} not compared.` : ''}</p>`}
       <section class="chg-sec"><h3>How pairs are compared${help('mechanisms', 'How pairs are compared')}</h3>
         <p class="chg-note">${pairMode === 'built' ? 'Each built pair is grouped by the bonds that break and form.' : 'Each kept reactant conformer is paired with each kept product conformer, and the pairs are grouped by the bonds that break and form.'} Within a group they are ranked by:</p>
-        <div class="chg-metrics" role="radiogroup" aria-label="How pairs are ranked">${Object.keys(SCORING).filter((m) => !metricProp?.enum || metricProp.enum.includes(m)).map((m) => html`
-          <button type="button" role="radio" aria-checked=${metricNow === m} class=${`stage-card ${metricNow === m ? 'on' : ''}`} title=${SCORING[m].what}
-            onClick=${() => setValues({ ...values, atom_mapping_metric: m })}><b>${metricLabel(m)}</b><span>${SCORING[m].what}</span></button>`)}</div>
+        <fieldset class="chg-metrics"><legend class="sr-only">How pairs are ranked</legend>${Object.keys(SCORING).filter((m) => !metricProp?.enum || metricProp.enum.includes(m)).map((m) => html`
+          <label class=${`stage-card ${metricNow === m ? 'on' : ''}`}><input type="radio" class="sr-only" name="chg-metric" checked=${metricNow === m}
+            onChange=${() => setValues({ ...values, atom_mapping_metric: m })} /><b>${metricLabel(m)}</b><span>${SCORING[m].what}</span></label>`)}</fieldset>
         ${fieldsOf(['explore_mechanisms'])}
         <details class="chg-more"><summary>All comparison settings</summary>${fieldsOf(['atom_mapping_rmsd_window', 'relax_mechanisms', 'relax_margin', 'workers'])}</details>
         <details class="chg-more" open=${pairMode === 'built'}><summary>Advanced: pair each conformer with its partner built</summary>
@@ -1222,7 +1222,7 @@ export function ChannelsSetup() {
       ${runningC && html`<p class="chg-run"><span class="chg-spin" aria-hidden="true"></span>${stopping ? 'Stopping: optimizing and checking the TSs found so far…'
         : recC.status === 'queued' ? 'Waiting for a free slot…' : nDone >= total && total ? 'Optimizing each TS and following its IRC…' : `${nDone} of ${total} searched`}${elapsed(recC) != null ? ` · ${fmtTime(elapsed(recC))}` : ''}
         ${!stopping && recC.status === 'running' && html`<button class="btn small" title="Ends the path searches at their next step; the TSs found so far are still optimized and checked by IRC" onClick=${stopRun}>Stop and keep what's found</button>`}</p>`}
-      ${recC?.status === 'failed' && html`<p class="chg-warn">The run failed; <a href="#" onClick=${(e) => { e.preventDefault(); openJob(jobC, 'log'); }}>its log</a> says why.</p>`}
+      ${recC?.status === 'failed' && html`<p class="chg-warn">The run failed; <button type="button" class="btn-link" onClick=${() => openJob(jobC, 'log')}>its log</button> says why.</p>`}
       ${recC?.status === 'cancelled' && html`<p class="chg-warn">The run was cancelled.</p>`}
       ${!recC && html`<p class="chg-warn">That run is not in this session.</p>`}
       ${finished && result && html`<${TsTally} t=${result.ts_tally || {}} />`}
