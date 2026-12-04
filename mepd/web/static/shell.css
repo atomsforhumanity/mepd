@@ -266,6 +266,7 @@
   max-height: calc(100vh - 230px); overflow-y: auto; box-sizing: border-box; }
 .chg-panel h2 { display: flex; align-items: baseline; gap: 8px; margin: 0; font: 600 22px/1.25 var(--font-serif); color: var(--heading); text-wrap: balance; }
 .chg-panel p { margin: 0; }
+.chg-panel h2[tabindex="-1"]:focus { outline: none; }
 .chg-help { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 1px solid var(--border-strong); border-radius: var(--radius);
   font: 600 12px var(--font-ui); color: var(--muted); text-decoration: none; flex: none; }
 .chg-help:hover { border-color: var(--accent); color: var(--accent); }

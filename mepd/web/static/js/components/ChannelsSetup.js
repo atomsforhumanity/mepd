@@ -1086,6 +1086,13 @@ export function ChannelsSetup() {
     setStep(1);
   };
   const toStep = (i) => (changed && i >= 1 ? startOver() : setStep(i));
+  // a new step: its heading takes focus (not on the page's first render)
+  const panelRef = useRef(null), firstStep = useRef(true);
+  useEffect(() => {
+    if (firstStep.current) { firstStep.current = false; return; }
+    const h = panelRef.current?.querySelector('h2');
+    if (h) { h.setAttribute('tabindex', '-1'); h.focus({ preventScroll: true }); }
+  }, [step]);
 
   let panel;
   if (step === 0) {
@@ -1317,6 +1324,9 @@ export function ChannelsSetup() {
       <div class="chg-go"><button class="btn primary" disabled=${!paths.length || busy === 'run' || runningB} onClick=${run}>${busy === 'run' ? 'Starting…' : `Run ${paths.length} path${paths.length === 1 ? '' : 's'} ›`}</button></div>`;
   }
 
+  // what a screen reader hears while something runs: one short line, without the ticking seconds
+  const liveStatus = runningA ? 'Finding conformers' : runningB ? 'Comparing pairs' : runningC ? (stopping ? 'Stopping the run' : 'Searching paths')
+    : recC?.status === 'done' && step === 3 ? 'The run finished' : '';
   const sceneHint = !data ? (runningA ? 'Sampling and minimizing each end…' : 'Both ends’ conformers will appear here') : hint;
   useThumbsVersion();
   return html`<div class="chg">
@@ -1325,7 +1335,7 @@ export function ChannelsSetup() {
       <span class="chg-n">${i + 1}</span><span class="chg-t">${t}</span>${results[i] && i !== step && !(changed && i >= 1) && html`<span class="chg-r">${results[i]}</span>`}</button></li>`)}</ol>
       <${FurtherReading} topic="channels" /></div>
     <div class="chg-body">
-      <aside class="chg-panel" aria-live="polite">${panel}</aside>
+      <section class="chg-panel" ref=${panelRef} aria-label="This step">${panel}<p class="sr-only" role="status">${liveStatus}</p></section>
       <div class="chg-view">
         <${Scene} data=${step === 0 ? null : data} place=${place} dropped=${data === sampled ? droppedA : NONE} step=${step} arcs=${arcs} chains=${sceneChains} chainTip=${chainTip}
           routes=${showRoutes ? routes : []} selRoute=${selRoute} selStep=${selStep} selConf=${selConf} routeTip=${routeTip}
