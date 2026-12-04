@@ -253,9 +253,9 @@
 .chg-r { font: 500 12px var(--font-mono); color: var(--muted); }
 .chg-body { display: grid; grid-template-columns: 400px minmax(0, 1fr); gap: 14px; align-items: start; }
 .chg-view { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.chg-scene { position: relative; height: clamp(300px, calc(100vh - 590px), 640px); min-height: 300px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--viewer-bg, #fff); }
+.chg-scene { position: relative; height: clamp(300px, calc(100vh - 430px), 640px); height: clamp(300px, calc(100dvh - 430px), 640px); min-height: 300px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--viewer-bg, #fff); }
 .chg-viewer { position: absolute; inset: 0; }
-.chg-scene.tall { height: max(420px, calc(100vh - 250px)); max-height: none; }
+.chg-scene.tall { height: max(420px, calc(100vh - 90px)); height: max(420px, calc(100dvh - 90px)); max-height: none; }
 .chg-tip.left { transform: translate(-12px, 12px); }
 .chg-scene .chg-tip { white-space: normal; max-width: min(440px, 46%); }
 .chg-empty { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 15px; pointer-events: none; }
@@ -263,7 +263,7 @@
 .chg-tip { position: absolute; transform: translate(12px, 12px); padding: 3px 8px; border-radius: var(--radius); background: var(--heading); color: var(--bg, #fff);
   font: 500 12px var(--font-mono); white-space: nowrap; pointer-events: none; }
 .chg-panel { display: flex; flex-direction: column; gap: 12px; padding: 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--panel);
-  max-height: calc(100vh - 230px); overflow-y: auto; box-sizing: border-box; }
+  max-height: calc(100vh - 90px); max-height: calc(100dvh - 90px); overflow-y: auto; box-sizing: border-box; }
 .chg-panel h2 { display: flex; align-items: baseline; gap: 8px; margin: 0; font: 600 22px/1.25 var(--font-serif); color: var(--heading); text-wrap: balance; }
 .chg-panel p { margin: 0; }
 .chg-panel h2[tabindex="-1"]:focus { outline: none; }
