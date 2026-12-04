@@ -161,6 +161,16 @@ def channels(
         None, "--atom-mapping-gi-variants",
         help="rmsd-geodesic: GI paths for this many lowest-endpoint-RMSD symmetry variants per pair and "
         "mechanism (0 = all). Default: atom_mapping_inputs.gi_variant_cap (20)."),
+    atom_mapping_mapper: Optional[str] = typer.Option(
+        None, "--atom-mapping-mapper",
+        help="--atom-mapping: the mapper that proposes each pair's mechanisms: slap (SLAPMapper's fewest-change "
+        "mappings) or mappa (MAPPA's mappings up to --mappa-event-slack bond changes above its fewest; needs the "
+        "optional mappa package). Default: the profile's atom_mapping_inputs.mapper (slap)."),
+    mappa_event_slack: Optional[int] = typer.Option(
+        None, "--mappa-event-slack",
+        help="--atom-mapping-mapper mappa: keep mappings with up to this many bond changes above the fewest "
+        "(0 = the fewest only; counts of one pair go up in steps of 2). Default: the profile's "
+        "atom_mapping_inputs.mappa_event_slack (2)."),
     atom_mapping_veto_margin: float = typer.Option(
         0.0, "--atom-mapping-veto-margin",
         help="--atom-mapping: a non-identity candidate must beat 'don't "

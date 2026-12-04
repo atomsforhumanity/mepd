@@ -513,6 +513,15 @@ class AtomMappingInputs:
         (snap + GI + xtb) and, in channels, searched as its own mechanism;
         those in which a molecule takes part and is regenerated are labelled
         "[catalytic: ...]". Default 0 (off).
+    `mapper`: which atom mapper proposes the mechanisms of a conformer pair
+        (`mepd.atom_mapping.suggest_mechanism_candidates`). "slap" (default):
+        SLAPMapper's equal-minimal-cost mappings. "mappa" (opt-in, needs the
+        optional `mappa` package, `mepd.mappa_mapper`): MAPPA's mappings
+        with at most `mappa_event_slack` bond changes more than its fewest.
+    `mappa_event_slack`: mapper "mappa" only: keep mappings with up to this
+        many bond changes above the fewest (default 2; 0 = the fewest only).
+        Every mapping of a pair has the same parity of bond changes, so
+        2 is the next level up.
     `rebuild_on_split`: experimental. "start": at every recursive split,
         each new leg's product is rebuilt in the frame of the leg's start
         (`network_expansion.build_partners`); "end": the leg's start in the
@@ -541,6 +550,8 @@ class AtomMappingInputs:
     # deviations of the lowest endpoint RMSD are scored by geodesic distance.
     rmsd_window: float = 1.0
     gi_variant_cap: int = 20   # rmsd-geodesic: GI paths for this many lowest-RMSD variants (0 = all)
+    mapper: str = "slap"
+    mappa_event_slack: int = 2
 
     def copy(self) -> AtomMappingInputs:
         return AtomMappingInputs(**self.__dict__)

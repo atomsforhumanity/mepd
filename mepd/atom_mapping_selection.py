@@ -593,11 +593,15 @@ def select_per_mechanism(
         HAS_SLAPMAPPER, mechanism_key, realign_end_to_start, suggest_mechanism_candidates,
     )
 
-    if not HAS_SLAPMAPPER or len(start_structure.symbols) != len(end_structure.symbols):
+    ami = getattr(run_inputs, "atom_mapping_inputs", None)
+    mapper = getattr(ami, "mapper", "slap")
+    if (mapper != "mappa" and not HAS_SLAPMAPPER) or len(start_structure.symbols) != len(end_structure.symbols):
         return []
     groups = suggest_mechanism_candidates(
         start_structure, end_structure, max_variants_per_mechanism=max_variants_per_mechanism,
-        explore=int(getattr(getattr(run_inputs, "atom_mapping_inputs", None), "explore_mechanisms", 0) or 0),
+        explore=int(getattr(ami, "explore_mechanisms", 0) or 0),
+        **({"mapper": "mappa", "mappa_event_slack": int(getattr(ami, "mappa_event_slack", 2))}
+           if mapper == "mappa" else {}),
     )
     if not groups:
         return []

@@ -509,6 +509,7 @@ def mechanism_key(start_structure: Structure, aligned_end_structure: Structure) 
 def suggest_mechanism_candidates(
     struct_start: Structure, struct_end: Structure, *, binary: bool = True,
     max_variants_per_mechanism: int = 200, explore: int = 0,
+    mapper: str = "slap", mappa_event_slack: int = 2,
 ) -> dict[str, list["AtomMapping"]]:
     """SLAPMapper's equal-minimal-cost mappings, grouped by the mechanism
     they imply (`mechanism_key`), each fully expanded into its symmetry
@@ -526,18 +527,38 @@ def suggest_mechanism_candidates(
     Their keys start with "explored:", and name any molecule that takes
     part but is regenerated ("[catalytic: H2O]").
 
+    `mapper`: where the base mappings come from: "slap" (default),
+    SLAPMapper's equal-minimal-cost results; "mappa", MAPPA's mappings with
+    at most `mappa_event_slack` bond changes more than its fewest
+    (`mepd.mappa_mapper`), one per mechanism (`_EditCount.same_mechanism`).
+
     Returns {} when `suggest_atom_mapping_candidates` would return []."""
-    _require_slapmapper()
+    if mapper == "mappa":
+        bases = _mappa_bases(struct_start, struct_end, mappa_event_slack)
+        if bases is None:
+            return {}
+    else:
+        _require_slapmapper()
 
-    mol_start = structure_to_molecule(struct_start)
-    mol_end = structure_to_molecule(struct_end)
-    if sorted(_atomic_numbers(mol_start)) != sorted(_atomic_numbers(mol_end)):
-        return {}
+        mol_start = structure_to_molecule(struct_start)
+        mol_end = structure_to_molecule(struct_end)
+        if sorted(_atomic_numbers(mol_start)) != sorted(_atomic_numbers(mol_end)):
+            return {}
 
-    lg_start = molecule_to_labeled_graph(mol_start)
-    lg_end = molecule_to_labeled_graph(mol_end)
-    mapper = SlapMapper(binary=binary)
-    mapper.get_maps([lg_start, lg_end], break_sym_targets=list(range(len(lg_start.labels))))
+        lg_start = molecule_to_labeled_graph(mol_start)
+        lg_end = molecule_to_labeled_graph(mol_end)
+        slap = SlapMapper(binary=binary)
+        slap.get_maps([lg_start, lg_end], break_sym_targets=list(range(len(lg_start.labels))))
+        bases = []
+        for result in slap.results:
+            label2idxs_start = result["lgp"][0].label2idxs
+            label2idxs_end = result["lgp"][1].label2idxs
+            mapping = {
+                a: b
+                for label, idxs_start in label2idxs_start.items()
+                for a, b in zip(sorted(idxs_start), sorted(label2idxs_end[label]))
+            }
+            bases.append(AtomMapping(mapping=mapping, cost=result["val"], n_alternatives=len(slap.results)))
 
     # Each SLAPMapper result is a mechanism of its own, never merged with
     # another: only its own symmetry variants (expand_mapping_fully) join it.
@@ -545,15 +566,7 @@ def suggest_mechanism_candidates(
     # correspondence, and is skipped.
     routes: list[tuple[AtomMapping, list[AtomMapping]]] = []
     seen: set[tuple[int, ...]] = set()
-    for result in mapper.results:
-        label2idxs_start = result["lgp"][0].label2idxs
-        label2idxs_end = result["lgp"][1].label2idxs
-        mapping = {
-            a: b
-            for label, idxs_start in label2idxs_start.items()
-            for a, b in zip(sorted(idxs_start), sorted(label2idxs_end[label]))
-        }
-        base = AtomMapping(mapping=mapping, cost=result["val"], n_alternatives=len(mapper.results))
+    for base in bases:
         if tuple(base.as_order()) in seen:
             continue
         variants = []
@@ -585,6 +598,24 @@ def suggest_mechanism_candidates(
     return out
 
 
+def _mappa_bases(struct_start: Structure, struct_end: Structure, event_slack: int) -> Optional[list["AtomMapping"]]:
+    """MAPPA's mappings (`mepd.mappa_mapper.mappa_mapping_candidates`), fewest bond changes first, one per
+    mechanism: a mapping that is an earlier one's mechanism through symmetry-equivalent atoms
+    (`_EditCount.same_mechanism`) is left out. None if the ends' compositions differ or MAPPA found none."""
+    from mepd.mappa_mapper import mappa_mapping_candidates
+
+    found = mappa_mapping_candidates(struct_start, struct_end, event_slack=event_slack)
+    if not found:
+        return None
+    ec = _EditCount(struct_start, struct_end)
+    kept: list[AtomMapping] = []
+    for atom_map, _ in found:
+        order = tuple(atom_map.as_order())
+        if not any(ec.same_mechanism(tuple(k.as_order()), order) for k in kept):
+            kept.append(atom_map)
+    return kept
+
+
 _PROTIC = {"N", "O", "S", "P", "F", "Cl", "Br", "I"}   # an H on these is passed on as a proton
 
 
@@ -599,12 +630,37 @@ class _EditCount:
         g0, g1 = structure_to_molecule(struct_start), structure_to_molecule(struct_end)
         self.adj0 = {i: {int(k) for k in g0.neighbors(i)} for i in range(self.n)}
         self.adj1 = {j: {int(k) for k in g1.neighbors(j)} for j in range(self.n)}
+        self._layers: dict = {}   # same_mechanism's cache: mapping -> (bond-change graph, its WL hash)
         # terminal neighbours by element: what a group swap carries along
         self.terminal = {i: {} for i in range(self.n)}
         for i in range(self.n):
             for k in sorted(self.adj0[i]):
                 if len(self.adj0[k]) == 1:
                     self.terminal[i].setdefault(self.sym[k], []).append(k)
+
+    def same_mechanism(self, a, b) -> bool:
+        """Whether mappings `a` and `b` are one mechanism through symmetry-equivalent atoms: some renaming of
+        the start's atoms that keeps its elements and bonds turns the bonds `a` gives the end into those `b`
+        gives it. Covers `relabels` (a symmetry of the start alone) and equivalent atoms of the end as well
+        (which of a new CH2's two H came from where)."""
+        import networkx as nx
+
+        def layers(order):
+            if order not in self._layers:
+                g = nx.Graph()
+                g.add_nodes_from((i, {"el": self.sym[i]}) for i in range(self.n))
+                inv = {int(v): i for i, v in enumerate(order)}
+                after = {(min(inv[j], inv[k]), max(inv[j], inv[k])) for j in range(self.n) for k in self.adj1[j]}
+                before = {(i, k) for i in range(self.n) for k in self.adj0[i] if i < k}
+                g.add_edges_from((i, k, {"kind": (pair in before, pair in after)})
+                                 for pair in before | after for i, k in [pair])
+                self._layers[order] = (g, nx.weisfeiler_lehman_graph_hash(g, node_attr="el", edge_attr="kind"))
+            return self._layers[order]
+
+        a, b = tuple(int(v) for v in a), tuple(int(v) for v in b)
+        (ga, ha), (gb, hb) = layers(a), layers(b)
+        return ha == hb and nx.is_isomorphic(ga, gb, node_match=lambda x, y: x["el"] == y["el"],
+                                             edge_match=lambda x, y: x["kind"] == y["kind"])
 
     def cost(self, order) -> int:
         c = 0

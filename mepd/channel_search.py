@@ -1052,6 +1052,8 @@ class ChannelsOptions:
     atom_mapping_metric: str = 'snap-gi-xtb'
     atom_mapping_rmsd_window: Optional[float] = None
     atom_mapping_gi_variants: Optional[int] = None
+    atom_mapping_mapper: Optional[str] = None
+    mappa_event_slack: Optional[int] = None
     atom_mapping_veto_margin: float = 0.0
     rebuild_splits_from: str = 'none'
     atom_mapping_recheck_splits: bool = False
@@ -1159,6 +1161,10 @@ class ChannelsOptions:
             raise InputsError(
                 f"--atom-mapping-metric must be one of {', '.join(_OFFERED_METRICS)}."
             )
+        if self.atom_mapping_mapper is not None and self.atom_mapping_mapper not in ("slap", "mappa"):
+            raise InputsError("--atom-mapping-mapper must be slap or mappa.")
+        if self.mappa_event_slack is not None and self.mappa_event_slack < 0:
+            raise InputsError("--mappa-event-slack must be 0 or more (bond changes above the fewest).")
         if self.atom_mapping_rmsd_window is not None and self.atom_mapping_rmsd_window < 0:
             raise InputsError("--atom-mapping-rmsd-window must be 0 or more (standard deviations).")
         if self.atom_mapping_candidates <= 0:
@@ -1272,6 +1278,10 @@ def apply_options(run_inputs: RunInputs, options: ChannelsOptions) -> None:
         run_inputs.atom_mapping_inputs.rmsd_window = options.atom_mapping_rmsd_window
     if isinstance(options.atom_mapping_gi_variants, int):
         run_inputs.atom_mapping_inputs.gi_variant_cap = max(0, options.atom_mapping_gi_variants)
+    if options.atom_mapping_mapper is not None:
+        run_inputs.atom_mapping_inputs.mapper = options.atom_mapping_mapper
+    if isinstance(options.mappa_event_slack, int):
+        run_inputs.atom_mapping_inputs.mappa_event_slack = options.mappa_event_slack
     run_inputs.atom_mapping_inputs.veto_margin = options.atom_mapping_veto_margin
     run_inputs.atom_mapping_inputs.recheck_on_split = options.atom_mapping_recheck_splits
     run_inputs.atom_mapping_inputs.explore_mechanisms = max(0, options.explore_mechanisms) if isinstance(options.explore_mechanisms, int) else 0
