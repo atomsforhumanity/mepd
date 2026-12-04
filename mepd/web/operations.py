@@ -20,6 +20,7 @@ from __future__ import annotations
 import collections
 import functools
 import json
+import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -246,6 +247,12 @@ class ChannelsParams(Params):
                                         "conformers to keep (--keep-conformers).", kind="custom", group="Hidden")
     guide: Optional[dict] = P(None, "Guided setup", "{rx, job, cmp, role}: the guided setup this job belongs to, "
                               "so its page links back there.", kind="custom", group="Hidden")
+    # The guided setup with partners built (--pair-from): search these entries (built_<rank>) of the ranked built
+    # pairs an earlier channels job of this session saved (its <output>/built_pairs: --built-pairs, --search-built).
+    built_pairs_from: Optional[str] = P(None, "Built pairs from", "A channels job of this session whose ranked "
+                                        "built pairs this run searches.", kind="custom", group="Hidden")
+    search_built: Optional[list[str]] = P(None, "Built pairs to search", "Labels of that job's built pairs "
+                                          "(built_<rank>) to search.", kind="custom", group="Hidden")
     pools_only: bool = P(False, "Pools only", "Stop once both conformer pools are written (--pools-only).",
                          cli="--pools-only", kind="switch", group="Hidden")
     built_cap_per_mechanism: bool = P(False, "Built searches per mechanism", "Built endpoints: the path-search "
@@ -1097,6 +1104,19 @@ def _build_channels(ctx: JobContext, p: ChannelsParams) -> list[str]:
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(json.dumps(keep, indent=2) + "\n")
         argv += ["--keep-conformers", str(fp)]
+    if p.built_pairs_from:
+        src = (ctx.jobs or {}).get(p.built_pairs_from)
+        folder = Path(src["output_dir"]) / "built_pairs" if src and src.get("output_dir") else None
+        if not src or src.get("op") != "channels" or src.get("status") != "done" or not (folder / "built_pairs.json").exists():
+            raise WorkspaceError("the built pairs to search are not from a finished Reaction channels run here")
+        if p.pair_from == "both":
+            raise WorkspaceError("built pairs are searched with partners built (pair_from start, end or start+end)")
+        argv += ["--built-pairs", str(folder)]
+        if p.search_built:
+            labels = [str(x) for x in p.search_built]
+            if any(not re.fullmatch(r"built_\d+", x) for x in labels):
+                raise WorkspaceError("built pairs are named built_<rank>")
+            argv += ["--search-built", ",".join(labels)]
     if p.search_pairs:
         if p.search == "minmax":
             raise WorkspaceError("chosen paths are for Sample conformers and mappings, not MINMAX")

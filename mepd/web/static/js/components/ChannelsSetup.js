@@ -703,29 +703,49 @@ export function ChannelsSetup() {
 
   // ---- step 2: the conformers (job A) and their comparison (job B)
   const A = useGuide(jobA), B = useGuide(jobB);
-  const data = A && A.start.length && A.end.length ? A : null;
+  const sampled = A && A.start.length && A.end.length ? A : null;
+  // Partners built (Jan, 2026-12-03: "build product/reactant structures in the frame of the other"): the comparison
+  // is its ranked built pairs, pair k = its reactant k with its product k; from the mechanisms step on, the scene,
+  // the viewers and the paths show those pairs, numbered by rank.
+  const builtMode = !!(B && B.stage === 'ready' && B.built);
+  const data = builtMode && step >= 2 ? B : sampled;
   const place = useMemo(() => (data ? placeConformers(data) : null), [data?.id, data?.start?.length]);
-  const [dropped, setDropped] = useState({ R: new Set(), P: new Set() });
+  const placeA = useMemo(() => (sampled ? placeConformers(sampled) : null), [sampled?.id, sampled?.start?.length]);
+  const [droppedA, setDropped] = useState({ R: new Set(), P: new Set() });
+  const NONE = useMemo(() => ({ R: new Set(), P: new Set() }), []);
+  const dropped = builtMode ? NONE : droppedA;          // built pairs come from the conformers kept when compared
+  const [pairMode, setPairMode] = useState('all');     // 'all': every reactant with every product; 'built'
+  // a comparison opened again (a reload, Or continue one) keeps the choice it was made with
+  const pairFromB = useStore((st) => (jobB ? st.jobs[jobB]?.params?.pair_from : null));
+  useEffect(() => { if (pairFromB) setPairMode(pairFromB !== 'both' ? 'built' : 'all'); }, [jobB, pairFromB]);
   const [sel, setSelState] = useState({ R: null, P: null });
-  useEffect(() => {   // each end's lowest conformer to start with
-    if (place) setSelState((s) => ({ R: s.R ?? place.R.order[0], P: s.P ?? place.P.order[0] }));
+  useEffect(() => {   // each end's lowest conformer to start with (again when the pools shown change)
+    if (place) setSelState((s) => (s.of === data?.id && s.R != null ? s : { of: data?.id, R: place.R.order[0], P: place.P.order[0] }));
   }, [place]);
   const setSel = (side, i) => setSelState((s) => ({ ...s, [side]: i }));
   const [hover, setHover] = useState(null);
   const numOf = (side, i) => place?.[side]?.[i]?.n ?? i + 1;
-  const total = (side) => (data ? (side === 'R' ? data.start : data.end).length : 0);
-  const kept = (side) => total(side) - dropped[side].size;
+  const total = (side) => (sampled ? (side === 'R' ? sampled.start : sampled.end).length : 0);
+  const kept = (side) => total(side) - droppedA[side].size;
   // The comparison: its pairs in A's numbering (B numbers the conformers it kept: B's k-th is A's keep[k]).
   const cmp = B && B.stage === 'ready' ? B : null;
   const toA = (side, k) => (cmp?.keep?.[side === 'R' ? 'start' : 'end'] ? cmp.keep[side === 'R' ? 'start' : 'end'][k] : k);
   const toB = (side, i) => { const ks = cmp?.keep?.[side === 'R' ? 'start' : 'end']; return ks ? ks.indexOf(i) : i; };
   const pairsA = useMemo(() => (cmp ? cmp.pairs.map(([s, p, m, sc, wf]) => [toA('R', s), toA('P', p), m, sc, wf]) : []), [cmp?.id]);
   const compared = useMemo(() => {
-    if (!cmp || !data) return null;
+    if (!cmp || !data || cmp.built) return null;
     const all = (n) => new Set([...Array(n).keys()]);
     return { R: cmp.keep?.start ? new Set(cmp.keep.start) : all(data.start.length), P: cmp.keep?.end ? new Set(cmp.keep.end) : all(data.end.length) };
   }, [cmp?.id, data?.id]);
-  const notCompared = compared ? [...['R', 'P']].reduce((n, side) => n + [...Array(total(side)).keys()].filter((i) => !dropped[side].has(i) && !compared[side].has(i)).length, 0) : 0;
+  const notCompared = compared ? [...['R', 'P']].reduce((n, side) => n + [...Array(total(side)).keys()].filter((i) => !droppedA[side].has(i) && !compared[side].has(i)).length, 0) : 0;
+  // a pair in words: a built one by what was built from what (the sampled pools' numbering), else its conformers
+  const pairName = (s0, p0) => (cmp?.built && s0 === p0 && cmp.built[s0] ? builtText(s0) : `Reactant ${numOf('R', s0)} → Product ${numOf('P', p0)}`);
+  const builtText = (k) => {
+    const b = cmp?.built?.[k];
+    if (!b) return '';
+    const n = (side) => placeA?.[side]?.[b.conformer]?.n ?? b.conformer + 1;
+    return b.from === 'start' ? `Product built from reactant ${n('R')}` : `Reactants built from product ${n('P')}`;
+  };
 
   // ---- step 3: mechanisms
   const mechanisms = cmp?.mechanisms || [];
@@ -763,7 +783,7 @@ export function ChannelsSetup() {
     if (c > 0) while (out.length > c) { const i = out.map((p) => !p.locked && !p.own).lastIndexOf(true); if (i < 0) break; out.splice(i, 1); }
     return out;
   };
-  useEffect(() => { if (pairsA.length) { setPaths(suggest([])); setSelPath(null); } }, [cmp?.id]);
+  useEffect(() => { if (pairsA.length) { setPaths(suggest([], cmp?.built ? 1e9 : K)); setSelPath(null); } }, [cmp?.id]);
 
   const swap = (idx) => {
     const p = paths[idx], gone = new Set(discarded); gone.add(key3(p.s, p.p, p.m));
@@ -775,7 +795,7 @@ export function ChannelsSetup() {
     if (next) { setSelPath(idx); setSelState({ R: next[0], P: next[1] }); } else { setSelPath(null); setNote('No more pairs for this mechanism'); }
   };
   const toggleDrop = (side, i) => {
-    const d = { R: new Set(dropped.R), P: new Set(dropped.P) };
+    const d = { R: new Set(droppedA.R), P: new Set(droppedA.P) };
     if (d[side].has(i)) d[side].delete(i);
     else {
       if (total(side) - d[side].size <= 1) { setNote('Each end keeps at least one conformer'); return; }
@@ -784,19 +804,19 @@ export function ChannelsSetup() {
     const lost = paths.filter((p) => (side === 'R' ? p.s : p.p) === i && (p.locked || p.own) && d[side].has(i)).length;
     setNote(lost ? `${lost} locked path${lost > 1 ? 's' : ''} used that conformer and ${lost > 1 ? 'were' : 'was'} removed` : '');
     setDropped(d);
-    if (pairsA.length) setPaths(suggest(paths, K, cap, mechOff, discarded, d));
+    if (pairsA.length && !builtMode) setPaths(suggest(paths, K, cap, mechOff, discarded, d));
   };
   const [above, setAbove] = useState('');
   const leaveOutAbove = () => {
     const x = parseFloat(above);
-    if (!(x >= 0) || !place) return;
-    const d = { R: new Set(dropped.R), P: new Set(dropped.P) };
+    if (!(x >= 0) || !placeA) return;
+    const d = { R: new Set(droppedA.R), P: new Set(droppedA.P) };
     for (const side of ['R', 'P']) {
-      place[side].forEach((at, i) => { if (at.rel > x + 1e-9) d[side].add(i); });
-      if (d[side].size >= total(side)) d[side].delete(place[side].order[0]);   // the lowest always stays
+      placeA[side].forEach((at, i) => { if (at.rel > x + 1e-9) d[side].add(i); });
+      if (d[side].size >= total(side)) d[side].delete(placeA[side].order[0]);   // the lowest always stays
     }
     setDropped(d); setNote('');
-    if (pairsA.length) setPaths(suggest(paths, K, cap, mechOff, discarded, d));
+    if (pairsA.length && !builtMode) setPaths(suggest(paths, K, cap, mechOff, discarded, d));
   };
 
   // ---- the run (job C): each path search's chain, live
@@ -869,7 +889,7 @@ export function ChannelsSetup() {
   const chainTip = (ci) => {
     const c = chains[ci];
     if (!c) return '';
-    return `Reactant ${numOf('R', c.s)} → Product ${numOf('P', c.p)} · ${chainStatus(c)}${c.peak != null && !(RUN?.classified && !runningC) ? ' kcal/mol over its start' : ''} · click to open it`;
+    return `${pairName(c.s, c.p)} · ${chainStatus(c)}${c.peak != null && !(RUN?.classified && !runningC) ? ' kcal/mol over its start' : ''} · click to open it`;
   };
 
   // ---- jobs
@@ -914,8 +934,8 @@ export function ChannelsSetup() {
   const edgeOf = () => (recA?.targets?.edges || [])[0];
   const keepNow = () => {
     const k = {};
-    if (dropped.R.size) k.start = [...Array(total('R')).keys()].filter((i) => !dropped.R.has(i));
-    if (dropped.P.size) k.end = [...Array(total('P')).keys()].filter((i) => !dropped.P.has(i));
+    if (droppedA.R.size) k.start = [...Array(total('R')).keys()].filter((i) => !droppedA.R.has(i));
+    if (droppedA.P.size) k.end = [...Array(total('P')).keys()].filter((i) => !droppedA.P.has(i));
     return Object.keys(k).length ? k : null;
   };
   const compare = async (exploreN = values.explore_mechanisms ?? 0) => {
@@ -924,8 +944,10 @@ export function ChannelsSetup() {
       const keep = keepNow();
       const jobs = await api.post('/api/jobs', { op: 'channels', edges: [edgeOf()], profile: recA?.profile ?? profile,
         params: params({ conformers_only: true, pairs_per_mechanism: 0, explore_mechanisms: exploreN, pools_from: jobA,
+          ...(pairMode === 'built' ? { pair_from: 'start+end', build_keep_apart: true } : {}),
           ...(keep ? { keep_conformers: keep } : {}), guide: { rx: state.view.rx || '', job: jobA, role: 'compare' } }),
-        label: `Reaction channels setup: ${kept('R')} × ${kept('P')} pairs, ${label}` });
+        label: pairMode === 'built' ? `Reaction channels setup: partners built for ${kept('R')} + ${kept('P')} conformers, ${label}`
+          : `Reaction channels setup: ${kept('R')} × ${kept('P')} pairs, ${label}` });
       setNote('');
       set({ view: { ...state.view, cmp: jobs[0].id, chrun: null } });
     });
@@ -934,11 +956,21 @@ export function ChannelsSetup() {
   const run = async () => {
     setBusy('run');
     await attempt(async () => {
-      const entries = paths.map((p) => ({ start: toB('R', p.s), end: toB('P', p.p), mechanism: mechanisms[p.m].key }));
-      if (entries.some((e) => e.start < 0 || e.end < 0)) throw new Error('A path uses a conformer that was not compared: compare again first');
+      const explored = recB?.params?.explore_mechanisms ?? (values.explore_mechanisms ?? 0);
+      const guide = { rx: state.view.rx || '', job: jobA, cmp: jobB, role: 'run' };
+      let what;
+      if (cmp?.built) {
+        // the chosen built pairs, by label, from the comparison's ranked list (--built-pairs, --search-built)
+        what = { pair_from: recB?.params?.pair_from || 'start+end', built_pairs_from: jobB,
+          search_built: paths.map((p) => cmp.built[p.s].label),
+          ...(cmp.pool_keep ? { keep_conformers: cmp.pool_keep } : {}) };
+      } else {
+        const entries = paths.map((p) => ({ start: toB('R', p.s), end: toB('P', p.p), mechanism: mechanisms[p.m].key }));
+        if (entries.some((e) => e.start < 0 || e.end < 0)) throw new Error('A path uses a conformer that was not compared: compare again first');
+        what = { search_pairs: entries, ...(cmp?.keep ? { keep_conformers: cmp.keep } : {}) };
+      }
       const jobs = await api.post('/api/jobs', { op: 'channels', edges: [edgeOf()], profile: recA?.profile ?? profile,
-        params: params({ pools_from: jobA, search_pairs: entries, pairs_per_mechanism: 0, explore_mechanisms: recB?.params?.explore_mechanisms ?? (values.explore_mechanisms ?? 0),
-          ...(cmp?.keep ? { keep_conformers: cmp.keep } : {}), guide: { rx: state.view.rx || '', job: jobA, cmp: jobB, role: 'run' } }),
+        params: params({ pools_from: jobA, pairs_per_mechanism: 0, explore_mechanisms: explored, ...what, guide }),
         label: `Reaction channels: ${label} (${paths.length} chosen paths)` });
       setSelChain(null);
       set({ view: { ...state.view, chrun: jobs[0].id } });
@@ -990,7 +1022,7 @@ export function ChannelsSetup() {
   // ---- the stepper: each finished step's result
   const results = [
     useFiles ? `${files.R.name} → ${files.P.name}` : smilesReady ? `${atoms} atoms` : '',
-    data ? `${kept('R')} + ${kept('P')} conformers` : '',
+    sampled ? `${kept('R')} + ${kept('P')} conformers` : '',
     nMech ? `${nMech - mechOff.size} mechanism${nMech - mechOff.size === 1 ? '' : 's'}` : '',
     jobC && chains.length ? `${chains.length} path${chains.length === 1 ? '' : 's'}${runningC ? ' · running' : ''}` : paths.length ? `${paths.length} path${paths.length === 1 ? '' : 's'}` : '',
   ];
@@ -1010,7 +1042,11 @@ export function ChannelsSetup() {
   const scoreText = (v) => (v == null ? '' : scoring.unit ? `${v.toFixed(2)} ${scoring.unit}` : `${scoring.measure} ${v.toFixed(2)}`);
   const scoreOf = (s0, p0, m) => pairsA.find((x) => x[0] === s0 && x[1] === p0 && x[2] === m)?.[3];
   // a comparison made with other settings than the form now shows: compare again before going on
-  const stale = !!cmp && (metricNow !== metricUsed || (values.explore_mechanisms ?? 0) !== (recB?.params?.explore_mechanisms ?? 0));
+  const modeUsed = recB?.params?.pair_from && recB.params.pair_from !== 'both' ? 'built' : 'all';
+  const stale = !!cmp && (metricNow !== metricUsed || (values.explore_mechanisms ?? 0) !== (recB?.params?.explore_mechanisms ?? 0)
+    || pairMode !== modeUsed
+    // built pairs come from the conformers kept when they were built: leaving out others means building again
+    || (!!cmp.built && JSON.stringify(cmp.pool_keep || null) !== JSON.stringify(keepNow())));
   const profileUsed = recA?.profile ?? profile;
 
   // earlier setups of this session, newest first, each at the furthest job it reached (every job the page starts
@@ -1111,22 +1147,29 @@ export function ChannelsSetup() {
       ${!runningB && !cmp && html`<p class="chg-note">Look through them below; leave out any you don't want compared.</p>`}
       ${A?.funnel && html`<${Funnel} funnel=${A.funnel} />`}
       ${place && (place.R.missing + place.P.missing) > 0 && html`<p class="chg-warn">${place.R.missing + place.P.missing} conformer${place.R.missing + place.P.missing > 1 ? 's have' : ' has'} no energy (shown as –, at the floor): ${place.R.missing + place.P.missing > 1 ? 'they were' : 'it was'} not minimized. Search again to get them.</p>`}
-      ${(dropped.R.size + dropped.P.size) > 0 && html`<p class="chg-note">${dropped.R.size + dropped.P.size} left out · <button class="btn-link" onClick=${() => { const d = { R: new Set(), P: new Set() }; setDropped(d); if (pairsA.length) setPaths(suggest(paths, K, cap, mechOff, discarded, d)); }}>Put all back</button></p>`}
+      ${(droppedA.R.size + droppedA.P.size) > 0 && html`<p class="chg-note">${droppedA.R.size + droppedA.P.size} left out · <button class="btn-link" onClick=${() => { const d = { R: new Set(), P: new Set() }; setDropped(d); if (pairsA.length && !builtMode) setPaths(suggest(paths, K, cap, mechOff, discarded, d)); }}>Put all back</button></p>`}
       <div class="chg-row"><label class="field"><span class="field-label">Leave out those more than (kcal/mol above their end's lowest)</span>
         <input type="number" min="0" step="0.5" value=${above} placeholder="e.g. 3" onInput=${(e) => setAbove(e.target.value)} onKeyDown=${(e) => { if (e.key === 'Enter') leaveOutAbove(); }} /></label>
         <button class="btn small" disabled=${!(parseFloat(above) >= 0)} onClick=${leaveOutAbove}>Leave out</button></div>
       ${note && html`<p class="chg-note">${note}</p>`}
-      ${runningB && html`<p class="chg-run"><span class="chg-spin" aria-hidden="true"></span>Comparing ${B?.start?.length && B?.end?.length ? B.start.length * B.end.length : pairCount} pairs, mechanism by mechanism${elapsed(recB) != null ? ` · ${elapsed(recB)} s` : ''}
+      ${runningB && html`<p class="chg-run"><span class="chg-spin" aria-hidden="true"></span>${modeUsed === 'built' ? `Building each conformer's partner, mechanism by mechanism`
+        : `Comparing ${B?.start?.length && B?.end?.length ? B.start.length * B.end.length : pairCount} pairs, mechanism by mechanism`}${elapsed(recB) != null ? ` · ${elapsed(recB)} s` : ''}
         <button class="btn small" onClick=${() => cancel(jobB)}>Stop</button></p>`}
       ${jobB && B?.stage === 'failed' && !runningB && html`<p class="chg-warn">The comparison stopped. Leave out more conformers, or compare again.</p>`}
-      ${cmp && !runningB && html`<p class="chg-note">${cmp.pairs.length ? `${cmp.start.length} × ${cmp.end.length} pairs compared.` : ''}${notCompared ? ` ${notCompared} conformer${notCompared > 1 ? 's' : ''} put back since ${notCompared > 1 ? 'were' : 'was'} not compared.` : ''}</p>`}
+      ${cmp && !runningB && html`<p class="chg-note">${cmp.built ? `${cmp.pairs.length} built pair${cmp.pairs.length === 1 ? '' : 's'}.` : cmp.pairs.length ? `${cmp.start.length} × ${cmp.end.length} pairs compared.` : ''}${notCompared ? ` ${notCompared} conformer${notCompared > 1 ? 's' : ''} put back since ${notCompared > 1 ? 'were' : 'was'} not compared.` : ''}</p>`}
       <section class="chg-sec"><h3>How pairs are compared${help('mechanisms', 'How pairs are compared')}</h3>
-        <p class="chg-note">Every kept reactant conformer with every kept product conformer: each way one's atoms can become the other's (atom mapping, SLAPMapper's fewest bond changes), grouped into mechanisms by the bonds that break and form; then each mechanism's pairs are put in order by:</p>
+        <p class="chg-note">${pairMode === 'built' ? 'Each built pair: ' : 'Every kept reactant conformer with every kept product conformer: '}each way one's atoms can become the other's (atom mapping, SLAPMapper's fewest bond changes), grouped into mechanisms by the bonds that break and form; then each mechanism's pairs are put in order by:</p>
         <div class="chg-metrics" role="radiogroup" aria-label="How pairs are ranked">${Object.keys(SCORING).filter((m) => !metricProp?.enum || metricProp.enum.includes(m)).map((m) => html`
           <button type="button" role="radio" aria-checked=${metricNow === m} class=${`stage-card ${metricNow === m ? 'on' : ''}`} title=${SCORING[m].what}
             onClick=${() => setValues({ ...values, atom_mapping_metric: m })}><b>${metricLabel(m)}</b><span>${SCORING[m].what}</span></button>`)}</div>
         ${fieldsOf(['explore_mechanisms'])}
         <details class="chg-more"><summary>All comparison settings</summary>${fieldsOf(['atom_mapping_rmsd_window', 'relax_mechanisms', 'relax_margin', 'workers'])}</details>
+        <details class="chg-more" open=${pairMode === 'built'}><summary>Advanced: pair each conformer with its partner built</summary>
+          <label class="nrs-toggle" title="The product built in each reactant conformer's frame, and the reactants in each product conformer's (each atom where it is, the new bonds pulled to length, minimized; bonds that break kept apart while it first relaxes). Instead of every reactant with every product.">
+            <input type="checkbox" class="switch" checked=${pairMode === 'built'} onChange=${(e) => setPairMode(e.target.checked ? 'built' : 'all')} />
+            <span>Build partners<span class="small muted"> · ${kept('R') + kept('P')} conformers, each with the other end built in its frame</span></span></label>
+          <p class="chg-note">For reactions whose sampled ends are far from reacting (a Diels-Alder's diene must be s-cis over the dienophile). Which TS a built pair's search reaches still varies from run to run.</p>
+        </details>
       </section>
       ${stale && !runningB && html`<p class="chg-warn">The comparison was made with other settings (${metricLabel(metricUsed)}, ${recB?.params?.explore_mechanisms ?? 0} explored): compare again to use these.</p>`}
       <details class="chg-more"><summary>Search again with other conformer settings…</summary>
@@ -1134,7 +1177,8 @@ export function ChannelsSetup() {
         <p class="chg-note">Clears these conformers, the comparison and the paths.</p></details>
       <div class="chg-go">${cmp && !runningB && !notCompared && !stale
         ? html`<button class="btn primary" onClick=${() => setStep(2)}>Next ›</button>`
-        : html`<button class="btn primary" disabled=${runningB || busy === 'compare'} onClick=${() => compare()}>${busy === 'compare' ? 'Starting…' : `Compare ${pairCount} pair${pairCount === 1 ? '' : 's'} ›`}</button>`}</div>
+        : html`<button class="btn primary" disabled=${runningB || busy === 'compare'} onClick=${() => compare()}>${busy === 'compare' ? 'Starting…'
+          : pairMode === 'built' ? `Build ${kept('R') + kept('P')} partners ›` : `Compare ${pairCount} pair${pairCount === 1 ? '' : 's'} ›`}</button>`}</div>
       ${!cmp && !runningB && html`<p class="chg-note">Every reactant–product pair, mechanism by mechanism: seconds for tens of pairs, minutes for hundreds.</p>`}`;
   } else if (step === 2) {
     panel = html`
@@ -1211,7 +1255,7 @@ export function ChannelsSetup() {
               onMouseEnter=${() => setHoverChain(c.stream)} onMouseLeave=${() => setHoverChain(null)}
               onClick=${() => { setSelChain(selChain === c.stream ? null : c.stream); setSelState({ R: c.s, P: c.p }); }}>
             <span class="chg-thumbs">${tR ? html`<img src=${tR} alt="" />` : html`<span class="chg-ph"></span>`}${tP ? html`<img src=${tP} alt="" />` : html`<span class="chg-ph"></span>`}</span>
-            <span class="chg-card-t">Reactant ${numOf('R', c.s)} → Product ${numOf('P', c.p)}</span>
+            <span class="chg-card-t">${pairName(c.s, c.p)}</span>
             <span class="chg-card-s">${c.state === 'running' && html`<span class="chg-spin sm" aria-hidden="true"></span>`}${chainStatus(c)}</span>
             <span class="chg-card-a"><button class="btn small" disabled=${c.state === 'queued'} title="This path search on the run's Live tab" onClick=${(e) => { e.stopPropagation(); openSearch(c); }}>Open</button></span>
           </div>`;
@@ -1247,7 +1291,7 @@ export function ChannelsSetup() {
           return html`<div class=${`chg-card ${selPath === i ? 'on' : ''} ${p.locked ? 'locked' : ''} ${p.fresh ? 'fresh' : ''}`}
               onClick=${() => { setSelPath(selPath === i ? null : i); setSelState({ R: p.s, P: p.p }); }}>
             <span class="chg-thumbs">${tR ? html`<img src=${tR} alt="" />` : html`<span class="chg-ph"></span>`}${tP ? html`<img src=${tP} alt="" />` : html`<span class="chg-ph"></span>`}</span>
-            <span class="chg-card-t">Reactant ${numOf('R', p.s)} → Product ${numOf('P', p.p)}</span>
+            <span class="chg-card-t">${pairName(p.s, p.p)}</span>
             <span class="chg-card-s" title=${scoring.what}>${p.own ? `added by you${r ? ` · ${ORD(r)}` : ''}` : r ? `${ORD(r)}` : ''}${scoreOf(p.s, p.p, p.m) != null ? ` · ${scoreText(scoreOf(p.s, p.p, p.m))}` : ''}${p.locked && !p.own ? ' · locked' : ''}</span>
             <span class="chg-card-a">${selPath === i && !p.own && html`<button class="btn small" aria-pressed=${!!p.locked} onClick=${(e) => { e.stopPropagation(); setPaths(paths.map((q, k) => (k === i ? { ...q, locked: !q.locked } : q))); }}>${p.locked ? 'Unlock' : 'Lock'}</button>`}
               <button class="btn small" title=${p.own ? 'Remove it' : 'Replace it with the next closest fit'} onClick=${(e) => { e.stopPropagation(); if (p.own) { setPaths(paths.filter((_, k) => k !== i)); setSelPath(null); } else swap(i); }}>${p.own ? 'Remove' : 'Swap'}</button></span>
@@ -1280,11 +1324,11 @@ export function ChannelsSetup() {
     <div class="chg-body">
       <aside class="chg-panel" aria-live="polite">${panel}</aside>
       <div class="chg-view">
-        <${Scene} data=${step === 0 ? null : data} place=${place} dropped=${dropped} step=${step} arcs=${arcs} chains=${sceneChains} chainTip=${chainTip}
+        <${Scene} data=${step === 0 ? null : data} place=${place} dropped=${data === sampled ? droppedA : NONE} step=${step} arcs=${arcs} chains=${sceneChains} chainTip=${chainTip}
           routes=${showRoutes ? routes : []} selRoute=${selRoute} selStep=${selStep} selConf=${selConf} routeTip=${routeTip}
           focus=${focus} bonds=${bonds} hint=${sceneHint} onPick=${pick} tall=${step === 3 && !!jobC}
           onHover=${(id) => { if (id?.route != null) { setHover(null); setHoverChain(null); return; } if (id?.chain != null) { setHover(null); setHoverChain(chains[id.chain]?.stream ?? null); } else { setHoverChain(null); setHover(id); } }} />
-        ${step > 0 && data && place && !(step === 3 && jobC) && html`<${Compare} data=${data} place=${place} dropped=${dropped} sel=${sel} setSel=${(side, i) => { setSel(side, i); setSelPath(null); }}
+        ${step > 0 && data && place && !(step === 3 && jobC) && html`<${Compare} data=${data} place=${place} dropped=${data === sampled ? droppedA : NONE} sel=${sel} setSel=${(side, i) => { setSel(side, i); setSelPath(null); }}
           onToggle=${step === 1 ? toggleDrop : null} compared=${compared} bonds=${step === 2 ? bonds : null} />`}
       </div>
     </div>

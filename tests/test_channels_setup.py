@@ -372,3 +372,70 @@ def test_a_channel_lists_each_distinct_ts_conformer_once_lowest_first():
     # within 0.1 kcal/mol but another geometry: still two conformers
     twin = _ts_conformers(["a", "b"], {"a": _ts_node(chair, floor), "b": _ts_node(boat, floor + 1e-6)}, floor)
     assert len(twin) == 2
+
+
+# ---- partners built (Jan, 2026-12-03: "build product/reactant structures in the frame of the other") --------------
+def test_the_page_reads_a_comparisons_built_pairs_each_its_own_reactant_and_product(tmp_path, monkeypatch):
+    """A comparison run with --pair-from saves its ranked built pairs (built_pairs/): the page shows pair k as reactant k
+    with product k, by rank, each named by what was built from what; the pools' keep list goes with the run."""
+    import mepd.web.channel_guide as cg
+    from qcdata import Structure
+
+    from mepd.atom_mapping import mechanism_key
+
+    out = tmp_path / "out"
+    (out / "conformers").mkdir(parents=True)
+    for side, frames, es in (("start", [HCN], "-93.10\n"), ("end", [HNC], "-93.07\n")):
+        (out / "conformers" / f"{side}.xyz").write_text(_xyz(frames))
+        (out / "conformers" / f"{side}_pool.xyz").write_text(_xyz(frames))
+        (out / "conformers" / f"{side}_pool.energies").write_text(es)
+    (out / "keep_conformers.json").write_text(json.dumps({"start": [0]}))
+    st = lambda f: Structure.from_xyz(_xyz([f]))           # noqa: E731
+    key = mechanism_key(st(HCN), st(HNC))
+    bp = out / "built_pairs"
+    bp.mkdir()
+    # built_0: a product built from reactant 0; built_1: a reactant built from product 0 (its own geometry, no energy)
+    moved = lambda f: [[a[0], a[1], a[2] + 0.01, a[3]] for a in f]     # noqa: E731
+    (bp / "start.xyz").write_text(_xyz([HCN, moved(HCN)]))
+    (bp / "end.xyz").write_text(_xyz([moved(HNC), HNC]))
+    (bp / "built_pairs.json").write_text(json.dumps({"metric": "snap-gi-xtb", "floor_kcal": -1, "entries": [
+        {"label": "built_0", "built_from": "start", "conformer": 0, "mechanism": key, "barrier_kcal": 40.0, "searched": False},
+        {"label": "built_1", "built_from": "end", "conformer": 0, "mechanism": key, "barrier_kcal": 55.5, "searched": True}]}))
+    v = cg.guide_view(out, "done")
+    assert v["stage"] == "ready" and len(v["start"]) == 2 and len(v["end"]) == 2
+    assert v["pairs"] == [[0, 0, 0, 40.0, False], [1, 1, 0, 55.5, False]]
+    assert [b["label"] for b in v["built"]] == ["built_0", "built_1"] and v["built"][1]["from"] == "end"
+    assert v["keep"] is None and v["pool_keep"] == {"start": [0]}
+    assert v["start"][0]["energy"] == -93.10 and v["start"][1]["energy"] is None      # a sampled one, a built one
+    monkeypatch.setattr(cg, "_run_floor", lambda *a, **k: None)
+    r = cg.run_view(out, "running")
+    assert [(p["stream"], p["start"], p["end"]) for p in r["pairs"]] == [("pair_1_3", 1, 1)]   # only built_1 searched
+
+
+def test_the_guided_run_searches_chosen_built_pairs_from_the_comparison(tmp_path):
+    from mepd.web.operations import ChannelsParams, _build_channels
+    from mepd.web.workspace import WorkspaceError
+
+    a = {"id": "s_a", "charge": 0, "multiplicity": 1, "name": "A"}
+    b = {"id": "s_b", "charge": 0, "multiplicity": 1, "name": "B"}
+    jdir = tmp_path / "j_run"
+    cmp = _setup_job(tmp_path, "j_cmp")
+    (Path(cmp["output_dir"]) / "built_pairs").mkdir()
+    (Path(cmp["output_dir"]) / "built_pairs" / "built_pairs.json").write_text('{"entries": []}')
+
+    def ctx(jobs):
+        return SimpleNamespace(structures=[a, b], jobs=jobs, job_dir=jdir, output_dir=jdir / "output", level=lambda: {"key": "L"},
+                               endpoint_flags=lambda mode: ["--start", "A.xyz", "--end", "B.xyz"], common_flags=lambda: [])
+    jobs = {"j_setup": _setup_job(tmp_path), "j_cmp": cmp}
+    argv = _build_channels(ctx(jobs), ChannelsParams(pools_from="j_setup", pair_from="start+end", built_pairs_from="j_cmp",
+                                                    search_built=["built_1", "built_3"]))
+    assert Path(argv[argv.index("--built-pairs") + 1]) == Path(cmp["output_dir"]) / "built_pairs"
+    assert argv[argv.index("--search-built") + 1] == "built_1,built_3" and "--search-pairs" not in argv
+    assert "--build-keep-apart" not in argv          # an option, off unless asked
+    assert "--build-keep-apart" in _build_channels(ctx(jobs), ChannelsParams(pair_from="start+end", build_keep_apart=True,
+                                                                            reuse_conformers=False))
+    with pytest.raises(WorkspaceError):           # built pairs are searched with partners built
+        _build_channels(ctx(jobs), ChannelsParams(pools_from="j_setup", built_pairs_from="j_cmp", search_built=["built_1"]))
+    with pytest.raises(WorkspaceError):           # labels only
+        _build_channels(ctx(jobs), ChannelsParams(pools_from="j_setup", pair_from="start+end", built_pairs_from="j_cmp",
+                                                 search_built=["built_1; rm -rf /"]))

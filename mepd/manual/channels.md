@@ -62,6 +62,23 @@ product conformer, mechanism by mechanism (next step): seconds for tens of
 pairs, minutes for hundreds. **Stop** while it compares keeps the conformers, so
 you can leave out more and compare again.
 
+By default every kept reactant conformer is paired with every kept product
+conformer. **Advanced: pair each conformer with its partner built** (under How
+pairs are compared) instead pairs each kept conformer with the other end built
+in its frame: the product in each reactant conformer's, the reactants in each
+product conformer's (each atom where it is, the new bonds pulled to length,
+minimized; bonds that break are kept at least 3.2 Å apart while it first
+relaxes, so separate pieces do not fall back together). Each pair then starts
+where it reacts. It is for reactions whose sampled ends are far from reacting:
+butadiene + ethene's lowest conformer is s-trans, which cannot close the ring
+in one step, while the reactants built from cyclohexene are s-cis butadiene
+over ethene. Built pairs do not make the search certain: on butadiene + ethene,
+one run's built pairs reached the concerted Diels-Alder TS (26.3 kcal/mol,
+g-xTB) and another's only routes in steps. Built pairs are few, so all are
+proposed as paths; their ranking (the energy along an unrelaxed interpolation)
+is a rough guess. On the command line: `--pair-from start+end
+--build-keep-apart`.
+
 ## Mechanisms
 
 For each pair of conformers, every way the reactant's atoms can become the

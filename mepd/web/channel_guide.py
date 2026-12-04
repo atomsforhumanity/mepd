@@ -90,6 +90,41 @@ def _pool(output: Path, side: str) -> Optional[list[dict]]:
     return [{"xyz": f[1], "energy": es[k] if k < len(es) else None} for k, f in enumerate(frames)]
 
 
+def _built(output: Path) -> Optional[dict]:
+    """A run with partners built (--pair-from): its ranked built pairs (built_pairs/built_pairs.json), each pair's
+    two ends (built_pairs/start.xyz and end.xyz, frame k = built_<k>, each end with its energy when it is a
+    conformer of the sampled pools, else None: a built partner), or None."""
+    folder = output / "built_pairs"
+    try:
+        data = json.loads((folder / "built_pairs.json").read_text())
+    except (OSError, ValueError):
+        return None
+    entries = data.get("entries") or []
+    try:
+        ends = {side: _frames(folder / f"{side}.xyz") for side in ("start", "end")}
+    except (OSError, ValueError, IndexError):
+        return None
+    if not entries or any(len(f) < len(entries) for f in ends.values()):
+        return None
+
+    def energies(side):
+        saved = output / "conformers" / f"{side}_pool.xyz"
+        if not saved.exists():
+            saved = output / "conformers" / f"{side}.xyz"
+        if not saved.exists():
+            return {}
+        pe = _energies(saved.with_suffix(".energies"))
+        return {json.dumps(f[1]): (pe[k] if k < len(pe) else None) for k, f in enumerate(_frames(saved))}
+
+    out = {}
+    for side in ("start", "end"):
+        known = energies(side)
+        out[side] = [{"xyz": f[1], "energy": known.get(json.dumps(f[1]))} for f in ends[side][:len(entries)]]
+    out["entries"] = entries
+    out["symbols"] = ends["start"][0][0]
+    return out
+
+
 def mechanism_atoms(symbols: list[str], xyz: list[list[float]], key: str, charge: int = 0) -> dict:
     """The atoms of a mechanism key ('break C13-O8 | form C10-C9': element + symmetry class in the reactant,
     mepd.atom_mapping.mechanism_key) on this reactant geometry: {"break": [[i, j], ...], "form": [...]}, the
@@ -191,7 +226,11 @@ def guide_view(output: Path, status: str, charge: int = 0, pools_only: bool = Fa
             table = []
     symbols = _frames(output / "conformers" / "start.xyz")[0][0] if start else []
     n_start = len(start or [])
-    stage = "ready" if table and start and end else "scoring" if start and end else "sampling"
+    # Partners built (--pair-from): the comparison is the ranked built pairs, each its own reactant and product
+    # (pair k = start k with end k, both numbered by rank), not every pool conformer with every other.
+    built = _built(output) if not table and start and end else None
+    pool_keep = None
+    stage = "ready" if (table or built) and start and end else "scoring" if start and end else "sampling"
     if pools_only and start and end and status == "done":
         stage = "pools"
     elif status in ("failed", "cancelled") and stage != "ready":
@@ -202,7 +241,20 @@ def guide_view(output: Path, status: str, charge: int = 0, pools_only: bool = Fa
     except (OSError, ValueError):
         pass
     mechanisms, pairs = [], []
-    if stage == "ready":
+    if built is not None:
+        # numbered by rank on both sides: the pools' keep list goes with the run, not the page's numbering
+        pool_keep, keep = keep, None
+        start, end, symbols = built["start"], built["end"], built["symbols"]
+        keys = sorted({e["mechanism"] for e in built["entries"]})
+        ref = start[0]["xyz"]
+        for key in keys:
+            mechanisms.append({"key": key, "atoms": mechanism_atoms(symbols, ref, key, charge),
+                               "n_pairs": sum(1 for e in built["entries"] if e["mechanism"] == key)})
+        index = {k: n for n, k in enumerate(keys)}
+        for k, e in enumerate(built["entries"]):
+            score = e.get("barrier_kcal")
+            pairs.append([k, k, index[e["mechanism"]], round(float(score), 4) if score is not None else None, False])
+    elif stage == "ready":
         keys = sorted({r["mechanism"] for r in table if r.get("mechanism") and not r.get("not_in_this_run")
                        and r["mechanism"] != "unmapped"})
         # drawn on the reactant pool's lowest conformer
@@ -230,6 +282,9 @@ def guide_view(output: Path, status: str, charge: int = 0, pools_only: bool = Fa
                      if k in _FUNNEL_KEYS} for side in ("start", "end")}
     return {"stage": stage, "symbols": symbols, "start": start or [], "end": end or [], "keep": keep, "funnel": funnel,
             "mechanisms": mechanisms, "pairs": pairs,
+            "built": [{"label": e["label"], "from": e.get("built_from"), "conformer": e.get("conformer"),
+                       "searched": bool(e.get("searched"))} for e in built["entries"]] if built else None,
+            "pool_keep": pool_keep,
             "seconds": stats.get("total_seconds"), "n_mirror_images_merged": {
                 side: (stats.get("conformers", {}).get(side, {}) or {}).get("n_mirror_images_merged")
                 for side in ("start", "end")}}
@@ -273,6 +328,12 @@ def run_view(output: Path, status: str, charge: int = 0, multiplicity: int = 1) 
     except (OSError, ValueError, KeyError, TypeError):
         pass
     n_start = len(_frames(output / "conformers" / "start.xyz")) if (output / "conformers" / "start.xyz").exists() else None
+    built = None if table else _built(output)
+    if built is not None:
+        # partners built: built_<k> is searched as pair_<k>_<N+k> (every built pair is in the pools, in rank order)
+        n = len(built["entries"])
+        pairs = [{"stream": f"pair_{k}_{n + k}", "start": k, "end": k, "mechanism": e["mechanism"]}
+                 for k, e in enumerate(built["entries"]) if e.get("searched")]
     for r in table:
         if r.get("not_in_this_run") or not r.get("pair") or r.get("mechanism") in (None, "unmapped"):
             continue
