@@ -255,6 +255,8 @@
 .chg-view { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .chg-scene { position: relative; height: clamp(300px, calc(100vh - 430px), 640px); height: clamp(300px, calc(100dvh - 430px), 640px); min-height: 300px; border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; background: var(--viewer-bg, #fff); }
 .chg-viewer { position: absolute; inset: 0; }
+/* no conformers yet (step 1): a short box, not two thirds of the screen (Jan, 2026-12-04) */
+.chg-scene.empty { height: 132px; min-height: 0; }
 .chg-scene.tall { height: max(420px, calc(100vh - 90px)); height: max(420px, calc(100dvh - 90px)); max-height: none; }
 .chg-tip.left { transform: translate(-12px, 12px); }
 .chg-scene .chg-tip { white-space: normal; max-width: min(440px, 46%); }

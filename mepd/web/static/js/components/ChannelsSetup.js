@@ -542,7 +542,7 @@ function Scene({ data, place, dropped, step, arcs, chains = [], chainTip, routes
     if (id) tell(id);
   };
   const wide = host.current?.clientWidth || 0;
-  return html`<div class=${`chg-scene ${tall ? 'tall' : ''}`} onMouseMove=${onMove} onMouseLeave=${() => { lastHover.current = ''; hoverRef.current?.(null); setTip(null); }}
+  return html`<div class=${`chg-scene ${tall ? 'tall' : ''} ${data ? '' : 'empty'}`} onMouseMove=${onMove} onMouseLeave=${() => { lastHover.current = ''; hoverRef.current?.(null); setTip(null); }}
       onPointerDown=${(e) => { down.current = [e.pageX, e.pageY]; }}
       style=${`cursor:${lastHover.current ? 'pointer' : 'default'}`}
       onPointerUp=${(e) => { const d = down.current; down.current = null; if (!d || Math.hypot(e.pageX - d[0], e.pageY - d[1]) > 5) return; const id = nearest(e); if (id) pickRef.current?.(id); }}>
