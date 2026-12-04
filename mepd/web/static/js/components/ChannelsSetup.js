@@ -1333,9 +1333,15 @@ export function ChannelsSetup() {
   // what a screen reader hears while something runs: one short line, without the ticking seconds
   const liveStatus = runningA ? 'Finding conformers' : runningB ? 'Comparing pairs' : runningC ? (stopping ? 'Stopping the run' : 'Searching paths')
     : recC?.status === 'done' && step === 3 ? 'The run finished' : '';
+  useEffect(() => {
+    const before = document.title;
+    document.title = `${STEPS[step]} · Reaction channels · mepd`;
+    return () => { document.title = before; };
+  }, [step]);
   const sceneHint = !data ? (runningA ? 'Sampling and minimizing each end…' : 'Both ends’ conformers will appear here') : hint;
   useThumbsVersion();
   return html`<div class="chg">
+    <h1 class="sr-only">Reaction channels</h1>
     <div class="chg-top"><ol class="chg-steps" aria-label="Steps">${STEPS.map((t, i) => html`<li><button aria-current=${i === step ? 'step' : null} class=${`${i === step ? 'on' : ''} ${i < step ? 'done' : ''}`}
       disabled=${i !== step && (!reachable.slice(0, i + 1).every(Boolean) || (changed && i >= 2))} onClick=${() => toStep(i)}>
       <span class="chg-n">${i + 1}</span><span class="chg-t">${t}</span>${results[i] && i !== step && !(changed && i >= 1) && html`<span class="chg-r">${results[i]}</span>`}</button></li>`)}</ol>
