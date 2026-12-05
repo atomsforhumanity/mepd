@@ -39,11 +39,42 @@
 /* ---------- Home */
 .layout.tab-welcome .center { background: var(--bg); }
 .home { width: 100%; max-width: 1320px; margin: 0 auto; padding: 44px 48px 56px; box-sizing: border-box; display: flex; flex-direction: column; gap: 40px; }
-.home-top { position: relative; min-height: 340px; display: flex; align-items: center; }
+.home-top { min-height: 340px; display: flex; align-items: center; }
 .home-top h1 { max-width: 46%; }
 .home-top h1 { position: relative; margin: 0; font: 600 50px/1.05 var(--font-serif); color: var(--heading); letter-spacing: -.5px; text-wrap: balance; }
-/* the glycine network beside the title, as mepd's network view draws it */
-.home-net { position: absolute; top: 0; right: 0; width: min(54%, 620px); height: 100%; pointer-events: none; }
+/* the network render behind the page's top (NetworkRender): the width of the page, one view tall, under the content */
+.home-wrap { position: relative; width: 100%; }
+.home-net { position: absolute; top: 0; left: 0; width: 100%; height: 100vh; pointer-events: none; }
+.home > section, .home > ul { position: relative; }
+/* the render's key (NetworkKey): a small button by the render; its panel names the marks and the reactions shown */
+.home-key { position: absolute; top: 16px; right: 24px; z-index: 2; display: flex; flex-direction: column; align-items: flex-end; gap: 8px; }
+.home-key-btn { width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 1px solid var(--border-strong);
+  border-radius: var(--radius); background: var(--panel); color: var(--muted); cursor: pointer; transition: color .16s, border-color .16s; }
+.home-key-btn:hover, .home-key-btn[aria-expanded="true"] { color: var(--heading); border-color: var(--accent); }
+.home-key-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.home-key-btn svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.home-key-panel { width: min(340px, calc(100vw - 32px)); box-sizing: border-box; padding: 12px 14px; border: 1px solid var(--border);
+  border-radius: var(--radius); background: var(--panel); box-shadow: var(--shadow); font-size: 14px; color: var(--text); }
+.home-key-panel ul { list-style: none; margin: 10px 0 4px; padding: 0; display: grid; gap: 4px; }
+.home-key-panel li { display: flex; justify-content: space-between; gap: 12px; }
+.home-key-panel li.route span:first-child { color: var(--ok); font-weight: 600; }
+.home-key-panel .mono { font-variant-numeric: tabular-nums; }
+.home-key-legend { margin: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; color: var(--muted); }
+.home-key-legend .sw { display: inline-block; width: 16px; height: 0; border-top: 3px solid; margin-left: 4px; }
+.home-key-legend .sw.form { border-top-style: dashed; border-color: #2e7de0; }
+.home-key-legend .sw.break { border-color: #c8283c; }
+.home-key-legend .sw.core { border-color: #6b3fc0; }
+.home-key-legend .sw.route { border-color: var(--ok); }
+.home-key-legend + .home-key-legend { margin-top: 4px; }
+.home-key-unit { margin: 0 0 10px; }
+/* desktops, motion allowed: the render is a fixed backdrop (NetworkRender sets its box to the scrolling area) and the
+   page scrolls over it; text and cards are backed in the page colour; the page ends on the network's second area */
+@media (prefers-reduced-motion: no-preference) and (min-width: 721px) and (min-height: 521px) {
+  .home-net { position: fixed; }
+  .home { padding-bottom: calc(56px + 66vh); }
+  .home-top h1, .home-feature-text, .home-tool { background: var(--bg); }
+  .home-feature-text { padding: 12px 16px; margin: -12px -16px; }
+}
 @media (prefers-reduced-motion: no-preference) {
   .home-rise.pre { opacity: 0; transform: translateY(16px); }
   .home-rise.pre.in { opacity: 1; transform: none;
@@ -128,7 +159,8 @@
   .home-top h1 { font-size: 32px; }
   .home-top { min-height: 0; flex-direction: column; align-items: stretch; }
   .home-top h1 { max-width: none; }
-  .home-net { position: relative; width: 100%; height: 240px; margin-top: 8px; }
+  .home-net { position: relative; order: 2; width: 100%; height: auto; aspect-ratio: 800 / 383; margin-top: 12px; }
+  .home-key { position: relative; order: 3; top: auto; right: auto; margin-top: 6px; }
   .home-lede { font-size: 16px; }
   .home-feature h2 { font-size: 26px; }
   .home-tools { grid-template-columns: minmax(0, 1fr); gap: 28px; }
