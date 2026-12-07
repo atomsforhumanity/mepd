@@ -18,6 +18,9 @@ by dots: `C=CCOC=C>>C=CCCC=O`, or `CC=O.O.O>>CC(O)O.O` for a hydration with a
 second water. Names such as water work too. Under **More** you can upload your
 own geometry for each end (.xyz) instead.
 
+**Draw**, beside the box, opens [ReShiki](reshiki), a drawing editor by
+Ameyanagi and contributors, to draw the reaction instead of typing it.
+
 A reaction path keeps every atom, so both sides must hold the same atoms and
 the same total charge; the page says what differs and goes no further until
 they match.

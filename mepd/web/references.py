@@ -12,6 +12,7 @@ from __future__ import annotations
 import re
 
 _DOI = re.compile(r"doi:\s*(10\.\S+?)[.,;)]*$")
+_URL = re.compile(r"https?://[^\s)]+?(?=[.,;]?(?:\)|\s|$))")
 
 _OTHER = [
     {
@@ -48,6 +49,18 @@ _OTHER = [
              "cite": ["J. Pipek, P. G. Mezey, J. Chem. Phys. 90, 4916 (1989), doi:10.1063/1.456588"]},
             {"what": "The MINAO reference basis (as distributed with PySCF)",
              "cite": ["Q. Sun et al., J. Chem. Phys. 153, 024109 (2020), doi:10.1063/5.0006074"]},
+        ],
+    },
+    {
+        "feature": "Drawing (ReShiki)",
+        "where": "Reaction channels › What reacts? › Draw",
+        "items": [
+            {"what": "ReShiki, the chemical drawing editor behind Draw, by Ameyanagi and ReShiki contributors "
+                     "(MIT OR Apache-2.0), embedded unchanged",
+             "note": "ReShiki asks for no citation. Below is the acknowledgement it suggests for work whose "
+                     "structures or schemes it drew.",
+             "cite": ["Chemical structures and reaction schemes were drawn using ReShiki (https://reshiki.com/).",
+                      "Source: https://github.com/Ameyanagi/ReShiki"]},
         ],
     },
     {
@@ -224,7 +237,8 @@ def _with_links(entry: dict) -> dict:
         cites = []
         for text in item["cite"]:
             m = _DOI.search(text)
-            cites.append({"text": text, "url": f"https://doi.org/{m.group(1)}" if m else None})
+            u = None if m else _URL.search(text)      # software cited by its site
+            cites.append({"text": text, "url": f"https://doi.org/{m.group(1)}" if m else u.group(0) if u else None})
         items.append({**item, "cite": cites})
     return {**entry, "items": items}
 

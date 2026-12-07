@@ -146,6 +146,17 @@ XYZ or earlier results. You then run TS searches, channel sampling, Hessian expl
 networks on any selection of structures and edges. Jobs are queued, streamed live, resumable, and
 their results can be pulled back into the graph. See [docs/web.md](docs/web.md).
 
+### Third-party: ReShiki
+
+The web app's **Draw** (Reaction channels) embeds [ReShiki](https://reshiki.com)
+([source](https://github.com/Ameyanagi/ReShiki)), a chemical drawing editor by Ameyanagi and ReShiki
+contributors, licensed MIT OR Apache-2.0. mepd does not change it: it serves the published npm package
+`@ameyanagi/reshiki` 0.17.1 as it is, with its licence texts and NOTICE (`dist/licenses/`). The Docker
+image includes it; elsewhere the server downloads it once, checked against its pinned SHA-512, into mepd's
+data folder (`mepd reshiki setup` does so ahead of time; `MEPD_NO_DOWNLOAD=1` turns that off). See the
+manual page `/manual/reshiki`. ReShiki's suggested acknowledgement: "Chemical structures and reaction
+schemes were drawn using ReShiki (https://reshiki.com/)."
+
 ## Maintainers
 
 For questions, contact:

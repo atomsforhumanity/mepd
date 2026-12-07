@@ -33,5 +33,7 @@ the left: **Reaction channels**, the **Nanoreactor** and **Reaction networks**
   how many, charge, spin), run on its own or steered by hand.
 - [Network expansion](network-expansion): growing a reaction network in four
   stages -- grow, connect, steer, run -- and what each choice does.
+- [Drawing with ReShiki](reshiki): drawing a reaction in ReShiki, the
+  editor by Ameyanagi and contributors that mepd embeds, and its licence.
 - [Transition-state conformers](ts-conformers): sampling a TS's other
   arrangements around its reacting core, held fixed, and TS-optimizing each.

@@ -6,6 +6,7 @@
 // here or this server may fetch it once (never the public demo). Phase 1: Reaction channels' first step.
 import { html, useEffect, useRef, useState } from '../lib.js';
 import { api } from '../api.js';
+import { Why } from './Why.js';
 
 export const RESHIKI_VERSION = '0.17.1';
 const BASE = `/vendor/reshiki/${RESHIKI_VERSION}`;
@@ -71,6 +72,7 @@ export function DrawButton({ value, onUse, label = 'Draw' }) {
   return html`<span class="rsk-draw">
     <button type="button" ref=${btn} class="btn rsk-btn" aria-haspopup="dialog" disabled=${getting}
       title="Draw it in ReShiki, an editor by Ameyanagi and contributors" onClick=${start}>${label}</button>
+    <${Why} id="other.reshiki" label="Draw" />
     <span class="rsk-note" role="status">${getting ? `Getting ReShiki’s editor, ${MB(st.download_bytes)}, once…` : error}</span>
     ${open && html`<${DrawPanel} value=${value} onClose=${close} onUse=${(rx) => { onUse(rx); close(); }} />`}
   </span>`;

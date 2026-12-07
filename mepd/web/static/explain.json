@@ -4137,5 +4137,27 @@
    "mepd/web/channels_pes.py:_routes",
    "mepd/web/static/js/components/ChannelsMap.js"
   ]
+ },
+ "other.reshiki": {
+  "title": "Draw (ReShiki)",
+  "does": "Opens ReShiki, a chemical drawing editor by Ameyanagi and ReShiki contributors (reshiki.com, MIT OR Apache-2.0), to draw the reaction. Use drawing puts it in the reaction box as reaction SMILES.",
+  "how": [
+   "mepd serves ReShiki's published npm package (@ameyanagi/reshiki 0.17.1) unchanged from its own address and loads it only when Draw is clicked. The editor runs in your browser.",
+   "The box's reaction opens in the editor. Use drawing reads the drawing's one reaction (ReShiki's rsmi export) and removes any drawn atom maps, since mepd maps atoms itself.",
+   "The package is in the Docker image; elsewhere the server downloads it once (24 MB), checked against its SHA-512, into mepd's data folder."
+  ],
+  "default": "Shown on windows of at least 1040 × 680 pixels, where the editor is installed or may be downloaded (never by the public demo).",
+  "caveats": [
+   "Exactly one reaction: a drawing with no arrow or with several steps is not taken.",
+   "Escape closes the panel only while the focus is in mepd's bar; inside the canvas it belongs to ReShiki."
+  ],
+  "code": [
+   "mepd/web/static/js/components/ReShikiDraw.js",
+   "mepd/reshiki.py",
+   "mepd/web/app.py:reshiki_file"
+  ],
+  "cli": "mepd reshiki setup",
+  "refs": "Drawing (ReShiki)",
+  "manual": "reshiki#drawing-a-reaction-for-reaction-channels"
  }
 }
