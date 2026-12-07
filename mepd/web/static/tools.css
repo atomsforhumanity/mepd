@@ -181,3 +181,4 @@
   .chg-top { flex-wrap: wrap; }
   .chg-top > .fr { margin-left: 0; }
 }
+.nt-drawn { overflow-wrap: anywhere; color: var(--muted); }

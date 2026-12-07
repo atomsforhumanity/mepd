@@ -14,10 +14,12 @@ export function jobTool(job) {
   return null;
 }
 
-// 'home', a tool key, or 'workbench'.
+// 'home', a tool key ('draw' too: drawing comes before any of them, so it has no topic in TOOL_KEYS'
+// further reading), or 'workbench'.
 export function toolOf(view, jobs = {}, analyze = null) {
   switch (view?.tab) {
     case 'welcome': return 'home';
+    case 'draw': return 'draw';
     case 'channels-setup': return 'channels';
     case 'reactor-setup': case 'sandbox': return 'nanoreactor';
     case 'networks': case 'network': return 'networks';
@@ -30,6 +32,7 @@ export function toolOf(view, jobs = {}, analyze = null) {
 // Where a tool starts (its first screen).
 export function toolStart(tool) {
   switch (tool) {
+    case 'draw': return { tab: 'draw', jobId: null };
     case 'channels': return { tab: 'channels-setup', jobId: null, rx: '', job: null, cmp: null, chrun: null };
     case 'nanoreactor': return { tab: 'reactor-setup', jobId: null, mix: '' };
     case 'networks': return { tab: 'networks', jobId: null };

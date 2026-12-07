@@ -34,7 +34,7 @@ COOKIE = "mepd_session"
 COOKIE_MAX_AGE = 30 * 24 * 3600
 # The tools' own addresses (mepd.afh.org/channels, as the channels paper prints it): each only redirects to the
 # app's page for that tool (app.py), so it is open; the page it lands on asks for the login as usual.
-TOOL_PAGES = {"/channels": "/channels", "/nanoreactor": "/nanoreactor", "/networks": "/networks"}
+TOOL_PAGES = {"/draw": "/draw", "/channels": "/channels", "/nanoreactor": "/nanoreactor", "/networks": "/networks"}
 _OPEN_PATHS = {"/login", "/favicon.ico", *TOOL_PAGES}
 _OPEN_PREFIXES = ("/static/vendor/fonts/",)  # the login page's fonts; public OFL files
 

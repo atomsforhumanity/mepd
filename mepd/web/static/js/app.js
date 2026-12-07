@@ -15,6 +15,7 @@ import { ReactorSetup } from './components/ReactorSetup.js';
 import { ChannelsSetup } from './components/ChannelsSetup.js';
 import { Home } from './components/Home.js';
 import { NetworksTool } from './components/NetworksTool.js';
+import { DrawTool } from './components/DrawTool.js';
 import { Rail } from './components/Rail.js';
 import { toolOf } from './tools.js';
 import { ReactionFocus } from './components/ReactionPlayer.js';
@@ -75,7 +76,7 @@ function App() {
         if (state.connectMode || state.selection.structures.length || state.selection.edges.length) {
           set({ connectMode: false });
           clearSelection();
-        } else if (state.view.drawer || !['design', 'sandbox', 'reactor-setup', 'channels-setup', 'networks', 'welcome'].includes(state.view.tab)) upLevel();
+        } else if (state.view.drawer || !['design', 'sandbox', 'draw', 'reactor-setup', 'channels-setup', 'networks', 'welcome'].includes(state.view.tab)) upLevel();
       }
       if (e.key === 'c' && state.view.tab === 'graph') set({ connectMode: !state.connectMode });
       if ((e.key === 'Delete' || e.key === 'Backspace') && state.view.tab === 'graph') { e.preventDefault(); deleteSelection(); }
@@ -110,6 +111,7 @@ function App() {
           ${view.tab === 'analyze' && html`<${AnalyzeView} />`}
           ${view.tab === 'sandbox' && (view.sandbox?.symbols ? html`<${SandboxView} />` : html`<p class="boot">Finding the reactor…</p>`)}
           ${view.tab === 'welcome' && html`<${Home} />`}
+          ${view.tab === 'draw' && html`<${DrawTool} />`}
           ${view.tab === 'networks' && html`<${NetworksTool} />`}
           ${view.tab === 'reactor-setup' && html`<${ReactorSetup} />`}
           ${view.tab === 'channels-setup' && html`<${ChannelsSetup} />`}

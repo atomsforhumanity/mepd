@@ -17,6 +17,8 @@ export const state = {
   howToHidden: (() => { try { return localStorage.getItem('mepd:hideHowTo') === 'true'; } catch { return false; } })(),
   // Getting-started steps done (molecule, reactor, reaction) and whether they are hidden (Welcome.js).
   tour: _pref('tour', {}),
+  drawRsk: '',          // Draw's drawing (ReShiki's .rsk), kept while you go elsewhere (DrawTool.js; also in the browser)
+  drawSent: null,       // what Draw last sent to Reaction networks: { seed, reactions } (NetworksTool.js)
   everything: _pref('everything', false),   // "Show everything": skip the map (quests.js)
   seen: null,            // what has been looked at (isNew); seenTick re-renders on change
   seenTick: 0,
@@ -229,6 +231,7 @@ export function formatHash(v, analyze = state.analyze) {
     case 'reactor-setup': path = '/nanoreactor'; break;   // (+ ?mix=, below; #/reactor/new still opens it)
     case 'channels-setup': path = '/channels'; break;   // (+ ?rx=, below; #/channels/new still opens it)
     case 'networks': path = '/networks'; break;
+    case 'draw': path = '/draw'; break;
     default: path = '/explore';
   }
   const q = [];
@@ -274,6 +277,7 @@ export function parseHash(hash) {
     case 'channels': return { ...base, tab: 'channels-setup', rx: q.rx || '', job: q.job || null, cmp: q.cmp || null, chrun: q.run || null };
     case 'nanoreactor': return { ...base, tab: 'reactor-setup', mix: q.mix || '' };
     case 'networks': return { ...base, tab: 'networks' };
+    case 'draw': return { ...base, tab: 'draw' };
     default: return null;
   }
 }
@@ -308,7 +312,7 @@ export function upLevel() {
   if (v.tab === 'job') { set({ view: { tab: 'jobs', jobId: null } }); return; }
   if (v.tab === 'reaction') { goToPage(v.from); return; }
   if (v.tab === 'network') { set({ view: toolStart('networks') }); return; }
-  if (['welcome', 'channels-setup', 'reactor-setup', 'networks'].includes(v.tab)) return;   // a tool's first screen: nothing above it
+  if (['welcome', 'draw', 'channels-setup', 'reactor-setup', 'networks'].includes(v.tab)) return;   // a tool's first screen: nothing above it
   if (v.tab !== 'graph') set({ view: { tab: 'graph', jobId: null } });
 }
 if (typeof window !== 'undefined' && window.history) {

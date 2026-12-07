@@ -1,7 +1,7 @@
 // Reaction networks (#/networks): experimental (Jan, 2026-12-03: grayed out, "some sense of still being under
 // development"). Still usable: watch a finished run, or grow one from a molecule (hot, so that something forms).
 import { html, useState } from '../lib.js';
-import { toast } from '../store.js';
+import { toast, useStore } from '../store.js';
 import { GUIDED, PRESETS, grow, openExample, useExamples } from './Welcome.js';
 import { ToolRuns } from './ToolRuns.js';
 import { FurtherReading } from './FurtherReading.js';
@@ -11,7 +11,10 @@ const HERO = { slug: 'glycine-live', img: '/static/img/landing-scale-network.web
 export function NetworksTool() {
   const ex = useExamples().filter((x) => x.kind === 'replay');
   const hero = ex.find((x) => x.slug === HERO.slug);
-  const [mol, setMol] = useState('glycine');
+  // From Draw: the scheme's starting molecules to grow from. Its drawn reactions are not given to the run (a network
+  // expansion takes no pairs to search yet); mepd finds its own steps, which may or may not include them.
+  const drawn = useStore((s) => s.drawSent);
+  const [mol, setMol] = useState(drawn?.seed || 'glycine');
   const [busy, setBusy] = useState(false);
   const growIt = async (e) => {
     e.preventDefault();
@@ -46,6 +49,9 @@ export function NetworksTool() {
             <button class="btn primary" type="submit" disabled=${busy || !mol.trim()}
               title=${`Runs hot (${GUIDED.temperature} K, ${GUIDED.time_s / 60} min simulated) so that something forms; first reactions in about 2 minutes`}>Grow it ›</button>
           </form>
+          ${drawn?.seed && html`<p class="small nt-drawn">From Draw: grows from ${drawn.seed}. Your ${drawn.reactions.length} drawn
+            reaction${drawn.reactions.length === 1 ? '' : 's'} (${drawn.reactions.join('; ')}) ${drawn.reactions.length === 1 ? 'is' : 'are'} not
+            added; mepd finds the steps itself.</p>`}
           <p class="small muted">${GUIDED.temperature} K, ${GUIDED.time_s / 60} min simulated. <a href="/manual/network-expansion" target="_blank" rel="noopener">How it works ›</a></p>
         </section>
         <${ToolRuns} tool="networks" />

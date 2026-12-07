@@ -9,6 +9,8 @@ import { cls } from '../util.js';
 
 export const RailIcon = {
   home: html`<svg viewBox="0 0 32 32" aria-hidden="true"><polygon points="16,3 27,9.5 27,22.5 16,29 5,22.5 5,9.5" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="16" cy="16" r="3.2" fill="currentColor"/></svg>`,
+  // a pencil on a ring
+  draw: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4.5l4 4L9 19H5v-4z"/><path d="M13 7l4 4"/></svg>`,
   // two routes over different barriers between the same two wells
   channels: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 18.5h3c2.6 0 3.4-12 6.5-12s3.9 12 6.5 12h3"/><path d="M5.5 18.5c2.4 0 3.8-6 6.5-6s4.1 6 6.5 6" stroke-dasharray="2.2 2.2"/></svg>`,
   // molecules in a box
@@ -19,6 +21,8 @@ export const RailIcon = {
 };
 
 export const TOOLS = [
+  // ReShiki's editor (Ameyanagi and contributors): the tag credits it in the rail too.
+  { key: 'draw', name: 'Draw', short: 'Draw', tag: 'ReShiki' },
   { key: 'channels', name: 'Reaction channels', short: 'Channels' },
   { key: 'nanoreactor', name: 'Nanoreactor', short: 'Nanoreactor' },
   { key: 'networks', name: 'Reaction networks', short: 'Networks', experimental: true },
@@ -37,7 +41,7 @@ export function openTool(key) {
 
 function useBusy() {
   return useStore((s) => {
-    const n = { channels: 0, nanoreactor: (s.sandboxes || []).length, networks: 0, workbench: 0 };
+    const n = { draw: 0, channels: 0, nanoreactor: (s.sandboxes || []).length, networks: 0, workbench: 0 };
     for (const j of Object.values(s.jobs)) {
       if (j.status !== 'running' && j.status !== 'queued') continue;
       n[jobTool(j) || 'workbench'] += 1;
@@ -70,8 +74,10 @@ export function Rail() {
       ${RailIcon.home}<span>MEPD</span></a>
     <div class="rail-tools">
       ${TOOLS.map((t) => item(t.key, t.name, RailIcon[t.key],
-        t.experimental ? { cls: 'exp', tag: html`<em class="rail-exp">Experimental</em>` } : null,
-        t.experimental ? `${t.name}: experimental, still being developed` : t.name, t.short))}
+        t.experimental ? { cls: 'exp', tag: html`<em class="rail-exp">Experimental</em>` }
+          : t.tag ? { tag: html`<em class="rail-exp rail-by">${t.tag}</em>` } : null,
+        t.experimental ? `${t.name}: experimental, still being developed`
+          : t.tag ? `${t.name}: ${t.tag}, the drawing editor by Ameyanagi and contributors` : t.name, t.short))}
     </div>
     <div class="rail-foot">
       ${item('workbench', 'Workbench', RailIcon.workbench, null, 'Workbench: every calculation mepd can run, on one canvas (Explore, Design, all calculations)')}
