@@ -474,6 +474,15 @@ def channels(
         "built pair chosen there; split pieces still choose). For re-searching one MINMAX decision with another "
         "of its ranked built pairs.",
     ),
+    conformer_changes: bool = typer.Option(
+        False, "--conformer-changes",
+        help="Both ends one molecule (same bonds and stereochemistry): search between its conformers. Minima are "
+        "told apart by conformer (snap-RMSD below --rmsd-cutoff; mirror images differ), each pair of different "
+        "conformers is searched once, and a TS whose IRC ends are one conformer with equivalent atoms exchanged "
+        "(a methyl rotation) is kept as a degenerate step. With --start and --end one conformer (e.g. one SMILES "
+        "twice) both sides share one pool and every IRC-verified step between two conformers is written to "
+        "channels/. Off (default): ends of one molecule are not searched. Ends of different molecules: no effect.",
+    ),
     output: Path = typer.Option(
         Path("mepd_channels_output"), "--output", "-o",
         help="Directory to write seed pools, per-seed trees, TS-opt+IRC "

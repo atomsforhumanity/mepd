@@ -253,6 +253,12 @@ class FSMTS(PathMinimizer):
 
         prepare = _comparison_preparer(self.engine)
         a, b = _prepare_node_for_comparison(a, prepare), _prepare_node_for_comparison(b, prepare)
+        if self._p("conformer_changes"):
+            # --conformer-changes (mepd.conformer_changes): the ends are conformers of one molecule, so one
+            # species is one conformer (snap-RMSD below the run's --rmsd-cutoff)
+            from mepd.conformer_changes import same_conformer, same_molecule
+
+            return same_molecule(a, b) and same_conformer(a, b, float(self._p("conformer_rmsd_cutoff") or 0.1))
         if getattr(a, "graph", None) is not None and getattr(b, "graph", None) is not None:
             return bool(_is_connectivity_identical(a, b, verbose=False, collect_comparison=False,
                                                    disregard_stereochem=bool(self._p("disregard_stereochem"))))

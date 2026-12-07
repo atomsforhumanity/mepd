@@ -1012,14 +1012,16 @@ class MSMEP:
                 set_monitor_verdict("unresolved")
                 return leaf, []
 
-        if is_identical(
+        cc_cutoff = getattr(self.inputs.path_min_inputs, "conformer_rmsd_cutoff", None) \
+            if getattr(self.inputs.path_min_inputs, "conformer_changes", False) else None
+        if (is_identical(
             self=input_chain[0],
             other=input_chain[-1],
             fragment_rmsd_cutoff=self.inputs.chain_inputs.node_rms_thre,
             kcal_mol_cutoff=self.inputs.chain_inputs.node_ene_thre,
             verbose=False,
             disregard_stereochem=_disregard_stereochem(self.inputs),
-        ):
+        ) if cc_cutoff is None else _same_conformer(input_chain[0], input_chain[-1], cc_cutoff)):
             self._say(identical_msg)
             return _empty_leaf(tree_node_index, status="identical_endpoints"), []
 
@@ -1930,3 +1932,11 @@ def _parallel_recursive_step_worker_from_payload(
                 max_depth=max_depth,
                 attempted_pairs_payload=attempted_pairs_payload,
             )
+
+
+def _same_conformer(a, b, rmsd_cutoff: float) -> bool:
+    """--conformer-changes (mepd.conformer_changes): two ends are one conformer, not just one molecule (the
+    node RMSD/energy windows would call different conformers one)."""
+    from mepd.conformer_changes import same_conformer, same_molecule
+
+    return same_molecule(a, b) and same_conformer(a, b, rmsd_cutoff)

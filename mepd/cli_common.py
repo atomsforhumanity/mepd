@@ -1279,7 +1279,7 @@ def _optimize_ts_and_irc(
     irc_chain.write_to_disk(irc_path)
     _say(f"Wrote IRC path to {irc_path}")
     same = _irc_ends_same_species(irc_chain, engine)
-    if same:
+    if same and not getattr(getattr(run_inputs, "path_min_inputs", None), "conformer_changes", False):
         problems.append("both IRC ends are the same species, so this TS joins no two species: a saddle of "
                         "another motion (a conformer change, a side chain or the environment), not a reaction")
     return _report(TsIrcResult(ts_node=ts_node, irc_chain=irc_chain))

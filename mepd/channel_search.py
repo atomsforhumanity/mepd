@@ -800,6 +800,9 @@ def _discover_channels(
     charge: Optional[int],
     multiplicity: Optional[int],
     workers: int = 1,
+    *,
+    conformer_changes: bool = False,
+    rmsd_cutoff: float = 0.1,
 ) -> None:
     """TS-opt + IRC every leaf across every completed pair tree in `output`,
     then classify by walking the reaction graph those IRCs span.
@@ -824,6 +827,12 @@ def _discover_channels(
     Within a bucket, candidates are further deduplicated into distinct TS
     classes -- this is what turns e.g. 4 conformer-pair runs into "2
     channels" when 2 of those runs converged to essentially the same TS.
+
+    `conformer_changes` (--conformer-changes, both ends one molecule; see
+    mepd.conformer_changes): minima are classes by conformer (snap-RMSD
+    below `rmsd_cutoff`), an IRC whose ends are one conformer with atoms
+    exchanged is a kept (degenerate) step, and when --start and --end are
+    one conformer every step found is written to `channels/`.
     """
     import itertools
 
@@ -844,10 +853,19 @@ def _discover_channels(
     # every IRC endpoint is then registered against the same list, which is
     # what lets a multi-leg route be recognized as reaching the real product.
     species: list = []
-    start_cls = _register_route_class(species, start_node)
-    end_cls = _register_route_class(species, end_node)
+    register = _register_route_class
+    if conformer_changes:
+        from mepd import conformer_changes as cc
+
+        def register(known, node):
+            return cc.register(known, node, rmsd_cutoff)
+    start_cls = register(species, start_node)
+    end_cls = register(species, end_node)
     degenerate_pair = start_cls == end_cls
-    if degenerate_pair:
+    exchanged: set = set()      # --conformer-changes: labels of TSs whose IRC ends are one conformer, atoms exchanged
+    if degenerate_pair and conformer_changes:
+        _log("--start and --end are one conformer: every IRC-verified step between two conformers is a result.")
+    elif degenerate_pair:
         _warn(
             "WARNING: --start and --end have identical connectivity; no "
             "channel can be defined for this pair, so every discovered step "
@@ -885,9 +903,11 @@ def _discover_channels(
             continue
 
         irc_first, irc_last = result.irc_chain[0], result.irc_chain[-1]
-        i = _register_route_class(species, irc_first)
-        j = _register_route_class(species, irc_last)
-        if i == j:
+        i = register(species, irc_first)
+        j = register(species, irc_last)
+        if i == j and conformer_changes and cc.permuted(irc_first, irc_last, rmsd_cutoff):
+            exchanged.add(label)       # one conformer, equivalent atoms exchanged: a degenerate step, kept
+        elif i == j:
             # IRC collapsed to the same minimum on both sides -- not a
             # genuine two-minima step.
             n_failed += 1
@@ -903,6 +923,8 @@ def _discover_channels(
         for key, cands in edge_candidates.items()
     }
     species_labels = [_species_label(node) for node in species]
+    if conformer_changes:
+        species_labels = cc.labels(species, species_labels[start_cls])
     # A step that reaches a stereo variant of --start/--end (same bonds,
     # different stereochemistry) is not what was queried: say so, rather
     # than leave it to be read as an off-target exit or a missing channel.
@@ -911,6 +933,8 @@ def _discover_channels(
         for k in key:
             if k in (start_cls, end_cls):
                 continue
+            if conformer_changes and any(cc.same_molecule(species[k], q) for q in (start_node, end_node)):
+                continue           # another conformer of the molecule, not a stereo variant
             for q, name in ((start_node, "--start"), (end_node, "--end")):
                 if _is_connectivity_identical(species[k], q, verbose=False, collect_comparison=False,
                                               disregard_stereochem=True):
@@ -922,7 +946,7 @@ def _discover_channels(
 
     graph = nx.Graph()
     graph.add_nodes_from(range(len(species)))
-    graph.add_edges_from(tuple(sorted(key)) for key in edge_steps)
+    graph.add_edges_from(tuple(sorted(key)) for key in edge_steps if len(key) == 2)
 
     # Every simple --start -> --end path; a 1-edge path is a direct channel,
     # anything longer is an alternate (multistep) channel.
@@ -948,8 +972,25 @@ def _discover_channels(
 
     direct_key = frozenset((start_cls, end_cls))
     channel_clusters = [] if degenerate_pair else edge_steps.get(direct_key, [])
+    channel_info: list = [None] * len(channel_clusters)
+    if conformer_changes:
+        def connects(key, cluster) -> str:
+            i, j = sorted(key) if len(key) == 2 else (min(key), min(key))
+            same = all(label in exchanged for _, _, label in cluster)
+            return (f"connects: {species_labels[i]} <-> {species_labels[j]}"
+                    + (" (one conformer, equivalent atoms exchanged)" if same else ""))
+
+        if degenerate_pair:
+            # --start and --end one conformer: every step found is a result, lowest TS first
+            keys = sorted(edge_steps, key=lambda k: min(_cluster_ts_energy(c) for c in edge_steps[k]))
+            on_route_edges.update(keys)
+            pairs = [(key, c) for key in keys for c in sorted(edge_steps[key], key=_cluster_ts_energy)]
+            channel_clusters = [c for _, c in pairs]
+            channel_info = [connects(key, c) for key, c in pairs]
+        else:
+            channel_info = [connects(direct_key, c) for c in channel_clusters]
     for k, cluster in enumerate(channel_clusters):
-        _write_classified_group(cluster, output / "channels", "channel", k)
+        _write_classified_group(cluster, output / "channels", "channel", k, extra_info=channel_info[k])
 
     alt_dir = output / "alternate-channels"
     for k, (path, keys) in enumerate(multistep_routes):
@@ -963,7 +1004,7 @@ def _discover_channels(
     for key in edge_steps:
         if key in on_route_edges:
             continue
-        i, j = sorted(key)
+        i, j = sorted(key) if len(key) == 2 else (min(key), min(key))
         for cluster in edge_steps[key]:
             _write_classified_group(
                 cluster, offtarget_dir, "offtarget_exit_channel", n_offtarget,
@@ -978,7 +1019,7 @@ def _discover_channels(
     if offtarget_keys and (getattr(run_inputs.path_min_inputs, "direct_only", False)
                            or not (channel_clusters or multistep_routes)):
         for key in offtarget_keys:
-            i, j = sorted(key)
+            i, j = sorted(key) if len(key) == 2 else (min(key), min(key))
             mismatch_warnings.append(
                 f"an IRC-verified step connects {species_labels[i]} <-> {species_labels[j]}, "
                 f"not the queried {species_labels[start_cls]} <-> {species_labels[end_cls]}")
@@ -1070,6 +1111,9 @@ class ChannelsOptions:
     minmax_rounds: int = 0
     minmax_patience: int = 2
     minmax_completion: str = "linear"
+    # --conformer-changes (mepd.conformer_changes): both ends one molecule (same bonds and stereochemistry): search
+    # between its conformers and tell minima apart by conformer. Off: a run is as before.
+    conformer_changes: bool = False
 
     @property
     def sampled_sides(self) -> tuple[str, ...]:
@@ -1154,6 +1198,9 @@ class ChannelsOptions:
                 raise InputsError("--search-pairs needs --atom-mapping, --pair-from both and --method conformers.")
         if self.qmmm_temperature <= 0 or self.qmmm_md_ps <= 0:
             raise InputsError("--qmmm-temperature and --qmmm-md-ps must be positive.")
+        if self.conformer_changes and (self.method != "conformers" or self.pair_from != "both"):
+            raise InputsError("--conformer-changes pairs sampled conformers: it needs --method conformers and "
+                              "--pair-from both.")
 
 
 def read_search_pairs(path) -> list[tuple[int, int, str]]:
@@ -1349,6 +1396,26 @@ def run_channels(
         if realigned_end_structure is not end_node.structure:
             end_node = StructureNode(structure=realigned_end_structure)
 
+    # --conformer-changes: only when both ends are one molecule (mepd.conformer_changes); otherwise nothing changes.
+    cc = cc_same = False
+    if options.conformer_changes:
+        from mepd import conformer_changes
+
+        cc = region is None and conformer_changes.same_molecule(start_node, end_node)
+        if not cc:
+            _log("--conformer-changes: the ends are " + ("a QM/MM system" if region is not None else
+                                                         "different molecules") + ", so it changes nothing here.")
+        else:
+            cc_same = conformer_changes.same_conformer(start_node, end_node, rmsd_cutoff)
+            # one molecule at both ends is the search here, not a pair to skip; conformers are told apart by
+            # snap-RMSD below --rmsd-cutoff (MSMEP's identical-ends check and FSM-TS's verdict read these)
+            run_inputs.path_min_inputs.skip_identical_graphs = False
+            run_inputs.path_min_inputs.conformer_changes = True
+            run_inputs.path_min_inputs.conformer_rmsd_cutoff = float(rmsd_cutoff)
+            _log("--conformer-changes: both ends are one molecule; searching between its conformers"
+                 + (" (both ends are one conformer: one pool, every step between two conformers found)."
+                    if cc_same else "."))
+
     conformer_inputs = ConformerInputs(
         backend=backend,
         n_conformers=n_conformers or None,
@@ -1373,6 +1440,8 @@ def run_channels(
     search_budget = float(search_budget) if isinstance(search_budget, (int, float)) else 0.0
     search_deadline = time.time() + search_budget if search_budget > 0 else None
     stats: dict = {"backend": backend, "workers": workers, "conformers": {}}
+    if cc:
+        stats["conformer_changes"] = {"same_conformer_ends": cc_same}
     output.mkdir(parents=True, exist_ok=True)
 
     def _write_stats() -> None:
@@ -1428,7 +1497,14 @@ def run_channels(
         _log(f"  {len(start_confs)} reactant and {len(end_confs)} product conformer(s).")
     else:
         _log(f"Sampling conformers ({conformer_inputs.backend})...")
-        if not reused:
+        if not reused and cc_same:
+            # --conformer-changes, both ends one conformer: one pool, the start's, for both sides
+            from mepd.conformers import generate_conformers
+
+            start_confs = generate_conformers(start_node, conformer_inputs,
+                                              stats["conformers"].setdefault("start", {}))
+            end_confs = list(start_confs)
+        elif not reused:
             start_confs, end_confs = generate_seed_pairs(
                 method, start_node, end_node, conformer_inputs=conformer_inputs,
                 stats=stats["conformers"],
@@ -1449,6 +1525,10 @@ def run_channels(
 
     pools = {"start": start_confs, "end": end_confs}
     for label in ("start", "end"):
+        if cc_same and label == "end" and "end" not in reused and "start" not in reused:
+            pools["end"] = list(pools["start"])        # --conformer-changes: the start's pool, minimized once
+            stats["conformers"]["end"] = {**stats["conformers"].get("start", {}), "same_pool_as_start": True}
+            continue
         side = stats["conformers"].setdefault(label, {})
         if minimize_ends and label not in reused and label not in preminimized and label in sampled_sides:
             side_name = "reactant" if label == "start" else "product"
@@ -1674,6 +1754,12 @@ def run_channels(
     ] if pair_from == "both" else [(i, n_start + i) for i in (built_chosen if built_chosen is not None
                                                                else range(n_start))]
     stats["n_pairs_possible"] = len(candidates)
+    if cc and options.search_pairs is None:
+        candidates, dropped = conformer_changes.pairs_to_search(structures, candidates, rmsd_cutoff)
+        stats["conformer_changes"].update(dropped, n_pairs=len(candidates))
+        _log(f"--conformer-changes: {len(candidates)} pair(s) of different conformers "
+             f"({dropped['n_same_conformer']} of one conformer and {dropped['n_repeats']} repeats or mirror "
+             "images of another pair left out).")
 
     chosen_keys = None
     if options.search_pairs is not None:
@@ -1865,6 +1951,7 @@ def run_channels(
     # What is left (pairs searched before this run, a follow-up that failed): as wide.
     mismatch_warnings = _discover_channels(
         output, start_node, end_node, run_inputs, q, m, workers=analysis_width,
+        **({"conformer_changes": True, "rmsd_cutoff": rmsd_cutoff} if cc else {}),
     )
     if mismatch_warnings:
         stats["endpoint_mismatch_warnings"] = mismatch_warnings
