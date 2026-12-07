@@ -247,3 +247,34 @@ def test_an_input_without_energy_takes_its_conformers_energy_for_its_label(butan
     assert cc.register(known, butane["anti"], 0.1) == 0 and known[0] is butane["anti"]
     cc.register(known, butane["g+"], 0.1)
     assert cc.labels(known, "CCCC") == ["CCCC conformer 1 (0.0 kcal/mol)", "CCCC conformer 2 (+0.6 kcal/mol)"]
+
+
+def test_the_demo_takes_conformer_changes_too(tmp_path, monkeypatch):
+    """mepd.afh.org runs the demo: the switch's one-structure-twice jobs pass its checks, under its caps."""
+    from fastapi.testclient import TestClient
+
+    from mepd.web.app import create_app
+    from mepd.web.demo import DemoPolicy
+
+    monkeypatch.setenv("MEPD_WEB_STATE_DIR", str(tmp_path / "state"))
+    root = tmp_path / "demo"
+    (root / "profiles").mkdir(parents=True)
+    (root / "profiles" / "default.toml").write_text('engine_name = "gxtb"\n')
+    app = create_app(root, demo=DemoPolicy(limit_compute=True), demo_password="pw", max_concurrent=0)
+    with TestClient(app, follow_redirects=False) as c:
+        r = c.post("/login", data={"password": "pw"})
+        c.cookies.set("mepd_visitor", r.cookies.get("mepd_visitor"))
+        added = c.post("/api/structures", json={"text": "CCCC>>CCCC", "multiplicity": 1, "optimize": False}).json()
+        sid = added[0]["id"]
+        # as the page sends them: the served form's values (workers at the demo's cap of 2)
+        for params in ({"conformer_changes": True, "conformers_only": True, "pools_only": True, "workers": 2},
+                       {"conformer_changes": True, "search": "all", "pair_from": "both", "atom_mapping": True,
+                        "workers": 2}):
+            r = c.post("/api/jobs", json={"op": "channels", "structures": [sid, sid], "profile": "default",
+                                          "params": params})
+            assert r.status_code == 200, r.text
+            argv = r.json()[0]["argv"]
+            assert "--conformer-changes" in argv and argv[argv.index("--workers") + 1] == "2"
+        r = c.post("/api/jobs", json={"op": "channels", "structures": [sid, sid], "profile": "default",
+                                      "params": {"conformer_changes": True, "workers": 8}})
+        assert r.status_code == 400 and "demo limit of 2" in r.json()["detail"]

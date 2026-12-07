@@ -592,8 +592,11 @@ function ResultPanel({ job }) {
               : html`<button class="btn small" onClick=${() => downloadText(`${safeName(entry.label)}.xyz`, entryToXyz(entry))}>download</button>`}
               <span class="divider"></span>
               ${multi ? html`
-                <button class="btn small primary" onClick=${() => importEntry('endpoints', { connect: true })}
-                  title="Add both ends to Explore and connect them with an edge carrying this result">Add ends + edge to Explore</button>
+                ${result.conformer_changes
+                  ? html`<button class="btn small primary" onClick=${() => importEntry('endpoints', { connect: true })}
+                      title="Both ends to Explore as conformers of the molecule (no edge: both ends are one molecule)">Add ends to Explore</button>`
+                  : html`<button class="btn small primary" onClick=${() => importEntry('endpoints', { connect: true })}
+                      title="Add both ends to Explore and connect them with an edge carrying this result">Add ends + edge to Explore</button>`}
                 ${entry.ts_index != null && html`<button class="btn small" onClick=${() => importEntry('ts')}>Add TS to Explore</button>`}
                 <button class="btn small ghost" onClick=${() => importEntry('one', { frame })}>Add this frame to Explore</button>`
               : inGraph.has(entry.id)
