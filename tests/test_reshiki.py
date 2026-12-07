@@ -282,3 +282,24 @@ def test_the_image_build_script_fetches_checks_and_unpacks(data, monkeypatch):
     with pytest.raises(reshiki.AssetError):
         reshiki.main(["--fetch", str(data / "opt" / "other")])
     assert not (data / "opt" / "other").exists()
+
+
+def test_draw_has_its_own_address(data, monkeypatch):
+    """/draw (like /channels) opens the app on the Draw tool, and the page and rail know it."""
+    from pathlib import Path as P
+
+    import mepd.web
+
+    monkeypatch.setenv("MEPD_WEB_STATE_DIR", str(data / "state"))
+    with TestClient(_app(data), follow_redirects=False) as c:
+        r = c.get("/draw")
+        assert r.status_code == 307 and r.headers["location"] == "/#/draw"
+    js = P(mepd.web.__file__).resolve().parent / "static" / "js"
+    rail = (js / "components" / "Rail.js").read_text()
+    assert rail.index("key: 'draw'") < rail.index("key: 'channels'") and "tag: 'ReShiki'" in rail
+    assert "case 'draw': path = '/draw'" in (js / "store.js").read_text()
+    page = (js / "components" / "DrawTool.js").read_text()
+    for credit in ("Ameyanagi and contributors", "https://reshiki.com", "https://github.com/Ameyanagi/ReShiki",
+                   "dist/licenses/LICENSE", "MIT OR Apache-2.0", "embedded unchanged"):
+        assert credit in page, credit
+    assert "ReShikiDraw" not in (js / "components" / "ChannelsSetup.js").read_text()     # one place to draw
