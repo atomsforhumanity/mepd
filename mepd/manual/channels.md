@@ -30,6 +30,23 @@ they match.
 TS have the same multiplicity. By default it is the reactants' own (O₂ written
 `O=O` counts as a triplet); **Lowest** or a number are under More.
 
+## Conformer changes
+
+With the same molecule on both sides there is no reaction to find, and the
+page stops there. Turn on **Conformer changes** to search between that
+molecule's conformers instead. Both ends share one pool, each pair of different
+conformers is searched once (a pair's mirror image counts as the pair), and
+every TS whose IRC joins two different conformers is a result. A step that only
+exchanges equivalent atoms, such as a methyl turning by 120°, is kept and
+marked. Conformers are told apart as the pools tell them apart (snap-RMSD below
+the dedup RMSD; mirror images are different conformers), and barriers are
+measured from the lowest conformer found.
+
+A SMILES or a drawing has no conformation, so the search covers the sampled
+conformers, not a pose you drew. Two .xyz files of one molecule search from
+the first conformer to the second, with direct, multi-step and off-target
+steps as for a reaction. On the command line: `mepd channels --conformer-changes`.
+
 ## Conformers
 
 **Find conformers** samples each end's conformers (RDKit by default, or CREST,
