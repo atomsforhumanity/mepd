@@ -1865,6 +1865,44 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
 
         return further_reading()
 
+    # ----------------------------------------------------- ReShiki (drawing)
+    # ReShiki (reshiki.com, by Ameyanagi and contributors, MIT OR Apache-2.0) is the editor behind Draw. Its
+    # published package is served unchanged from this origin (its frame and workers must share the page's), only
+    # its src/ and dist/ (dist/licenses included); the version is in the address, so files never change there.
+    from mepd import reshiki as _reshiki
+
+    @app.get("/api/reshiki")
+    def reshiki_status():
+        """Whether ReShiki's editor is here, being fetched, or can be (never in the demo)."""
+        return _reshiki.status(fetch_allowed=demo is None)
+
+    @app.post("/api/reshiki/fetch")
+    def reshiki_fetch():
+        """Fetch the pinned package once, in the background (not in the demo: a visitor never makes the server
+        download anything)."""
+        deny_in_demo("Fetching programs")
+        if _reshiki.find() is not None:
+            return _reshiki.status()
+        if not _reshiki.download_allowed():
+            raise HTTPException(409, "ReShiki is not installed here, and this server does not download it")
+        _reshiki.start_fetch()
+        return _reshiki.status()
+
+    @app.get(f"/vendor/reshiki/{_reshiki.VERSION}/{{rel:path}}")
+    def reshiki_file(rel: str, request: Request):
+        root = _reshiki.find()
+        fp = _reshiki.resolve(root, rel) if root is not None else None
+        if fp is None:
+            raise HTTPException(404, "not found")
+        headers = {"Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"}
+        media = _reshiki.media_type(rel)
+        if rel in _reshiki.GZIPPED:
+            headers["Vary"] = "Accept-Encoding"
+            gz = fp.with_name(fp.name + ".gz")
+            if gz.is_file() and "gzip" in request.headers.get("accept-encoding", ""):
+                return FileResponse(gz, media_type=media, headers={**headers, "Content-Encoding": "gzip"})
+        return FileResponse(fp, media_type=media, headers=headers)
+
     # --------------------------------------------------------- profiles
     @app.get("/api/profiles/{name}", response_class=PlainTextResponse)
     def get_profile(name: str):
