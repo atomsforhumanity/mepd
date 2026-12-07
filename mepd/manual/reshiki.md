@@ -25,9 +25,15 @@ Questions about the editor itself belong on
 
 1. On the first step (**What reacts?**), click **Draw**. The current
    reaction opens in the editor, so you can start from it or clear it.
-2. Draw the reactants, an arrow, then the products. One arrow makes one
-   reaction. ReShiki's arrow tool is in the tool palette on the left.
-3. Click **Use drawing**. The reaction box now holds the drawn reaction as
+2. Draw the reactants, an arrow, then the products. ReShiki's arrow tool
+   is in the tool palette on the left.
+3. Tell ReShiki which molecules the arrow joins. A drawn arrow is only a
+   picture until it has reaction roles. Select the arrow, choose
+   **Reaction roles…** in the panel on the right, then select each
+   reactant on the canvas and press **Assign selected molecules** under
+   **Reactants**, and the same for the products. A reaction that came from
+   the box already has its roles.
+4. Click **Use drawing**. The reaction box now holds the drawn reaction as
    reaction SMILES, and the page checks it as it checks a typed one (same
    atoms on both sides, same charge, a possible spin).
 

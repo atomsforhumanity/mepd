@@ -4148,6 +4148,7 @@
   ],
   "default": "Shown on windows of at least 1040 × 680 pixels, where the editor is installed or may be downloaded (never by the public demo).",
   "caveats": [
+   "A drawn arrow needs its reaction roles (select it, then Reaction roles in ReShiki's panel) before Use drawing can take it.",
    "Exactly one reaction: a drawing with no arrow or with several steps is not taken.",
    "Escape closes the panel only while the focus is in mepd's bar; inside the canvas it belongs to ReShiki."
   ],

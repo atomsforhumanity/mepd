@@ -38,6 +38,7 @@ function useFits() {
 // Drawn atom maps out ([CH2:1] -> [CH2]): mepd maps atoms itself. ReShiki writes mapped atoms with their hydrogens,
 // so the bracket stays exact without its number.
 export const withoutMaps = (rsmi) => String(rsmi || '').replace(/(\[[^\]:]*):\d+\]/g, '$1]');
+const ROLES = 'Select the arrow, then use Reaction roles to give it reactants and products.';
 const formatOf = (text) => ((String(text).match(/>/g) || []).length === 2 ? 'rsmi' : 'smiles');
 
 // `value`: the input now (preloaded into the drawing); `onUse(rsmi)`: the drawn reaction, without atom maps.
@@ -113,10 +114,13 @@ function DrawPanel({ value, onClose, onUse }) {
     try {
       const rsk = await e.save('rsk');
       const doc = typeof rsk === 'string' ? JSON.parse(rsk) : rsk;
-      if ((doc?.reactions || []).length !== 1) { setMsg('Draw a single reaction (reactants → products).'); return; }
+      // A drawn arrow is only a picture until ReShiki's Reaction roles give it reactants and products.
+      const n = (doc?.reactions || []).length, arrows = (doc?.arrows || []).length;
+      if (n === 0 && arrows > 0) { setMsg(ROLES); return; }
+      if (n !== 1) { setMsg('Draw a single reaction (reactants → products).'); return; }
       onUse(withoutMaps(await e.save('rsmi')));
     } catch (err) {
-      setMsg(`Could not read the drawing: ${err?.message || err}`);
+      setMsg(/assign/i.test(String(err?.message)) ? ROLES : `Could not read the drawing: ${err?.message || err}`);
     } finally { setBusy(false); }
   };
   return html`<dialog ref=${dlg} class="rsk-dialog" aria-labelledby="rsk-title" aria-describedby="rsk-credit"
