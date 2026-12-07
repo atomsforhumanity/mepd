@@ -19,8 +19,8 @@ Never fetched while MEPD_NO_DOWNLOAD is set, nor ever by the public demo
 (mepd.web.app). `mepd reshiki setup` fetches it ahead of time.
 
 This module uses only the standard library, so the image's build stage runs
-it as a script: `python -I reshiki.py ARCHIVE DEST` verifies, unpacks and
-pre-compresses a downloaded tarball into DEST.
+it as a script (`python -I reshiki.py --fetch DEST`): the same pin, checks
+and unpacking as mepd itself.
 """
 
 from __future__ import annotations
@@ -298,12 +298,27 @@ def resolve(root: Path, rel: str) -> Optional[Path]:
 
 
 def main(argv: Optional[list] = None) -> int:
-    """python -I reshiki.py ARCHIVE DEST: verify the tarball, unpack it into DEST, compress the .wasm."""
+    """python -I reshiki.py ARCHIVE DEST    verify the tarball, unpack it into DEST, compress the .wasm
+    python -I reshiki.py --fetch DEST      the same from the pinned URL (the Docker image's build)"""
     args = sys.argv[1:] if argv is None else argv
     if len(args) != 2:
         print(main.__doc__, file=sys.stderr)
         return 2
-    dest = build(Path(args[0]), Path(args[1]))
+    if args[0] == "--fetch":
+        import urllib.request
+
+        dest = Path(args[1])
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=dest.parent) as tmp:
+            fp = Path(tmp) / f"reshiki-{VERSION}.tgz"
+            with urllib.request.urlopen(URL, timeout=600) as r, fp.open("wb") as fh:
+                while chunk := r.read(1 << 20):
+                    if fh.tell() + len(chunk) > DOWNLOAD_BYTES:
+                        raise AssetError(f"{URL} is larger than the pinned {DOWNLOAD_BYTES} bytes")
+                    fh.write(chunk)
+            build(fp, dest)
+    else:
+        dest = build(Path(args[0]), Path(args[1]))
     print(f"ReShiki {VERSION} ({LICENSE}, {AUTHORS}) in {dest}")
     return 0
 

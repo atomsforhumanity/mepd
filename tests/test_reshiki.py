@@ -267,3 +267,18 @@ def test_files_are_behind_the_login(installed, data):
         assert c.get(f"/vendor/reshiki/{reshiki.VERSION}/src/embed.js").status_code == 401
         assert c.get("/api/reshiki").status_code == 401
         assert c.post("/api/reshiki/fetch").status_code == 401
+
+
+def test_the_image_build_script_fetches_checks_and_unpacks(data, monkeypatch):
+    """Dockerfile stage reshiki: `python -I mepd/reshiki.py --fetch DEST`, the same pin and checks."""
+    import urllib.request
+
+    archive = _tarball()
+    _pin(monkeypatch, archive)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout=None: io.BytesIO(archive))
+    dest = data / "opt" / "reshiki" / reshiki.VERSION
+    assert reshiki.main(["--fetch", str(dest)]) == 0 and reshiki.complete(dest)
+    _pin(monkeypatch, b"another")
+    with pytest.raises(reshiki.AssetError):
+        reshiki.main(["--fetch", str(data / "opt" / "other")])
+    assert not (data / "opt" / "other").exists()
