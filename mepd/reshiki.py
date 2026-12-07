@@ -243,8 +243,9 @@ _fetch_lock = threading.Lock()
 
 
 def status(fetch_allowed: bool = True) -> dict:
+    running = _fetch["running"]          # read first: a fetch that ends meanwhile then shows as available
     root = find()
-    return {"version": VERSION, "available": root is not None, "fetching": _fetch["running"],
+    return {"version": VERSION, "available": root is not None, "fetching": running and root is None,
             "fetchable": root is None and fetch_allowed and download_allowed(), "error": _fetch["error"],
             "download_bytes": DOWNLOAD_BYTES, "license": LICENSE, "authors": AUTHORS,
             "homepage": HOMEPAGE, "repository": REPOSITORY}
