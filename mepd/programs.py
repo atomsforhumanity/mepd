@@ -106,6 +106,22 @@ def xtb_executable(download: bool = True) -> Optional[str]:
     return os.getenv("XTB_EXECUTABLE") or shutil.which("xtb") or gxtb_executable(download)
 
 
+def download(url: str, dest: Path, *, timeout: float = 600, max_bytes: Optional[int] = None,
+             digest=None) -> Path:
+    """`url` saved to `dest` (one request). `max_bytes`: refuse a larger body rather than fill the disk.
+    `digest`: a hashlib object fed every byte on the way, so a caller can check it before using the file."""
+    got = 0
+    with urllib.request.urlopen(url, timeout=timeout) as r, Path(dest).open("wb") as fh:
+        while chunk := r.read(1 << 20):
+            got += len(chunk)
+            if max_bytes is not None and got > max_bytes:
+                raise RuntimeError(f"{url} is larger than the expected {max_bytes} bytes")
+            if digest is not None:
+                digest.update(chunk)
+            fh.write(chunk)
+    return Path(dest)
+
+
 def install_gxtb() -> Path:
     """Download, verify and unpack the g-xTB release for this platform into
     data_dir(); returns its executable. Safe to call from several processes
@@ -124,9 +140,7 @@ def install_gxtb() -> Path:
     try:
         home.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=home.parent) as tmp:
-            archive = Path(tmp) / asset
-            with urllib.request.urlopen(f"{_GXTB_RELEASE}/{asset}", timeout=600) as r, archive.open("wb") as fh:
-                shutil.copyfileobj(r, fh)
+            archive = download(f"{_GXTB_RELEASE}/{asset}", Path(tmp) / asset)
             with urllib.request.urlopen(f"{_GXTB_RELEASE}/{asset}.sha256", timeout=60) as r:
                 want = r.read().decode().split()[0].lower()
             got = hashlib.sha256(archive.read_bytes()).hexdigest()

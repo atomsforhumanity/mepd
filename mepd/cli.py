@@ -1974,6 +1974,10 @@ from mepd.cli_retro import retro_app  # noqa: E402
 
 app.add_typer(retro_app, name="retro")
 
+from mepd.cli_reshiki import reshiki_app  # noqa: E402
+
+app.add_typer(reshiki_app, name="reshiki")
+
 from mepd.cli_qmmm import qmmm_app  # noqa: E402
 
 app.add_typer(qmmm_app, name="qmmm")
