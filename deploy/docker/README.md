@@ -29,6 +29,7 @@ run on the CPU. The same image serves both.
 | AIMNet2 (rxn, general, nse, 2025), ANI-2x, ReactionT5v2 weights | their registries, Hugging Face | `/home/mepd/.cache`, `.local/share` | default caches |
 | FAIR-Chem UMA `uma-s-1p2p1` (gated) | Hugging Face, with a token at build time | `/home/mepd/.cache/fairchem` | fairchem's cache |
 | A C compiler | Ubuntu | `/usr/bin/cc` | Triton compiles a helper for UMA on the GPU |
+| ReShiki 0.17.1, the drawing editor behind the web app's Draw, by Ameyanagi and ReShiki contributors ([reshiki.com](https://reshiki.com), [GitHub](https://github.com/Ameyanagi/ReShiki), MIT OR Apache-2.0), unchanged, with its licence texts and NOTICE | npm `@ameyanagi/reshiki`, SHA-512 checked (`mepd/reshiki.py --fetch`) | `/opt/reshiki/0.17.1` | `MEPD_RESHIKI_DIR` |
 
 The build finishes with `mepd-entrypoint check`, which fails the build if any
 of these is missing or does not run. Run it any time with
