@@ -721,6 +721,11 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
         msgs = [f"{'.'.join(str(p) for p in e['loc']) or 'params'}: {e['msg']}" for e in exc.errors()]
         return JSONResponse({"detail": "; ".join(msgs)}, status_code=400)
 
+    # /llms.txt for AI agents, public in every mode (added after the login, so it runs before it).
+    # With MCP (feature/mcp-server): llms.install(app, mcp=mcp and demo is None).
+    from mepd.web import llms
+    llms.install(app)
+
     def publish_ws() -> None:
         bus.publish("workspace", W().snapshot(), key=str(W().root))
 

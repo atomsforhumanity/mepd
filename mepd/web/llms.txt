@@ -1,0 +1,208 @@
+# mepd
+
+> mepd (Minimum Energy Path Discovery) finds reaction paths and transition states (TSs). It takes two minima, as xyz files or one reaction SMILES, and finds the elementary steps between them: each step's TS (exactly one imaginary frequency) and the intrinsic reaction coordinate (IRC) that shows which minima the TS connects. It also samples alternative TS channels over conformers and atom mappings, grows reaction networks from one molecule, runs a nanoreactor, and works in implicit solvent, explicit-solvent or protein QM/MM. It runs as a command line (`mepd`), a Python API (`import mepd`) and a browser app (`mepd web`). The default level of theory is g-xTB. MIT license. Code: https://github.com/atomsforhumanity/mepd
+
+Units: files are Angstrom. Inside the Python API, coordinates are Bohr and energies Hartree. A function that returns another unit names it (`barrier_kcal`). Every command has `--help` with its defaults, and `mepd init -o profile.toml` writes every profile default.
+
+## Which command to use
+
+- `mepd ts --guess ts_guess.xyz --irc`: you have a TS guess. Optimizes the TS (fmax 0.001 eV/Å; it requires exactly one imaginary mode below -10 cm⁻¹) and follows its IRC. `--guess` also takes a whole earlier result: a run's `tree/` folder, a channels folder or a `network.json`.
+- `mepd run --reaction "A>>B" --recursive --use-tsopt --irc`: you have two minima and want the path between them. Recursive splitting (MSMEP) splits the path at every intermediate until each piece is one elementary step, then optimizes each step's TS and runs its IRC.
+- `mepd channels --reaction "A>>B"`: you want every distinct way from A to B, and the lowest. Samples conformers of both ends, pairs them per atom mapping (mechanism), searches each pair, then TS + IRC per step. It sorts what it finds into direct channels, multistep routes and off-target exits. Use this when the barrier matters, because one path search from one conformer pair can miss the lowest channel.
+- `mepd discovery expand SMILES_or_xyz`: you have one molecule and ask what it can turn into. Proposes products by breaking and forming bonds, optimizes them, and repeats; `--connect` searches a path for every proposed reaction.
+- `mepd discovery nanoreactor`: reactions in a box of many molecules, from hot piston MD; each reaction is cut out as the small set of molecules it needs.
+- `mepd network-splits`: connect every pair of a set of minima into one network.
+- `mepd optimize`, `mepd conformers`, `mepd solvent`, `mepd qmmm ...`, `mepd retro`: minimize (`-H` checks the Hessian), conformer ensembles, solvent effects on a profile, QM/MM systems, retrosynthesis.
+- `mepd visualize OUTPUT --no-open`: a self-contained HTML viewer for any output folder or xyz path.
+- `mepd web`: the same operations in a browser, over a workspace of structures and reactions.
+
+## Install
+
+mepd is not on PyPI. Install it from the repository with [uv](https://docs.astral.sh/uv/), which uses the repository's lockfile:
+
+```bash
+git clone https://github.com/atomsforhumanity/mepd.git
+cd mepd
+uv sync                    # everything, including the web app, g-xTB (axtb) and the ML potentials
+source .venv/bin/activate  # or prefix each command with `uv run`
+mepd --help
+```
+
+- Python 3.10 to 3.14. Tested on Linux. On macOS with Apple Silicon, `uv sync` builds `vina` from source, and the README says how.
+- g-xTB runs in process through axtb (a Rust reimplementation of g-xTB 2.0.1). No QM program needs installing for the quickstarts below.
+- Optional programs, used when they are on PATH: `xtb` (GFN2-xTB solvation, nanoreactor MD), `crest` (`--backend crest`), molecularGSM's `gsm` (the default FSM-TS fallback; without it the fallback is NEB), ORCA, Psi4, TeraChem.
+- A plain `pip install "git+https://github.com/atomsforhumanity/mepd.git"` does not pin the qc* and axtb versions, and can install releases that are newer than the code supports. Use `uv sync`.
+
+## Quickstarts
+
+Each one runs as written from an empty folder with the environment above active. The times are for the Claisen rearrangement of allyl vinyl ether (14 atoms) on a 24-core workstation at g-xTB.
+
+```bash
+# Path between two structures, with each step's TS and IRC (about 1 min)
+mepd run --reaction "C=CCOC=C>>O=CCCC=C" --recursive --use-tsopt --irc -o claisen_path
+
+# Channel search: conformers x mechanisms, TS + IRC each, sorted (about 30 s)
+mepd channels --reaction "C=CCOC=C>>O=CCCC=C" --n-conformers 3 -o claisen_channels
+
+# TS + IRC from a guess (seconds): here the TS of the first channel found above
+mepd ts --guess claisen_channels/channels/channel_0/ts.xyz --irc -o claisen_ts
+
+# Network expansion: one round of bond-rule products of the seed (seconds)
+mepd discovery expand "C=CCOC=C" -o claisen_expand
+# add --connect for a path search per proposed reaction, or --rounds 2 for products of products
+
+# Look at any result in a browser
+mepd visualize claisen_channels --no-open -o claisen_channels.html
+```
+
+`--start A.xyz --end B.xyz` replaces `--reaction` when you have geometries. Both ends must hold the same atoms. SLAPMapper checks the atom mapping. Endpoints given as SMILES are embedded and then minimized.
+
+Python API (about 30 s):
+
+```python
+import mepd
+
+eng = mepd.engine("gxtb")                                   # g-xTB, the default level
+start = mepd.minimize(mepd.from_smiles("C=CCOC=C"), eng)    # allyl vinyl ether
+end = mepd.minimize(mepd.from_smiles("O=CCCC=C"), eng)      # pent-4-enal
+result = mepd.channels(start, end, output="claisen_py", engine=eng, n_conformers=3)
+best = result.lowest()                                      # route with the lowest highest TS
+print(best.kind, f"{mepd.barrier_kcal(best.ts, result.start_conformers):.1f} kcal/mol")
+
+ts = mepd.find_ts(best.ts, eng)                             # re-check: one imaginary mode
+irc = mepd.irc(ts, eng)
+print("connects:", bool(mepd.connects(irc, start, end)))
+mepd.write_xyz("claisen_ts.xyz", [ts])
+```
+
+It prints `direct 32.8 kcal/mol` (the chair TS) and `connects: True`.
+
+- Public API: `load`, `read_frames`, `from_smiles`, `write_xyz`, `engine`, `engine_from_profile`, `set_threads`, `energies`, `optimize`, `minimize`, `frequencies`, `find_ts`, `irc`, `interpolate`, `barrier_kcal`, `channels`, `read_channels`, `same_molecule`, `compare_structures`, `connects`.
+- Errors are raised, never returned as `None`: `ConvergenceError`, `WrongStationaryPointError`, `UnsupportedOperation`, `ChannelSearchError`.
+- `mepd.channels(...)` takes every `mepd channels` option with underscores (`n_conformers`, `pairs_per_mechanism`, `search_budget`, ...). `mepd.read_channels(folder)` reads an earlier run.
+- `mepd.set_threads(1)` before the first calculation when you run many in parallel.
+
+Web app:
+
+```bash
+mepd web my_workspace      # serves the app on this machine, port 8765, and opens it
+mepd web my_workspace --port 9000 --no-open --max-jobs 4
+```
+
+- The workspace is a folder of plain files: structures, reactions, profiles and one folder per job.
+- Add molecules as SMILES, reaction SMILES or xyz. Select one structure, two structures or an edge, and the right-hand panel offers what fits (TS, reaction channels, network expansion...).
+- *Show command* prints the `mepd` command a job runs.
+- `--host 0.0.0.0` or `--auth` requires a login token.
+- A public demo with a visitor login runs at https://mepd.afh.org. It has size and time limits and no file access.
+
+<!-- mcp:start -->
+## Connect an AI agent (MCP)
+
+This server runs an MCP server (Streamable HTTP, stateless) at:
+
+    {base_url}mcp
+
+- Auth: send `Authorization: Bearer <TOKEN>`, the login token `mepd web --auth --mcp` prints at start. A browser login cookie is not accepted at `/mcp`.
+- The agent works in the workspace session the page has open, with the same checks as the page.
+- The public demo (`mepd web --demo`) does not offer MCP: `/mcp` answers 401 there. Run your own `mepd web --auth --mcp` (in a checkout: `uv sync --extra mcp`).
+- Claude Code: `claude mcp add --transport http mepd {base_url}mcp --header "Authorization: Bearer <TOKEN>"`, then `claude mcp list`.
+- Codex: in `~/.codex/config.toml`, `[mcp_servers.mepd]` with `url = "{base_url}mcp"` and `bearer_token_env_var = "MEPD_TOKEN"`.
+
+Tools:
+
+- `workspace`: structures, reactions, profiles, the level of theory, recent jobs.
+- `add_structure`: add SMILES, a reaction SMILES (both ends and their edge) or xyz text. By default each is minimized at the workspace level.
+- `list_profiles`, `validate_profile`: read profiles, check a profile's TOML, and save it with `save_as`.
+- `settings_reference`: the calculations you can start; with `op`, that calculation's settings and defaults.
+- `submit_job`: start a calculation (`op`, `structures` or `edges`, `params`, `profile`); `dry_run` returns the mepd command only.
+- `job_status`, `cancel_job`, `job_results`: follow, stop and read jobs (barriers, TSs, warnings).
+- `get_xyz`: one geometry (a structure, a result frame, or the TS behind a barrier).
+- `manual_lookup`: mepd's manual.
+
+A first session: `add_structure("C=CCOC=C>>O=CCCC=C")`, wait for both minimizations, call `settings_reference(op="ts")`, then `submit_job(op="ts", edges=[...])`, poll `job_status`, and read the barrier from `job_results`.
+
+<!-- mcp:end -->
+## Levels of theory and engines
+
+A profile (`-i profile.toml`, the same file in the CLI, the API's `engine_from_profile` and the web app's Settings) sets the level. Defaults:
+
+- `engine_name = "gxtb"`: g-xTB 2.0.1, in process through axtb when it is installed (the `uv sync` default, with analytic Hessians); otherwise the g-xTB program, downloaded on first use. Minimizations, TS searches and IRCs use qcopt.
+- `path_min_method = "FSM-TS"`: the freezing string method grows a path, its peak is optimized to a TS, and a pseudo-IRC (one Hessian, a push both ways, two minimizations) checks that the TS joins the two ends. If it doesn't, the pair is searched again with the fallback (`[path_min_inputs] fallback = "GSM"`, which becomes NEB when no `gsm` program is installed). Others: `NEB`, `FNEB`, `GSM`, `MLPGI`, `NEB-DLF`, `GEOMETRIC-NEB`.
+- `[ts_inputs]`: `fmax = 0.001` (eV/Å), `maxiter = 1000`, `imaginary_cutoff_cm = 10`, `check_frequencies = true`.
+- Channels: `--n-conformers 50` per end (RDKit ETKDG; `--backend crest` for CREST), `--pairs-per-mechanism 3`, mechanisms from SLAPMapper atom mappings, pairs ranked by `--atom-mapping-metric snap-gi-xtb`.
+
+Other levels:
+
+```toml
+# GFN2-xTB (also in process through axtb)
+engine_name = "gxtb"
+[gxtb_engine_kwds]
+add_gxtb_flag = false
+```
+
+```toml
+# A machine-learned potential; `mepd models` lists names, access and elements
+engine_name = "mlip"
+[mlip_engine_kwds]
+model = "aimnet2-rxn"      # open; uma-s-1p2p1 and other FAIR-Chem models need Hugging Face access
+```
+
+- More engines: `xtb` (GFN2/GFN1, takes point charges), `fairchem`, `ase` (any ASE calculator, `calculator = "pkg.module:Class"`), `psi4`, `orca`, `terachem`, `qccompute`.
+- Implicit solvent: `[solvation] solvent = "water"`. g-xTB has no solvent model of its own, so a GFN2-xTB ALPB correction is added.
+- QM/MM: a `[qmmm]` table, built by `mepd qmmm build|region|reaction|protein-build`. GFN-FF or AMBER environment.
+- Restraints: `[[restraints]] atoms = [i, j]`, `distance` (Å), `force_constant`.
+- Reaction channel sampling paper settings (see Cite): g-xTB through axtb 0.1.2; FSM with a climbing-image NEB fallback; geodesic interpolation; up to 5 conformers per end and 5 pairs per mechanism; a cap of 30 path searches and 130,000 energy and gradient evaluations per search; a strict qcopt IRC. These are not the CLI defaults: the paper's data deposit holds the exact profile and options.
+
+## Outputs and how to read them
+
+- `run -o out`: `mep_output.xyz` (the whole path, with `.energies` in Hartree), `tree/` (the MSMEP split tree; `tree/tree.json` says why each node split or not), `ts_leaf_<i>.xyz` and `ts_leaf_<i>_irc.xyz` per elementary step. `*_irc_failed.txt` and `*_check_failed.txt` say why an IRC failed or a TS is not the reaction's.
+- `channels -o out`: `channels/channel_<k>/` (`ts.xyz`, `irc.xyz`, `members.txt`: one folder per distinct direct channel), `alternate-channels/` (multistep routes, `step_<n>/` per leg), `offtarget-exit-channels/`, `conformers/`, `pairs/pair_<i>_<j>/`, `ts/`, `stats.json` (counts and time per stage), `network.json`. Read it in Python with `mepd.read_channels("out")`: `.lowest()`, `.direct`, `.multistep`, `.offtarget`, `.start_conformers`.
+- `ts -o out`: `ts.xyz` and `irc.xyz` for one guess, `<label>.xyz` and `<label>_irc.xyz` for many. Rerunning into the same folder skips finished guesses.
+- `discovery expand -o out`: `species.xyz` (seed first), `species/species_<k>.xyz`, `proposals.xyz`, `summary.json` (species with SMILES and ΔE relative to the seed, one record per proposed reaction); with `--connect` also `pairs/` and `network.json`.
+- Every output has `provenance.json`: the command, the mepd and package versions, the profile and the run time. The `.energies` files hold one energy per xyz frame, in Hartree.
+- Barriers: measure from the lowest reactant structure found anywhere (all conformers, IRC ends), as `mepd.barrier_kcal(ts, result.start_conformers)` does. A barrier from the conformer that a search happened to start from can look too small.
+- Energies are electronic, without zero-point or thermal corrections, unless a command says otherwise.
+
+## Limits and known failure modes
+
+- One charge and multiplicity per run, closed shell in practice: routes through open-shell intermediates (for example diradical steps) are not found.
+- One path search from one conformer pair can miss the lowest channel. Use `mepd channels`, and compare barriers on one floor.
+- The g-xTB SCF can fail to converge on some geometries. That search step then fails and the run reports it.
+- Species are told apart by bond graph and stereochemistry perceived from 3D geometry. Where bond perception is ambiguous, steps are rejected rather than guessed.
+- `discovery expand` enumerates combinatorially. `--n-break 2 --n-form 2` on about 30 atoms reaches its 500k cap, and `summary.json` reports `stats.clipped` when that happens. A proposed product is not a mechanism until `--connect` finds a TS and IRC for it.
+- The nanoreactor's hot MD (2000 to 3000 K) produces radical chemistry and large merged events. A catalyst that binds and leaves unchanged is split off as a collision partner.
+- The kinetics (web app) use electronic energies and mass action. Read ratios and controlling steps, not absolute rates.
+- ML potentials marked closed-shell or neutral-only ignore charge and spin. On a GPU, pairs run one at a time.
+- Path searches print step-by-step progress to stdout. Use `--search-budget` (seconds) or `--max-path-searches` to bound a channels run.
+- Open issues: https://github.com/atomsforhumanity/mepd/issues
+
+## Cite
+
+- The method: Reaction channel sampling from conformer pairs and atom mappings. The Stacks (Atoms for Humanity), 2026. https://doi.org/10.82153/jkzg-3q44
+- The code: mepd, https://github.com/atomsforhumanity/mepd (tag `v0.0.1` is the version the method pub used).
+- Results that use it:
+  - Reaction channel sampling on Claisen rearrangement: https://doi.org/10.82153/g6qq-gb10
+  - Reaction-QM transition states reoptimized at g-xTB: https://doi.org/10.82153/7a8b-k763
+  - IRC endpoint disagreements in Reaction-QM: https://doi.org/10.82153/jdq9-e061
+  - DFT check of lower routes from reaction channel sampling: https://doi.org/10.82153/ay4c-w828
+- Also cite the methods mepd runs for you, as the docs name them: g-xTB, SLAPMapper, FSM or NEB, and the generators of `discovery expand` (their references are in its `summary.json`).
+
+## Docs
+
+- [README](https://github.com/atomsforhumanity/mepd/blob/main/README.md): overview, the Python API in brief, FSM-TS.
+- [Python API](https://github.com/atomsforhumanity/mepd/blob/main/docs/python-api.md): every public function, units, errors.
+- [How mepd channels picks its searches](https://github.com/atomsforhumanity/mepd/blob/main/docs/channels_candidates.md): conformers, mirror images, mechanisms, pair selection, barriers.
+- [Web app](https://github.com/atomsforhumanity/mepd/blob/main/docs/web.md): workspace model, jobs, its HTTP API for scripts.
+- [Network expansion](https://github.com/atomsforhumanity/mepd/blob/main/docs/network-expansion.md): generators, flux steering, output.
+- [Nanoreactor](https://github.com/atomsforhumanity/mepd/blob/main/docs/nanoreactor.md): pipeline, settings, output.
+- [Machine-learned potentials](https://github.com/atomsforhumanity/mepd/blob/main/docs/mlip.md): models, gated access, MLP-GI paths.
+- [QM/MM](https://github.com/atomsforhumanity/mepd/blob/main/docs/qmmm.md): solvent shells, proteins, TeraChem inputs.
+- [Reaction conditions](https://github.com/atomsforhumanity/mepd/blob/main/docs/conditions.md): implicit solvent, force, substituents.
+- [Kinetics](https://github.com/atomsforhumanity/mepd/blob/main/docs/kinetics.md): the microkinetic model and its caveats.
+- [CHANGELOG](https://github.com/atomsforhumanity/mepd/blob/main/CHANGELOG.md): what changed, newest first.
+
+## Optional
+
+- [Retrosynthesis](https://github.com/atomsforhumanity/mepd/blob/main/docs/retrosynthesis.md): `mepd retro`.
+- [Network variants](https://github.com/atomsforhumanity/mepd/blob/main/docs/network-variants.md): recompute one reaction of an edited network.
+- [The method pub on The Stacks](https://thestacks.org/publications/method-reaction-channel-sampling): the method, with its validation and data.
