@@ -4140,25 +4140,27 @@
  },
  "other.reshiki": {
   "title": "Draw (ReShiki)",
-  "does": "Opens ReShiki, a chemical drawing editor by Ameyanagi and ReShiki contributors (reshiki.com, MIT OR Apache-2.0), to draw the reaction. Use drawing puts it in the reaction box as reaction SMILES.",
+  "does": "Draw is ReShiki, a chemical drawing editor by Ameyanagi and ReShiki contributors (reshiki.com, MIT OR Apache-2.0). Send to puts the drawing into Reaction channels, the Nanoreactor or Reaction networks.",
   "how": [
-   "mepd serves ReShiki's published npm package (@ameyanagi/reshiki 0.17.1) unchanged from its own address and loads it only when Draw is clicked. The editor runs in your browser.",
-   "The box's reaction opens in the editor. Use drawing reads the drawing's one reaction (ReShiki's rsmi export) and removes any drawn atom maps, since mepd maps atoms itself.",
+   "mepd serves ReShiki's published npm package (@ameyanagi/reshiki 0.17.1) unchanged from its own address. The editor runs in your browser, and the drawing is kept there while you use the other tools.",
+   "Reaction channels: the drawing's one reaction (ReShiki's rsmi export), without drawn atom maps, fills step 1.",
+   "Nanoreactor: every drawn molecule goes into the box; identical molecules become a count.",
+   "Reaction networks: the molecules the scheme starts from (reactants no drawn reaction makes) fill Grow one from a molecule. The drawn reactions are not given to the run; mepd finds the steps itself.",
    "The package is in the Docker image; elsewhere the server downloads it once (24 MB), checked against its SHA-512, into mepd's data folder."
   ],
-  "default": "Shown on windows of at least 1040 × 680 pixels, where the editor is installed or may be downloaded (never by the public demo).",
+  "default": "Shown when the tool area is at least 1040 × 680 pixels and the editor is installed or may be downloaded (never by the public demo).",
   "caveats": [
-   "A drawn arrow needs its reaction roles (select it, then Reaction roles in ReShiki's panel) before Use drawing can take it.",
-   "Exactly one reaction: a drawing with no arrow or with several steps is not taken.",
-   "Escape closes the panel only while the focus is in mepd's bar; inside the canvas it belongs to ReShiki."
+   "A drawn arrow needs its reaction roles (select it, then Reaction roles in ReShiki's panel) before a reaction can be sent.",
+   "Reaction channels takes exactly one reaction.",
+   "A network expansion cannot yet search drawn reactions as pairs; it grows from the starting molecules."
   ],
   "code": [
-   "mepd/web/static/js/components/ReShikiDraw.js",
+   "mepd/web/static/js/components/DrawTool.js",
    "mepd/reshiki.py",
    "mepd/web/app.py:reshiki_file"
   ],
   "cli": "mepd reshiki setup",
   "refs": "Drawing (ReShiki)",
-  "manual": "reshiki#drawing-a-reaction-for-reaction-channels"
+  "manual": "reshiki#send-to"
  }
 }

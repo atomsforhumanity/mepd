@@ -19,7 +19,8 @@ change** at the bottom of the page.
 ## Pages
 
 The site is split into tools, one per kind of question, in the rail down
-the left: **Reaction channels**, the **Nanoreactor** and **Reaction networks**
+the left: **Draw** (ReShiki's editor, to draw what goes into the others),
+**Reaction channels**, the **Nanoreactor** and **Reaction networks**
 (experimental). The **Workbench** holds everything else on one canvas.
 
 - [Explore](explore): the network map, with one arrow per step, columns by
@@ -33,7 +34,8 @@ the left: **Reaction channels**, the **Nanoreactor** and **Reaction networks**
   how many, charge, spin), run on its own or steered by hand.
 - [Network expansion](network-expansion): growing a reaction network in four
   stages -- grow, connect, steer, run -- and what each choice does.
-- [Drawing with ReShiki](reshiki): drawing a reaction in ReShiki, the
-  editor by Ameyanagi and contributors that mepd embeds, and its licence.
+- [Drawing with ReShiki](reshiki): the Draw tool, ReShiki's editor by
+  Ameyanagi and contributors, what Send to does with a drawing, and the
+  licence.
 - [Transition-state conformers](ts-conformers): sampling a TS's other
   arrangements around its reacting core, held fixed, and TS-optimizing each.

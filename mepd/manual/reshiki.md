@@ -1,8 +1,9 @@
 # Drawing with ReShiki
 
-**Draw**, by the reaction box of Reaction channels, opens ReShiki, a free
-chemical drawing editor made by Ameyanagi and ReShiki contributors. You draw
-the reaction there, and mepd takes it as the reaction SMILES for the search.
+**Draw**, the first tool in the rail, is ReShiki, a free chemical drawing
+editor made by Ameyanagi and ReShiki contributors. You draw molecules or a
+reaction scheme there, then send it to Reaction channels, the Nanoreactor
+or Reaction networks.
 
 ## What ReShiki is
 
@@ -15,43 +16,48 @@ and maintain it. mepd did not write any of it.
 - Source: [github.com/Ameyanagi/ReShiki](https://github.com/Ameyanagi/ReShiki)
 - Package: `@ameyanagi/reshiki` on npm, version 0.17.1
 
-mepd embeds their editor unchanged. The panel's top bar is mepd's (the
-credit, **Cancel** and **Use drawing**); everything under it, from the
-ReShiki logo and menus to the canvas and the status bar, is ReShiki's own.
+mepd embeds their editor unchanged. The bar at the top of the Draw page is
+mepd's (the credit and **Send to**); everything under it, from the ReShiki
+logo and menus to the canvas and the status bar, is ReShiki's own.
 Questions about the editor itself belong on
 [ReShiki's issue tracker](https://github.com/Ameyanagi/ReShiki/issues).
 
-## Drawing a reaction for Reaction channels
+## Drawing a reaction
 
-1. On the first step (**What reacts?**), click **Draw**. The current
-   reaction opens in the editor, so you can start from it or clear it.
-2. Draw the reactants, an arrow, then the products. ReShiki's arrow tool
+1. Draw the reactants, an arrow, then the products. ReShiki's arrow tool
    is in the tool palette on the left.
-3. Tell ReShiki which molecules the arrow joins. A drawn arrow is only a
+2. Tell ReShiki which molecules the arrow joins. A drawn arrow is only a
    picture until it has reaction roles. Select the arrow, choose
    **Reaction roles…** in the panel on the right, then select each
    reactant on the canvas and press **Assign selected molecules** under
-   **Reactants**, and the same for the products. A reaction that came from
-   the box already has its roles.
-4. Click **Use drawing**. The reaction box now holds the drawn reaction as
-   reaction SMILES, and the page checks it as it checks a typed one (same
-   atoms on both sides, same charge, a possible spin).
+   **Reactants**, and the same for the products.
 
 Charges, radicals, E/Z double bonds and tetrahedral stereo carry over.
 Several molecules on a side, such as a reagent and two waters, stay
 separate molecules.
 
-**Use drawing** takes exactly one reaction. A drawing with no arrow, or
-with two or more steps, asks you to draw a single reaction; a multistep
-scheme belongs to a reaction network, which will take drawings later.
+The drawing stays in the editor while you use the other tools, and in your
+browser across reloads.
 
-Atom maps drawn in ReShiki are removed. mepd maps atoms itself, comparing
-the mappings that a reaction allows, so a drawn map does not replace that
-search.
+## Send to
 
-Escape, **Cancel** or ✕ closes the editor without changing the reaction box.
-Escape works when the focus is in mepd's bar; inside the canvas ReShiki uses
-it for its own tools.
+Each destination is available only when the drawing fits it; a disabled one
+says why under its button.
+
+- **Reaction channels** takes exactly one reaction and puts it, as reaction
+  SMILES, in the first step (**What reacts?**), where it is checked as a
+  typed one is (same atoms on both sides, same charge, a possible spin).
+  Atom maps drawn in ReShiki are removed, since mepd maps atoms itself,
+  comparing the mappings a reaction allows.
+- **Nanoreactor** puts every drawn molecule in the box. Identical
+  molecules become one species with a count (two waters are `2 O`). Set
+  the spin and conditions there as usual.
+- **Reaction networks** grows a network from the molecules your scheme
+  starts from, the reactants that no drawn reaction makes. They fill
+  **Grow one from a molecule** (several become one complex), and you start
+  the run. The drawn reactions are listed on that page for you to compare
+  with what the run finds. They are not given to the run: a network
+  expansion finds its own steps and cannot yet take reactions to search.
 
 ## Where the editor comes from
 
@@ -59,19 +65,18 @@ ReShiki's editor is a 24 MB package. mepd does not ship it in its Python
 package; the server gets it once:
 
 - The Docker image already holds it (`/opt/reshiki/0.17.1`).
-- Elsewhere, the first click on **Draw** downloads the pinned package from
-  the npm registry (it says so while it does), checks it against its
-  published SHA-512 checksum, and keeps it in mepd's data folder next to
+- Elsewhere, opening **Draw** the first time downloads the pinned package
+  from the npm registry (the page says so while it does), checks it against
+  its published SHA-512 checksum, and keeps it in mepd's data folder next to
   g-xTB. `mepd reshiki setup` does the same ahead of time.
 - The public demo never downloads it while running. Without a copy there,
-  **Draw** does not appear.
+  the Draw page says the editor is not installed.
 
 mepd serves the files from its own address, and the editor fetches nothing
-from any other site. The
-browser downloads about 12 MB (compressed) the first time the editor opens
-and keeps it afterwards. Draw appears only in a window of at least
-1040 × 680 pixels, the smallest the editor is made for; it is not offered on
-phones.
+from any other site. The browser downloads about 12 MB (compressed) the
+first time the editor opens and keeps it afterwards. The editor needs a tool
+area of at least 1040 × 680 pixels, the smallest it is made for; on a
+smaller window the page says so.
 
 ReShiki keeps its own settings and recovery drafts in your browser's
 storage for mepd's site, as described in its documentation.
@@ -97,9 +102,11 @@ acknowledgement:
 
 ## Limits and possible improvements
 
-- Only Reaction channels has **Draw** so far. The Nanoreactor's species and
-  reaction networks (several steps, from ReShiki's own scheme format) are
-  next.
+- Reaction networks grows from the drawing's starting molecules only.
+  Searching each drawn reaction as a pair inside a network expansion needs
+  the expansion to accept given pairs.
 - Drawn atom maps are always removed. An option to keep them, for a
   reaction whose mapping you already know, is possible.
-- The editor is for desktop browsers; on a smaller window **Draw** is hidden.
+- When the drawing holds a reaction, the Nanoreactor gets every drawn
+  molecule, products included.
+- The editor is for desktop browsers.

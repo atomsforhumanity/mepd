@@ -53,9 +53,9 @@ _OTHER = [
     },
     {
         "feature": "Drawing (ReShiki)",
-        "where": "Reaction channels › What reacts? › Draw",
+        "where": "Draw (the tool in the rail)",
         "items": [
-            {"what": "ReShiki, the chemical drawing editor behind Draw, by Ameyanagi and ReShiki contributors "
+            {"what": "ReShiki, the chemical drawing editor of the Draw tool, by Ameyanagi and ReShiki contributors "
                      "(MIT OR Apache-2.0), embedded unchanged",
              "note": "ReShiki asks for no citation. Below is the acknowledgement it suggests for work whose "
                      "structures or schemes it drew.",
@@ -416,6 +416,7 @@ FURTHER_READING = {
 
 # Pages with no published work in references() to point at (yet): no button is shown.
 FURTHER_READING_NONE_YET = {
+    "draw": "ReShiki's editor; its credit and links are on the page and under References › Drawing (ReShiki)",
     "jobs": "the list of calculations",
     "design": "molecule builder (RDKit); its orbital panels have their own References sections",
     "analyze:landscape": "mepd's own drawing of the kinetics run",

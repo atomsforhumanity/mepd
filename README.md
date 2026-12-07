@@ -148,7 +148,7 @@ their results can be pulled back into the graph. See [docs/web.md](docs/web.md).
 
 ### Third-party: ReShiki
 
-The web app's **Draw** (Reaction channels) embeds [ReShiki](https://reshiki.com)
+The web app's **Draw** tool embeds [ReShiki](https://reshiki.com)
 ([source](https://github.com/Ameyanagi/ReShiki)), a chemical drawing editor by Ameyanagi and ReShiki
 contributors, licensed MIT OR Apache-2.0. mepd does not change it: it serves the published npm package
 `@ameyanagi/reshiki` 0.17.1 as it is, with its licence texts and NOTICE (`dist/licenses/`). The Docker
