@@ -26,6 +26,7 @@ import { Field, rememberedValues, requirementMet } from './ParamForm.js';
 import { spinName, usePreview } from './ReactorSetup.js';
 import { chainOf } from './PathsOverview.js';
 import { TsTally } from './JobView.js';
+import { DrawButton } from './ReShikiDraw.js';
 
 const EXAMPLE = 'C=CCOC=C>>C=CCCC=O';
 const HARTREE_KCAL = 627.5094740631;
@@ -1105,9 +1106,10 @@ export function ChannelsSetup() {
   if (step === 0) {
     panel = html`
       <h2>What reacts?${help('what-goes-in', 'What goes in')}</h2>
-      <label class="chg-rx"><span class="sr-only">Reaction SMILES</span>
+      <div class="chg-rx-row"><label class="chg-rx"><span class="sr-only">Reaction SMILES</span>
         <input class=${`mono ${text.trim() && !useFiles && (!parsed || mols.some((m) => info[m]?.error)) ? 'bad' : ''}`} spellcheck="false" autocomplete="off"
           placeholder=${`reactants>>products, e.g. ${EXAMPLE}`} value=${text} disabled=${useFiles} onInput=${(e) => { setText(e.target.value); setTouched(true); }} /></label>
+        ${!useFiles && html`<${DrawButton} value=${text} onUse=${(rx) => { setText(rx); setTouched(true); }} />`}</div>
       ${!useFiles && smilesReady && html`<div class="chg-scheme">
         <img src=${depictUrl(smilesOf(R), 260, 110)} alt=${names(R)} /><span aria-hidden="true">→</span><img src=${depictUrl(smilesOf(Pr), 260, 110)} alt=${names(Pr)} /></div>`}
       ${!useFiles && smilesReady && html`<p class="chg-facts">${atoms} atoms · charge ${signed(chargeR).replace('+', '')} · ${spinName(mult)}${!missing && !chargeOff && !same ? html` · <span class="chg-ok">same atoms on both sides</span>` : ''}</p>`}
