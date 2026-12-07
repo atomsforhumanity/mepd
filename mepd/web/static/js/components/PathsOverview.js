@@ -167,8 +167,8 @@ export function PathsOverview({ result, current, onPick }) {
     <div class="po-stats">
       ${nots ? html`<div title=${`The path's highest point is ≈${barrier != null ? fmtKcal(barrier) : '?'} kcal/mol, but no TS there has an IRC joining the two ends`}><span>Transition state</span><b>None found</b></div>`
         : barrier != null && html`<div><span>Lowest barrier</span><b>${fmtKcal(barrier)} kcal/mol</b></div>`}
-      <div><span>${many ? 'Channels found' : 'Paths found'}</span><b>${paths.length}</b></div>
-      <div><span>Reaction energy</span><b>${sk(best.end)} kcal/mol</b></div>
+      <div><span>${result.conformer_changes ? 'Conformer changes' : many ? 'Channels found' : 'Paths found'}</span><b>${paths.length}</b></div>
+      ${!result.conformer_changes && html`<div><span>Reaction energy</span><b>${sk(best.end)} kcal/mol</b></div>`}
 
     </div>
     <div class="po-card"><${Diagram} paths=${paths} lowest=${best.id} current=${current} onPick=${pick} top=${nots ? 'path top' : 'TS'} /></div>

@@ -737,8 +737,9 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             entries.append(entry)
         return entries
 
-    channels = _merge_same_ts([i for i in loaded if i["kind"] == "channel"])
-    offtarget = _merge_same_ts([i for i in loaded if i["kind"] == "offtarget"])
+    cc_run = bool(stats.get("conformer_changes"))      # --conformer-changes: steps told apart by their conformers
+    channels = _merge_same_ts([i for i in loaded if i["kind"] == "channel"], by_connects=cc_run)
+    offtarget = _merge_same_ts([i for i in loaded if i["kind"] == "offtarget"], by_connects=cc_run)
     if _extra is not None:
         _extra.update(floor=floor, channels=channels, product_floor=product_floor)
     channel_entries = to_entries(channels, "channel_")
@@ -750,8 +751,11 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             e["note"] = (alt["path"].splitlines()[0] + " · " if alt["path"] else "") + e["note"]
         alt_entries += entries
 
+    # --conformer-changes with both ends one conformer: channels/ holds every step between two conformers
+    cc_all = bool((stats.get("conformer_changes") or {}).get("same_conformer_ends"))
     groups = [
-        _group("Direct channels (start → end in one step)", "channel", channel_entries),
+        _group("Conformer changes" if cc_all else "Direct channels (start → end in one step)", "channel",
+               channel_entries),
         _group("Multi-step channels", "alternate", alt_entries),
         _group("Off-target exits (lead elsewhere)", "offtarget", offtarget_entries),
     ]
@@ -784,7 +788,8 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
     mechanisms = _read_json(out / "pair_mechanisms.json") or []
     best = _min(i["barrier"] for i in channels)
     if channels:
-        headline = f"{len(channels)} direct channel(s)" + (f" · lowest ΔE‡ {best:.1f} kcal/mol" if best is not None else "")
+        headline = f"{len(channels)} {'conformer change(s)' if cc_all else 'direct channel(s)'}" \
+            + (f" · lowest ΔE‡ {best:.1f} kcal/mol" if best is not None else "")
     elif alternates:
         headline = f"No direct channel · {len(alternates)} multi-step route(s)"
     elif offtarget:
@@ -815,6 +820,8 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
     result = _result(headline, groups, summary, best, warnings)
     result["barrier_floor_hartree"] = floor     # every barrier here, routes too, is E(TS) - this
     result["product_floor_hartree"] = product_floor
+    if cc_run:
+        result["conformer_changes"] = {"all_steps": cc_all}
     lowest = [i for i in channels if i.get("barrier") is not None and best is not None and abs(i["barrier"] - best) < 1e-6]
     if lowest:
         result["route_ts"] = _route_ts(lowest[0]["title"], lowest[0]["ts"], lowest[0]["barrier"])
@@ -905,17 +912,19 @@ def _ts_conformers(members: list[str], ts_by_label: dict, floor: Optional[float]
     return out
 
 
-def _merge_same_ts(items: list[dict]) -> list[dict]:
+def _merge_same_ts(items: list[dict], by_connects: bool = False) -> list[dict]:
     """One entry per TS: runs written before `_same_ts` saw through a
-    half-formed bond's ambiguous perception can hold one TS as two channels."""
+    half-formed bond's ambiguous perception can hold one TS as two channels.
+    `by_connects` (a --conformer-changes run): only groups that join the same
+    two conformers merge (the loose TS windows would merge different steps)."""
     from mepd.channel_search import _same_ts
     from mepd.inputs import ChainInputs
 
     cutoffs = ChainInputs()
     kept: list[dict] = []
     for item in items:
-        same = next((k for k in kept if _same_ts(item["ts"], k["ts"], cutoffs.node_rms_thre,
-                                                 cutoffs.node_ene_thre)), None)
+        same = next((k for k in kept if (not by_connects or k["connects"] == item["connects"])
+                     and _same_ts(item["ts"], k["ts"], cutoffs.node_rms_thre, cutoffs.node_ene_thre)), None)
         if same is None:
             kept.append(item)
             continue
@@ -2086,7 +2095,7 @@ def _log_warnings(log: Path, limit: int = 8) -> list[str]:
 
 
 # Bump when collectors change what they return, so cached results are rebuilt.
-RESULT_VERSION = 40   # 40: channel, off-target and alternate titles count from 1; 39: channels' entries list their distinct TS conformers (ts_conformers); 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
+RESULT_VERSION = 41   # 41: a --conformer-changes run keeps its steps apart (conformer_changes); 40: channel, off-target and alternate titles count from 1; 39: channels' entries list their distinct TS conformers (ts_conformers); 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
 
 
 def collect_cached(job: dict, job_dir: Path) -> dict:

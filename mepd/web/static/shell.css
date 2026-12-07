@@ -280,6 +280,8 @@
 .chg-facts { font: 13px var(--font-mono); color: var(--muted); }
 .chg-ok { color: var(--ok, var(--accent-strong)); }
 .chg-warn { font-size: 13.5px; color: var(--warn); }
+.chg-cc { display: inline-flex; align-items: center; gap: 8px; font-size: 13.5px; cursor: pointer; }
+.chg-cc input { margin: 0; }
 .chg-note { font-size: 13px; color: var(--muted); line-height: 1.45; }
 .chg-more > summary { cursor: pointer; color: var(--accent); font-size: 13.5px; }
 .chg-more[open] { display: flex; flex-direction: column; gap: 10px; }

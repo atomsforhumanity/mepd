@@ -173,7 +173,8 @@ class JobIn(BaseModel):
     extends: Optional[str] = None     # Sample more paths from a TS search: the page it adds to
     # {structure id: conformer id} to use instead of the lowest; None = the lowest
     # (the run form sends every endpoint, None for the ones left on 'lowest').
-    conformers: Optional[dict[str, Optional[str]]] = None
+    conformers: Optional[dict[str, Optional[str]]] | Optional[list[Optional[str]]] = None
+    # (a list, in target order: Conformer changes runs one structure twice, with a conformer for each end)
 
 
 class ProfileFormIn(BaseModel):

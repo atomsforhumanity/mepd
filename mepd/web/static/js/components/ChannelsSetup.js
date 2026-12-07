@@ -158,8 +158,15 @@ function routesOf(result) {
   for (const r of result.routes || []) {
     if (r.verified !== false && (r.steps || []).length > 1) out.push({ key: r.label, label: r.label, kind: 'route', steps: r.steps });
   }
+  // Conformer changes (--conformer-changes): a step's two ends are the conformers its note names
+  const ccEnds = (e) => {
+    const m = String(e?.note || '').split(' · ')[0].split(' <-> ');
+    return m.length === 2 ? m.map((x) => x.replace(/^.*?(conformer \d+).*$/, '$1')) : null;
+  };
   return out.map((r) => {
     const { chain, mids } = chainOf(r);
+    const ce = result.conformer_changes && r.kind === 'channel' ? ccEnds(entries.get(r.key)) : null;
+    if (ce) Object.assign(chain[0], { fromName: ce[0], toName: ce[1] });
     const tops = chain.map((x) => x.ts_kcal).filter((v) => v != null);
     return { ...r, chain, mids, top: tops.length ? Math.max(...tops) : null, end: chain[chain.length - 1].hi, ts: chain.map((x) => tsOf(x.id)),
       confs: chain.map((x) => entries.get(x.id)?.ts_conformers || []) };
@@ -675,6 +682,11 @@ export function ChannelsSetup() {
   useEffect(() => { if (op && !Object.keys(values).length) setValues(rememberedValues(op)); }, [op?.key]);
   const [busy, setBusy] = useState(null);
   const [note, setNote] = useState('');
+  // Conformer changes (Jan, 2026-12-07: "a flag override so that people who do want to study conformer
+  // rearrangements can"): both ends one molecule, searched between its conformers (mepd channels
+  // --conformer-changes). Off by default; a setup keeps the choice its first job was made with.
+  const [ccOn, setCcOn] = useState(false);
+  useEffect(() => { if (recA?.params) setCcOn(!!recA.params.conformer_changes); }, [jobA, !!recA?.params]);
 
   // ---- step 1: the reaction
   const parsed = parseReaction(text);
@@ -698,8 +710,9 @@ export function ChannelsSetup() {
   const smilesOf = (side) => side.map((m) => info[m]?.smiles || m).join('.');
   const reaction = smilesReady ? `${smilesOf(R)}>>${smilesOf(Pr)}` : '';
   const same = smilesReady && smilesOf(R) === smilesOf(Pr);
+  const oneMol = same && R.length === 1 && Pr.length === 1;      // conformer changes: one molecule at both ends
   const names = (side) => side.map((m) => info[m]?.name || info[m]?.canonical || m).join(' + ');
-  const step1Ok = useFiles || (smilesReady && !missing && !chargeOff && spinOk && !same
+  const step1Ok = useFiles || (smilesReady && !missing && !chargeOff && spinOk && (!same || (oneMol && ccOn))
     && !(demo && reaction.length > demo.max_smiles_length));
   // The setup on the page belongs to one reaction, spin and pair of ends. Step 1 edited to another makes Next start a
   // new setup instead of reopening this one's conformers (Jan: a new SMILES + Next after a Claisen run showed the
@@ -905,31 +918,38 @@ export function ChannelsSetup() {
   // mapping, no minimization: Jan's first local run inherited --pair-from start+end and showed every conformer at
   // 0 kcal/mol) do not apply here.
   const params = (extra) => ({ ...Object.fromEntries(Object.entries(values).filter(([k]) => k in (op?.schema?.properties || {}))),
-    search: 'all', pair_from: 'both', atom_mapping: true, minimize_ends: true, ...extra });
+    search: 'all', pair_from: 'both', atom_mapping: true, minimize_ends: true,
+    conformer_changes: !!recA?.params?.conformer_changes, ...extra });
+  // What the jobs run on: the reaction's edge, or with Conformer changes one structure twice (a conformer per end)
   const addEnds = async () => {
     if (useFiles) {
       const up = async (f) => {
         const fd = new FormData(); fd.append('files', f); fd.append('optimize', 'false');
         fd.append('charge', String(charge)); fd.append('multiplicity', String(mult));
         const [rec] = await api.post('/api/structures/upload', fd);
-        return rec.id;
+        return rec;
       };
       const a = await up(files.R), b = await up(files.P);
-      const e = await api.post('/api/edges', { source: a, target: b });
-      return e.id;
+      if (a.id === b.id) {
+        if (!ccOn) throw new Error('Both files are the same molecule: turn on Conformer changes to search between its conformers');
+        return { structures: [a.id, a.id], conformers: [a.added_conformer || null, b.added_conformer || null] };
+      }
+      const e = await api.post('/api/edges', { source: a.id, target: b.id });
+      return { edges: [e.id] };
     }
     const added = await api.post('/api/structures', { text: reaction, multiplicity: mult, optimize: false });
     const edge = (added || []).find((x) => x.edge)?.edge;
-    if (!edge) throw new Error('Both sides of the reaction are the same structure');
-    return edge;
+    if (edge) return { edges: [edge] };
+    if (ccOn && oneMol && added?.length) return { structures: [added[0].id, added[added.length - 1].id] };
+    throw new Error('Both sides of the reaction are the same structure');
   };
   const label = useFiles ? `${files.R.name} → ${files.P.name}` : names(R) && names(Pr) ? `${names(R)} → ${names(Pr)}` : 'reaction';
   const findConformers = async () => {
     setBusy('find');
     await attempt(async () => {
-      const edge = await addEnds();
-      const jobs = await api.post('/api/jobs', { op: 'channels', edges: [edge], profile,
-        params: params({ conformers_only: true, pools_only: true, guide: { rx: useFiles ? '' : reaction, role: 'conformers' } }),
+      const target = await addEnds();
+      const jobs = await api.post('/api/jobs', { op: 'channels', ...target, profile,
+        params: params({ conformers_only: true, pools_only: true, conformer_changes: ccOn && (oneMol || useFiles), guide: { rx: useFiles ? '' : reaction, role: 'conformers' } }),
         label: `Reaction channels setup: conformers, ${label}` });
       prefs.set('profile', profile);
       setDropped({ R: new Set(), P: new Set() }); setSelState({ R: null, P: null }); setPaths([]); setDiscarded(new Set()); setMechOff(new Set()); setNote('');
@@ -938,7 +958,9 @@ export function ChannelsSetup() {
     });
     setBusy(null);
   };
-  const edgeOf = () => (recA?.targets?.edges || [])[0];
+  // the first job's target again: its edge, or (Conformer changes) its one structure twice with the same conformers
+  const targetOf = () => (recA?.targets?.edges?.length ? { edges: [recA.targets.edges[0]] }
+    : { structures: recA?.targets?.structures || [], ...(recA?.target_conformers ? { conformers: recA.target_conformers } : {}) });
   const keepNow = () => {
     const k = {};
     if (droppedA.R.size) k.start = [...Array(total('R')).keys()].filter((i) => !droppedA.R.has(i));
@@ -949,7 +971,7 @@ export function ChannelsSetup() {
     setBusy('compare');
     await attempt(async () => {
       const keep = keepNow();
-      const jobs = await api.post('/api/jobs', { op: 'channels', edges: [edgeOf()], profile: recA?.profile ?? profile,
+      const jobs = await api.post('/api/jobs', { op: 'channels', ...targetOf(), profile: recA?.profile ?? profile,
         params: params({ conformers_only: true, pairs_per_mechanism: 0, explore_mechanisms: exploreN, pools_from: jobA,
           ...(pairMode === 'built' ? { pair_from: 'start+end', build_keep_apart: true } : {}),
           ...(keep ? { keep_conformers: keep } : {}), guide: { rx: state.view.rx || '', job: jobA, role: 'compare' } }),
@@ -976,7 +998,7 @@ export function ChannelsSetup() {
         if (entries.some((e) => e.start < 0 || e.end < 0)) throw new Error('A path uses a conformer that was not compared: compare again first');
         what = { search_pairs: entries, ...(cmp?.keep ? { keep_conformers: cmp.keep } : {}) };
       }
-      const jobs = await api.post('/api/jobs', { op: 'channels', edges: [edgeOf()], profile: recA?.profile ?? profile,
+      const jobs = await api.post('/api/jobs', { op: 'channels', ...targetOf(), profile: recA?.profile ?? profile,
         params: params({ pools_from: jobA, pairs_per_mechanism: 0, explore_mechanisms: explored, ...what, guide }),
         label: `Reaction channels: ${label} (${paths.length} chosen paths)` });
       setSelChain(null);
@@ -1080,6 +1102,7 @@ export function ChannelsSetup() {
     if (!v) return;
     setDropped({ R: new Set(), P: new Set() }); setSelState({ R: null, P: null }); setPaths([]); setDiscarded(new Set()); setMechOff(new Set()); setNote('');
     setTouched(false); aFiles.current = null;
+    setCcOn(!!j.params?.conformer_changes);
     if (v.rx) setText(v.rx);
     set({ view: v });
     setStep(v.chrun ? 3 : 1);
@@ -1117,7 +1140,10 @@ export function ChannelsSetup() {
       ${!useFiles && missing && html`<p class="chg-warn">The two sides have different atoms: the products have ${missing}.</p>`}
       ${!useFiles && chargeOff && html`<p class="chg-warn">The two sides' charges differ (${signed(chargeR)} and ${signed(chargeP)}).</p>`}
       ${!useFiles && !spinOk && html`<p class="chg-warn">${electrons} electrons cannot be a ${spinName(mult)}.</p>`}
-      ${!useFiles && same && html`<p class="chg-warn">Both sides are the same molecules.</p>`}
+      ${!useFiles && same && !oneMol && html`<p class="chg-warn">Both sides are the same molecules.</p>`}
+      ${(oneMol && !useFiles) || useFiles ? html`<label class="chg-cc"><input type="checkbox" checked=${ccOn}
+        onChange=${(e) => { setCcOn(e.target.checked); setTouched(true); }} />Conformer changes${help('conformer-changes', 'Conformer changes')}</label>` : ''}
+      ${!useFiles && oneMol && !ccOn && html`<p class="chg-warn">Both sides are the same molecule: turn on Conformer changes to search between its conformers.</p>`}
       <details class="chg-more"><summary>More</summary>
         <label class="field"><span class="field-label">Spin</span>
           ${!useFiles && html`<select value=${spinMode} onChange=${(e) => { setSpinMode(e.target.value); setTouched(true); if (e.target.value === 'other') setOtherMult(mult); }}>
@@ -1225,11 +1251,11 @@ export function ChannelsSetup() {
       ${recC?.status === 'failed' && html`<p class="chg-warn">The run failed; <button type="button" class="btn-link" onClick=${() => openJob(jobC, 'log')}>its log</button> says why.</p>`}
       ${recC?.status === 'cancelled' && html`<p class="chg-warn">The run was cancelled.</p>`}
       ${!recC && html`<p class="chg-warn">That run is not in this session.</p>`}
-      ${finished && result && html`<${TsTally} t=${result.ts_tally || {}} />`}
+      ${finished && result && !result.conformer_changes && html`<${TsTally} t=${result.ts_tally || {}} />`}
       ${finished && result && routes.length > 0 && html`<div class="chg-stats">
-        <div><span>Lowest route</span><b>${fmtKcal(routes[0].top)} kcal/mol</b></div>
-        <div><span>Routes to the product</span><b>${routes.length}</b></div>
-        <div><span>Reaction energy</span><b>${sgn(routes[0].end)} kcal/mol</b></div></div>
+        <div><span>${result.conformer_changes ? 'Lowest barrier' : 'Lowest route'}</span><b>${fmtKcal(routes[0].top)} kcal/mol</b></div>
+        <div><span>${result.conformer_changes ? 'Conformer changes' : 'Routes to the product'}</span><b>${routes.length}</b></div>
+        ${!result.conformer_changes && html`<div><span>Reaction energy</span><b>${sgn(routes[0].end)} kcal/mol</b></div>`}</div>
       <div class="chg-routes">${routes.map((r, ri) => html`<div class=${`chg-route ${ri === selRoute ? 'on' : ''}`}>
         <button type="button" class="chg-route-h" aria-expanded=${ri === selRoute} onClick=${() => { setSelRoute(ri === selRoute ? null : ri); setSelStep(null); }}>
           <i style=${`background:${r.color}`}></i><b>${r.kind === 'channel' ? r.label : `Route ${r.n}`}</b>

@@ -311,6 +311,11 @@ class ChannelsParams(Params):
                                "together and the build is dropped. Off: as mepd channels builds by default.",
                                cli="--build-keep-apart", kind="switch", group="Pairs", advanced=True,
                                requires="search=all")
+    conformer_changes: bool = P(False, "Conformer changes", "Both ends one molecule: search between its conformers "
+                                "(each pair of different conformers once; a step that only exchanges equivalent atoms "
+                                "is kept). Off: ends of one molecule are not searched.",
+                                cli="--conformer-changes", kind="switch", group="Hidden")
+    # (Hidden: the guided setup sets it, on one structure twice; the workbench's edges join two structures.)
     rebuild_splits_from: Literal["none", "start", "end"] = P(
         "none", "Rebuild at splits", "Experimental: at every split, rebuild each new leg's product from its "
         "start (or its start from its product), kept only if bonds and stereochemistry survive.",

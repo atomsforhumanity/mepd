@@ -515,6 +515,10 @@ class JobManager:
             target_sets = [(structure_ids, edge_ids)]
         elif dry_run and op.target == "pair" and not edge_ids and len(structure_ids) == 2:
             target_sets = [(list(structure_ids), [])]  # don't create an edge just to preview
+        elif op.target == "pair" and not edge_ids and len(structure_ids) == 2 \
+                and structure_ids[0] == structure_ids[1] and getattr(parsed, "conformer_changes", False):
+            # Conformer changes: one molecule's conformers, both ends the same node (no edge from a node to itself)
+            target_sets = [(list(structure_ids), [])]
         else:
             target_sets = self._resolve_targets(op, structure_ids, edge_ids)
         batch = new_id("b_") if len(target_sets) > 1 else None

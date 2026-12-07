@@ -541,7 +541,7 @@ function ResultPanel({ job }) {
         </div>
       </div>
       ${(result.barrier_warnings || []).map((w) => html`<p class="error-box small">⚠ ${w}</p>`)}
-      ${result.ts_tally && html`<${TsTally} t=${result.ts_tally} />`}
+      ${result.ts_tally && html`<${TsTally} t=${result.conformer_changes ? {} : result.ts_tally} />`}
       <${PathsOverview} result=${result} current=${entryId} onPick=${setEntryId} />
       ${job.op === 'nanoreactor' && html`<${SpawnedSearches} job=${job} />`}
       ${result.nanoreactor && html`<${ReactionTable} job=${job} reactions=${result.nanoreactor.reactions} />`}
