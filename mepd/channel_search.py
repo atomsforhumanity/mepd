@@ -1240,6 +1240,8 @@ class ChannelsOptions:
     pools_only: bool = False
     # --conformer-selection: which conformers a capped pool keeps, "diverse" (most different) or "lowest" (most stable)
     conformer_selection: str = "diverse"
+    # --mirror-closed: both ends their own mirror image -> the pool not merged gets its missing mirror images first
+    mirror_closed: bool = False
     direct_only: Optional[bool] = None
     validate_minima_with_hessian: bool = True
     hessian_minimum_frequency_cutoff: float = -20.0
@@ -1715,6 +1717,7 @@ def run_channels(
     # approach (one face of the reactant to the other) is never searched. That pool is
     # then not merged (the other end has no twins to merge).
     closed, added = None, []
+    closed_both = False
     if region is None and pair_from == "both":
         achiral = {label: is_own_mirror_molecule(endpoints[label]) for label in pools}
         if achiral["start"] != achiral["end"]:
@@ -1726,24 +1729,60 @@ def run_channels(
                      f"conformer(s): that end is achiral and the other is not, so pairs from mirror-image "
                      f"conformers are different approaches.")
             stats["conformers"][closed]["n_mirror_images_added"] = len(added)
-    merged = {label: merge_mirror_images(pools[label], rmsd_cutoff)
-              if region is None and label != closed else list(pools[label]) for label in pools}
-    n_if = {
-        "start": len(merged["start"]) * len(pools["end"]),
-        "end": len(pools["start"]) * len(merged["end"]),
-    }
-    mirror_side = min(n_if, key=n_if.get)
-    n_mirrors = len(pools[mirror_side]) - len(merged[mirror_side])
-    if n_mirrors:
-        _log(
-            f"Merged {n_mirrors} {'reactant' if mirror_side == 'start' else 'product'} conformer(s) that are "
-            f"mirror images of kept ones (the molecule is achiral, so their paths would be mirror images too): "
-            f"{len(pools['start']) * len(pools['end'])} -> {n_if[mirror_side]} pairs."
-        )
-        pools[mirror_side] = merged[mirror_side]
-    for label in pools:
-        stats["conformers"][label]["n_mirror_images_merged"] = n_mirrors if label == mirror_side else 0
-        stats["conformers"][label]["n_final"] = len(pools[label])
+        elif options.mirror_closed and achiral["start"] and achiral["end"]:
+            # --mirror-closed, both ends achiral: merging one pool's twins assumes the other pool holds both hands of
+            # every conformer. Make the other pool mirror-closed first (each missing image, its energy copied), so
+            # every pair of sampled conformers is a candidate up to a mirror image of the whole pair, whichever twin
+            # the merge keeps. The images are ordinary candidates (no budget of their own).
+            closed_both = True
+            merged_b = {label: merge_mirror_images(pools[label], rmsd_cutoff) for label in pools}
+            missing_b = {label: mirror_images_missing(pools[label], rmsd_cutoff) for label in pools}
+            n_if = {"start": len(merged_b["start"]) * (len(pools["end"]) + len(missing_b["end"])),
+                    "end": (len(pools["start"]) + len(missing_b["start"])) * len(merged_b["end"])}
+            mirror_side = min(n_if, key=n_if.get)
+            other = "end" if mirror_side == "start" else "start"
+            n_before = len(pools["start"]) * len(pools["end"])
+            n_mirrors = len(pools[mirror_side]) - len(merged_b[mirror_side])
+            pools[other] = pools[other] + missing_b[other]
+            pools[mirror_side] = merged_b[mirror_side]
+            _log(f"--mirror-closed: added the mirror images of {len(missing_b[other])} "
+                 f"{'reactant' if other == 'start' else 'product'} conformer(s) and merged {n_mirrors} "
+                 f"{'reactant' if mirror_side == 'start' else 'product'} mirror twin(s): {n_before} -> "
+                 f"{n_if[mirror_side]} pairs.")
+            stats["mirror_closed"] = True
+            for label in pools:
+                stats["conformers"][label]["n_mirror_images_added"] = len(missing_b[label]) if label == other else 0
+                stats["conformers"][label]["n_mirror_images_merged"] = n_mirrors if label == mirror_side else 0
+                stats["conformers"][label]["n_final"] = len(pools[label])
+    if not closed_both:
+        merged = {label: merge_mirror_images(pools[label], rmsd_cutoff)
+                  if region is None and label != closed else list(pools[label]) for label in pools}
+        n_if = {
+            "start": len(merged["start"]) * len(pools["end"]),
+            "end": len(pools["start"]) * len(merged["end"]),
+        }
+        mirror_side = min(n_if, key=n_if.get)
+        n_mirrors = len(pools[mirror_side]) - len(merged[mirror_side])
+        if n_mirrors:
+            _log(
+                f"Merged {n_mirrors} {'reactant' if mirror_side == 'start' else 'product'} conformer(s) that are "
+                f"mirror images of kept ones (the molecule is achiral, so their paths would be mirror images too): "
+                f"{len(pools['start']) * len(pools['end'])} -> {n_if[mirror_side]} pairs."
+            )
+            pools[mirror_side] = merged[mirror_side]
+        for label in pools:
+            stats["conformers"][label]["n_mirror_images_merged"] = n_mirrors if label == mirror_side else 0
+            stats["conformers"][label]["n_final"] = len(pools[label])
+    # A folder holds one pool rule: a rerun with the other --mirror-closed setting would number its pairs differently
+    marker = output / "mirror_closed"
+    if (marker.exists() != bool(options.mirror_closed)) and (
+            (output / "pair_mechanisms.json").exists() or (output / "pairs").is_dir()):
+        raise InputsError(f"--mirror-closed: {output} holds a run made {'with' if marker.exists() else 'without'} it; "
+                          f"this run is {'with' if options.mirror_closed else 'without'} it, so the same pair folders "
+                          "would name other pairs. Use another --output.")
+    if options.mirror_closed:
+        output.mkdir(parents=True, exist_ok=True)
+        marker.write_text("pools made mirror-closed before the mirror-image merge (--mirror-closed)\n")
     # A rerun into this folder must number its pairs as the earlier run did: finished pairs are found (and their
     # TSs reloaded) by their pair_i_j folders, so another choice of conformers would attach them to other pairs.
     keep = read_keep_conformers(options.keep_conformers) if options.keep_conformers is not None else None

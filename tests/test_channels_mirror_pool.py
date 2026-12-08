@@ -93,3 +93,91 @@ def test_both_ends_achiral_as_before(tmp_path, monkeypatch):
                    conformers_only=True, output=out)
     stats = json.loads((out / "stats.json").read_text())
     assert all("n_mirror_images_added" not in stats["conformers"][s] for s in ("start", "end"))
+
+
+# ---- --mirror-closed: both ends achiral, the pool not merged is closed first
+
+def test_mirror_closed_off_is_as_before_and_on_closes_the_other_pool(tmp_path, monkeypatch):
+    _install_fake_gxtb_with_coordinate_dependent_energy(monkeypatch)
+    inputs_fp = tmp_path / "inputs.toml"
+    _run_inputs_for_test().save(inputs_fp)
+    runs = {}
+    for arm in ("default", "off", "on"):
+        out = tmp_path / arm
+        _call_channels(start="CCCCO", end="CCOCC", inputs=inputs_fp, n_conformers=0, n_embed=0, max_pairs=0,
+                       conformers_only=True, output=out, **({} if arm == "default" else {"mirror_closed": arm == "on"}))
+        stats = json.loads((out / "stats.json").read_text())
+        pools = {s: Chain.from_xyz(out / "conformers" / f"{s}.xyz", ChainInputs()).nodes for s in ("start", "end")}
+        runs[arm] = (stats, pools)
+    (sd, pd), (so, po), (sn, pn) = runs["default"], runs["off"], runs["on"]
+    assert "mirror_closed" not in so and so["n_pairs"] == sd["n_pairs"]
+    for side in ("start", "end"):
+        assert {k: so["conformers"][side].get(k) for k in ("n_final", "n_mirror_images_merged")} == \
+            {k: sd["conformers"][side].get(k) for k in ("n_final", "n_mirror_images_merged")}
+    assert all(len(po[s]) == len(pd[s]) for s in po)
+    assert not (tmp_path / "off" / "mirror_closed").exists() and (tmp_path / "on" / "mirror_closed").exists()
+    assert sn["mirror_closed"] is True
+    merged = [s for s in ("start", "end") if sn["conformers"][s]["n_mirror_images_merged"]]
+    closed = [s for s in ("start", "end") if s not in merged]
+    for s in closed:                                  # the pool not merged is mirror-closed
+        assert mirror_images_missing(list(pn[s]), 0.1) == []
+    assert sn["n_pairs"] == len(pn["start"]) * len(pn["end"])
+
+
+def _pool_run(tmp_path, name, start_pool, end_pool, mirror_closed, ends=("adduct.xyz", "product.xyz")):
+    import mepd
+    from mepd.inputs import RunInputs
+
+    out = tmp_path / name
+    a, b = mepd.load(_DATA / ends[0]), mepd.load(_DATA / ends[1])
+    mepd.channels(a, b, output=out, profile=RunInputs(), workers=1, explore_mechanisms=2, pairs_per_mechanism=3,
+                  start_pool=start_pool, end_pool=end_pool, pools_only=True, mirror_closed=mirror_closed)
+    return ({s: [n.structure for n in Chain.from_xyz(out / "conformers" / f"{s}.xyz", ChainInputs()).nodes]
+             for s in ("start", "end")}, json.loads((out / "stats.json").read_text()))
+
+
+from pathlib import Path as _Path  # noqa: E402
+
+# a call of the two-glycine runs (adduct NCC(O)(O)NCC(=O)O -> NCC(=[OH+])NCC(=O)[O-].O): its pre-merge pools,
+# 49 start conformers (not mirror-closed) and 5 end conformers of which two are mirror twins of equal energy
+_DATA = _Path(__file__).parent / "data" / "mirror_closed"
+
+
+def _covered(raw, pools, cut=0.1):
+    """For each sampled pair (r, p) of `raw`: whether it is a candidate of `pools` up to a mirror image of the
+    whole pair."""
+    match = {}
+    for side in ("start", "end"):
+        match[side] = [({k for k, s in enumerate(pools[side]) if snap_rmsd(s, r) < cut},
+                        {k for k, s in enumerate(pools[side]) if snap_rmsd(s, mirror_image(r)) < cut})
+                       for r in raw[side]]
+    return [[bool((ms[0] and me[0]) or (ms[1] and me[1])) for me in match["end"]] for ms in match["start"]]
+
+
+def _raw(fp):
+    return [n.structure for n in Chain.from_xyz(fp, ChainInputs()).nodes]
+
+
+def test_mirror_closed_covers_every_sampled_pair_whatever_the_twin_order(tmp_path):
+    """Off, the merge keeps one end twin and the pairs of start conformers without a mirror image in their pool
+    with the other twin are no candidates; on, every sampled pair is one up to mirror, and swapping the two twins'
+    order in the end pool gives the same candidate set up to mirror."""
+    from mepd.conformers import same_up_to_mirror
+
+    sp, ep = _DATA / "start_pool.xyz", _DATA / "end_pool.xyz"
+    raw = {"start": _raw(sp), "end": _raw(ep)}
+    off, _ = _pool_run(tmp_path, "off", sp, ep, False)
+    on, stats = _pool_run(tmp_path, "on", sp, ep, True)
+    assert stats["mirror_closed"] is True
+    assert all(all(row) for row in _covered(raw, on))
+    assert not all(all(row) for row in _covered(raw, off))      # off: some sampled pairs are no candidate
+    twins = next((i, j) for i in range(len(raw["end"])) for j in range(i + 1, len(raw["end"]))
+                 if snap_rmsd(raw["end"][i], raw["end"][j]) >= 0.1 and same_up_to_mirror(raw["end"][i], raw["end"][j], 0.1))
+    order = list(range(len(raw["end"])))
+    order[twins[0]], order[twins[1]] = order[twins[1]], order[twins[0]]
+    nodes = Chain.from_xyz(ep, ChainInputs()).nodes
+    swapped = tmp_path / "end_pool_swapped.xyz"
+    Chain.model_validate({"nodes": [nodes[k] for k in order], "parameters": ChainInputs()}).write_to_disk(swapped)
+    on2, _ = _pool_run(tmp_path, "on_swapped", sp, swapped, True)
+    assert len(on2["start"]) * len(on2["end"]) == len(on["start"]) * len(on["end"])
+    assert all(all(row) for row in _covered(on, on2)) and all(all(row) for row in _covered(on2, on))

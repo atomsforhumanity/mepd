@@ -748,6 +748,10 @@ def expand(
         help="With --leg-order scout and --leg-batch N > 0: each pass also searches this many legs drawn at random "
         "(fixed seed and the pass number) from the other gate-passing legs, so the tail of the order gets data. 0 "
         "(default): none."),
+    channels_mirror_closed: bool = typer.Option(
+        False, "--channels-mirror-closed/--no-channels-mirror-closed",
+        help="Pass --mirror-closed to every channel sampling (and its NEB retry): with both ends achiral, the pool "
+        "not merged gets its missing mirror images before the other pool's twins are merged. Default off."),
     keep_lower_ts: bool = typer.Option(
         False, "--keep-lower-ts/--no-keep-lower-ts",
         help="When a pair's channel sampling returns direct channels, keep an earlier verified step of the pair whose "
@@ -1191,7 +1195,8 @@ def expand(
                 checkpoint=checkpoint,
                 proposal_fmax=float(proposal_fmax) if isinstance(proposal_fmax, (int, float)) else 0.05,
                 refine=(_channels_refiner(run_inputs, output, workers,
-                                          _parse_options(channels_option) if isinstance(channels_option, list) else {},
+                                          {**(_parse_options(channels_option) if isinstance(channels_option, list) else {}),
+                                           **({"mirror_closed": True} if channels_mirror_closed is True else {})},
                                           int(channels_max_depth) if isinstance(channels_max_depth, int) else 0,
                                           channels_prefetch is True, keep_all_deferred=split_mode != "populated",
                                           **({"retry_neb": True} if retry_mode == "neb" else {}))
@@ -1258,7 +1263,8 @@ def expand(
                      **({"leg_explore": explore_n} if explore_n > 0 and split_mode == "connected" and order_mode == "scout"
                         and batch_n > 0 else {}),
                      **({"keep_lower_ts": True} if keep_lower else {}),
-                     **({"channels_retry": retry_mode} if retry_mode != "none" else {})},
+                     **({"channels_retry": retry_mode} if retry_mode != "none" else {}),
+                     **({"channels_mirror_closed": True} if channels_mirror_closed is True else {})},
         "seed_energy": float(result.species[0].node.energy) if result.species[0].node._cached_energy is not None else None,
         "species": [{"index": k, "smiles": s.smiles, "round": s.round, "energy": float(s.node.energy),
                      "rel_energy_kcal": s.rel_energy_kcal, "loosely_minimized": s.loose, "validation": s.validation, "file": str(species_files[k]),

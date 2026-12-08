@@ -410,6 +410,16 @@ def channels(
         "different ones (farthest-point by snap-RMSD, the input first), lowest the most stable (the input, then "
         "the lowest in energy).",
     ),
+    mirror_closed: bool = typer.Option(
+        False, "--mirror-closed/--no-mirror-closed",
+        help="When both ends are their own mirror image as molecules: before mirror-image twins are merged in one "
+        "pool, the other pool gets the missing mirror image of each of its conformers (energy copied, nothing "
+        "computed), so every pair of sampled conformers is a candidate up to a mirror image of the whole pair, "
+        "whichever twin the merge keeps. The side merged is the one that leaves fewer pairs, counted with the "
+        "closed pool. Same search budget; the candidate list grows. Off (default): the other pool is taken as it "
+        "is. A folder with paired results from the other setting is refused (pair folders would name other pairs); "
+        "--keep-conformers indices then number this setting's final pools.",
+    ),
     pools_only: bool = typer.Option(
         False, "--pools-only",
         help="Stop as soon as both final conformer pools are written (conformers/start.xyz and end.xyz, with "
