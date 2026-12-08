@@ -367,3 +367,75 @@ def test_connected_measures_a_leg_from_a_well_below_the_seed_by_its_climb_out_of
     assert kw in ob["connected_species"]
     assert refine.asked_for(well, x) == 0 and refine.asked_for(well, y) == 1
     assert next(r for r in ob["list"] if {r["a"], r["b"]} == {kw, kx})["status"] == "above_cutoff"
+
+
+# ---- leg_filter="band": the leg's top estimated from the band it was split from
+
+def _write_band(tmp_path, name, start, end, e_start, e_end, rise_kcal):
+    """A parent band start -> midpoint -> end with its top `rise_kcal` above the start, and the piece cut from it."""
+    import mepd
+    import numpy as np
+
+    tree = tmp_path / name / "tree"
+    tree.mkdir(parents=True)
+    mid = start.structure.model_copy(update={"geometry": (np.asarray(start.structure.geometry)
+                                                          + np.asarray(end.structure.geometry)) / 2})
+    mepd.write_xyz(tree / "node_0_rejected.xyz", [start.structure, mid, end.structure])
+    np.savetxt(tree / "node_0_rejected.energies", [e_start, e_start + rise_kcal / KCAL, e_end])
+    mepd.write_xyz(tree / "node_0_deferred_0.xyz", [start.structure, end.structure])
+    np.savetxt(tree / "node_0_deferred_0.energies", [e_start, e_end])
+    return str(tree / "node_0_deferred_0.xyz")
+
+
+def test_piece_band_deltas_locates_the_piece_in_its_parent_band(tmp_path):
+    from mepd.discovery.network_expansion import piece_band_deltas
+
+    a, b = _node("CO"), _node("[CH3].[OH]")
+    fp = _write_band(tmp_path, "p", a, b, -1.0, -1.0 + 2.0 / KCAL, 7.0)
+    d = piece_band_deltas(fp)
+    assert d is not None and abs(d[0] - 7.0) < 1e-3 and abs(d[1] - 5.0) < 1e-3
+
+
+@pytest.mark.parametrize("leg_filter,searched_high", [("off", 1), ("band", 0)])
+def test_band_filter_keeps_a_leg_whose_band_rises_above_the_cutoff_out_and_lists_it(tmp_path, leg_filter, searched_high):
+    seed, low, high = _node("CO"), _node("[CH3].[OH]"), _node("[CH2]O.[H]")   # both +0.63 on the stub surface
+    files = {}
+
+    class _BandRefiner(_Refiner):
+        def __call__(self, items):
+            out = super().__call__(items)
+            for (a, b, label), rec in zip(items, out):
+                for p in rec["deferred"]:
+                    which = "low" if _is(p["end"], low) else "high"
+                    rise = 0.3 if which == "low" else 5.0           # the high one's band climbs 5 > cutoff 1.0
+                    if which not in files:
+                        files[which] = _write_band(tmp_path, which, p["start"], p["end"], float(a.energy),
+                                                   float(a.energy) + 0.63 / KCAL, rise)
+                    p["file"] = files[which]
+            return out
+
+    def script(a, b):
+        if _is(a, seed) and not (_is(b, low) or _is(b, high)):
+            return 0.2, [(a, low), (a, high)]
+        return 0.2, []
+    refine = _BandRefiner(script)
+    res = expand_network(seed, _GraphEngine(), rounds=1, steer="access", connect=_LowConnector(),
+                         access_cutoff_kcal=CUT, max_products=2, refine=refine, kinetics={"threshold": 0.5},
+                         split_intermediates="connected", leg_filter=leg_filter)
+    assert refine.asked_for(seed, low) == 1
+    assert refine.asked_for(seed, high) == searched_high
+    ob = res.rounds[0]["obligations"]
+    if leg_filter == "band":
+        kh = _index(res, high)
+        row = next(r for r in ob["list"] if {r["a"], r["b"]} == {0, kh})
+        assert row["status"] == "above_estimate" and abs(row["est_kcal"] - 5.0) < 0.05
+        assert ob["above_estimate"] == 1
+        passes = res.rounds[0]["obligation_passes"]
+        assert passes and passes[-1]["estimate_passing_unsearched"] == 0 and passes[-1]["gate_passing_unsearched"] == 1
+    else:
+        assert "above_estimate" not in ob and "obligation_passes" not in res.rounds[0]
+
+
+def test_an_unknown_leg_filter_is_refused():
+    with pytest.raises(ValueError, match="leg_filter"):
+        _run(_Refiner(lambda a, b: (0.2, [])), mode="connected", leg_filter="nope")

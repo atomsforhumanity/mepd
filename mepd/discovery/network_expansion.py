@@ -602,6 +602,44 @@ def nanoreactor_anchors(region) -> list[int]:
     return [nqm + k for k in range(len(region.links))] + sorted({region.qm_atoms.index(q) for q, _ in region.links})
 
 
+def _kabsch_rmsd_bohr(P: np.ndarray, Q: np.ndarray) -> float:
+    P = P - P.mean(0)
+    Q = Q - Q.mean(0)
+    U, S, Vt = np.linalg.svd(P.T @ Q)
+    S[-1] *= np.sign(np.linalg.det(U @ Vt))
+    return math.sqrt(max(0.0, float(np.sum(P * P) + np.sum(Q * Q) - 2.0 * S.sum()) / len(P)))
+
+
+def piece_band_deltas(piece_file) -> Optional[tuple]:
+    """For a piece a path search left at its depth limit (`.../tree/node_K_deferred_M.xyz`, its two band ends), the
+    rise of its parent band (`node_K_rejected.xyz` + `.energies`, the band that split) inside the piece above each end:
+    (top - band at the start frame, top - band at the end frame), kcal/mol, or None when it cannot be told. The piece
+    is located by matching each end frame to the band image with the smallest Kabsch RMSD (all atoms); it spans the
+    images between the two."""
+    from mepd.qcdata_structure_helpers import read_multiple_structure_from_file
+
+    try:
+        fp = Path(piece_file)
+        stem = fp.name.split("_deferred_")[0]
+        band_fp = fp.with_name(f"{stem}_rejected.xyz")
+        if not band_fp.is_file():
+            return None
+        band = [np.asarray(f.geometry, dtype=float) for f in read_multiple_structure_from_file(band_fp)]
+        energies = np.atleast_1d(np.loadtxt(band_fp.with_suffix(".energies")))
+        ends = [np.asarray(f.geometry, dtype=float) for f in read_multiple_structure_from_file(fp)]
+    except Exception:
+        return None
+    if len(ends) < 2 or len(band) < 3 or len(band) != len(energies):
+        return None
+    i = min(range(len(band)), key=lambda j: _kabsch_rmsd_bohr(ends[0], band[j]))
+    j = min(range(len(band)), key=lambda j: _kabsch_rmsd_bohr(ends[-1], band[j]))
+    if i == j:
+        return None
+    lo, hi = min(i, j), max(i, j)
+    top = float(energies[lo:hi + 1].max())
+    return ((top - float(energies[i])) * HARTREE_TO_KCAL_PER_MOL, (top - float(energies[j])) * HARTREE_TO_KCAL_PER_MOL)
+
+
 def _open_structure(fp):
     from qcdata import Structure
 
@@ -1371,7 +1409,7 @@ def expand_network(
     steer_engine=None, steer_save_dir: Optional[Path] = None,
     state_file: Optional[Path] = None, resume: bool = False, schedule: str = "rounds",
     time_budget_s: Optional[float] = None, known: Optional[dict] = None, settle_kcal: Optional[float] = None,
-    procedure: str = "classic", split_intermediates: str = "populated",
+    procedure: str = "classic", split_intermediates: str = "populated", leg_filter: str = "off",
 ) -> ExpansionResult:
     """Breadth-first network expansion from `seed`. Each round proposes
     products of every species found in the previous round (within
@@ -1492,6 +1530,12 @@ def expand_network(
     within the margin gets its Hessian as a job of the queue before its pair is searched: its free energy
     decides whether the pair is searched and sampled at all.
 
+    `leg_filter="band"` (with split_intermediates="connected"): each leg gets an estimate of its top from the band it
+    was split from (`piece_band_deltas`): E_rel of its connected end + the band's rise inside the piece above that
+    end (the lowest over its pieces). The gate then takes max(estimate, higher end) as the leg's top; a leg that passes
+    at its higher end but not at its estimate is "above_estimate" (listed, tested again every pass). The front is
+    taken lowest estimate first; rounds[*]["obligation_passes"] records its size per pass. Default "off".
+
     `split_intermediates` (steer="access" with `refine`): what happens to the intermediates where a path search
     split. "populated" (default): as above -- a piece left at a channel search's depth limit is searched only
     once the kinetics put material at one of its ends, and its far end becomes a species only then. Otherwise
@@ -1517,6 +1561,9 @@ def expand_network(
         raise ValueError("split_intermediates must be 'populated', 'connected' or 'optimistic', "
                          f"got {split_intermediates!r}.")
     split_mode = split_intermediates
+    if leg_filter not in ("off", "band"):
+        raise ValueError(f"leg_filter must be 'off' or 'band', got {leg_filter!r}.")
+    band_filter = leg_filter == "band" and split_mode == "connected"
     if schedule not in ("rounds", "async"):
         raise ValueError(f"schedule must be 'rounds' or 'async', got {schedule!r}.")
     if schedule == "async":
@@ -1574,6 +1621,8 @@ def expand_network(
         fingerprint["procedure"] = procedure
     if fingerprint is not None and split_mode != "populated":
         fingerprint["split_intermediates"] = split_mode
+    if fingerprint is not None and band_filter:
+        fingerprint["leg_filter"] = leg_filter
     known_runs = list((known or {}).get("runs") or [])
     if fingerprint is not None and known:   # a resume must be given the same earlier runs, unchanged
         from mepd.discovery.known import fingerprint as known_fingerprint
@@ -3203,7 +3252,38 @@ def expand_network(
                 (_within_bound(b) and _via_ok(b, _rel_kcal(a), top))
         return _within_bound(a) and _within_bound(b)
 
+    def _leg_est(ob: dict, near: int) -> Optional[float]:
+        """leg_filter="band": the leg's estimated top from its connected end `near` (kcal/mol above the seed)."""
+        d = (ob.get("delta") or {}).get(int(near))
+        return None if d is None else _rel_kcal(near) + d
+
+    def _leg_pass(ob: dict) -> tuple:
+        """(passes the connected gate at its higher end, passes it at max(estimate, higher end))."""
+        a, b = ob["a"], ob["b"]
+        gate = _leg_ok(a, b)
+        if not band_filter or not gate:
+            return gate, gate
+        hi = max(_rel_kcal(a), _rel_kcal(b))
+        for near, far in ((a, b), (b, a)):
+            if not _within_bound(near):
+                continue
+            e = _leg_est(ob, near)
+            if _via_ok(near, _rel_kcal(far), hi if e is None else max(e, hi)):
+                return gate, True
+        return gate, False
+
+    def _leg_est_kcal(ob: dict) -> Optional[float]:
+        """The lowest estimate over the leg's connected ends (over both ends when none is connected)."""
+        ends = [k for k in (ob["a"], ob["b"]) if _within_bound(k)] or [ob["a"], ob["b"]]
+        vals = [e for e in (_leg_est(ob, k) for k in ends) if e is not None]
+        return min(vals) if vals else None
+
     def _order_kcal(a: int, b: int) -> float:
+        if band_filter:
+            ob = obligations.get(frozenset((a, b)))
+            e = _leg_est_kcal(ob) if ob is not None else None
+            if e is not None:
+                return e
         if split_mode == "connected":
             return max(_rel_kcal(a), _rel_kcal(b))
         far = float("inf")
@@ -3236,9 +3316,15 @@ def expand_network(
             if key in obligations:
                 obligations[key]["pieces"].append(p.get("file"))
                 split_tally["duplicate_pieces"] += 1
-                continue
-            obligations[key] = {"a": u, "b": v, "from": [int(a), int(b)], "pieces": [p.get("file")], "round": rnd,
-                                "status": "already_sampled" if key in refined else "open"}
+            else:
+                obligations[key] = {"a": u, "b": v, "from": [int(a), int(b)], "pieces": [p.get("file")], "round": rnd,
+                                    "status": "already_sampled" if key in refined else "open"}
+            if band_filter and p.get("file"):
+                d = piece_band_deltas(p["file"])     # (rise above the start frame = u, above the end frame = v)
+                if d is not None:
+                    deltas = obligations[key].setdefault("delta", {})
+                    for k, x in ((u, d[0]), (v, d[1])):
+                        deltas[k] = min(x, deltas.get(k, float("inf")))
 
     def _obligations_record() -> dict:
         """rounds[*]["obligations"]: counts and every leg with its status, its ends' energies and (optimistic)
@@ -3249,7 +3335,9 @@ def expand_network(
         for ob in obligations.values():
             a, b = ob["a"], ob["b"]
             status = ob["status"]
-            if status == "open" and not _leg_ok(a, b):
+            if status == "open" and band_filter and _leg_ok(a, b) and not _leg_pass(ob)[1]:
+                status = "above_estimate"
+            elif status == "open" and not _leg_ok(a, b):
                 if split_mode != "connected":
                     status = "above_bound"
                 elif _within_bound(a) or _within_bound(b) or max(_rel_kcal(a), _rel_kcal(b)) > _cut_kcal():
@@ -3263,9 +3351,11 @@ def expand_network(
                          **({"connected_end": [a in _connected(), b in _connected()]}
                             if split_mode == "connected" else {}),
                          "pieces": len(ob["pieces"]), "piece_files": ob["pieces"],
+                         **({"est_kcal": None if _leg_est_kcal(ob) is None else round(_leg_est_kcal(ob), 3)}
+                            if band_filter else {}),
                          **({"why": ob["why"]} if ob.get("why") else {})})
         kinds = ("connected", "undecided", "open", "above_bound", "above_cutoff", "no_connected_end",
-                 "already_sampled")
+                 "already_sampled") + (("above_estimate",) if band_filter else ())
         counts = {k: sum(1 for r in rows if r["status"] == k) for k in kinds}
         out = {"mode": split_mode, "opened": len(rows), "searched": counts["connected"] + counts["undecided"],
                **counts, **split_tally,
@@ -3340,7 +3430,7 @@ def expand_network(
                 todo.append((key, st.a, st.b))
                 keys.add(key)
         for key, ob in obligations.items():
-            if ob["status"] == "open" and key not in refined and key not in keys and _leg_ok(ob["a"], ob["b"]):
+            if ob["status"] == "open" and key not in refined and key not in keys and _leg_pass(ob)[1]:
                 todo.append((key, ob["a"], ob["b"]))
                 keys.add(key)
         for key in sorted(proposed_pairs - refined - keys, key=sorted):
@@ -3431,10 +3521,18 @@ def expand_network(
         total, rec = 0, result.rounds[-1]
         while True:
             todo = _refine_todo(kinetic)
+            why = ("time budget" if time_budget_s and _t_mod.monotonic() - split_t0 > float(time_budget_s)
+                   else "stop requested" if search_control.stop_requested() else None) if todo else None
+            if band_filter:   # the front as this pass sees it: unsearched legs through the gate / also through the estimate
+                passes = [_leg_pass(ob) for ob in obligations.values() if ob["status"] == "open"]
+                rec.setdefault("obligation_passes", []).append({
+                    "pass": len(rec.get("obligation_passes", [])) + 1, "t": _now(), "calls": 0 if why else len(todo),
+                    "gate_passing_unsearched": sum(1 for g, _ in passes if g),
+                    "estimate_passing_unsearched": sum(1 for _, e in passes if e),
+                    "legs": len(obligations), "species": len(result.species),
+                    **({"stopped": why} if why else {"closed": True} if not todo else {})})
             if not todo:
                 break
-            why = ("time budget" if time_budget_s and _t_mod.monotonic() - split_t0 > float(time_budget_s)
-                   else "stop requested" if search_control.stop_requested() else None)
             if why:
                 rec["obligations_stopped"] = why
                 _emit(on_event, "warning", message=f"split intermediates: {why}; {len(todo)} pair(s) within the "

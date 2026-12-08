@@ -635,6 +635,12 @@ def expand(
         "'optimistic' (for comparison; far more calls): a leg once both ends lie under the cutoff on the best "
         "route over the steps found and the legs not yet searched, each counted at its higher end. "
         "summary.json: rounds[*].obligations, species[*].found_by."),
+    leg_filter: str = typer.Option(
+        "off", "--leg-filter",
+        help="With --split-intermediates connected: 'band' estimates each leg's top from the band it was split from "
+        "(the band's rise inside the piece above the connected end) and the gate takes max(estimate, higher end) as "
+        "the leg's top; legs above it are listed as above_estimate and tested again each pass; the front is taken "
+        "lowest estimate first. 'off' (default): the higher end."),
     standard_state: str = typer.Option("1M", "--standard-state",
                                        help="With --kinetics-energy free: '1M' (solution) or '1atm' (gas)."),
     mirror_images: bool = typer.Option(
@@ -887,6 +893,11 @@ def expand(
         raise typer.BadParameter("--procedure must be classic or staged.")
     if steer == "auto":
         steer = "access" if access_cutoff is not None else ("flux" if rounds > 1 else "window")
+    leg_mode = str(leg_filter).strip().lower() if isinstance(leg_filter, str) else "off"
+    if leg_mode not in ("off", "band"):
+        raise typer.BadParameter("--leg-filter must be off or band.")
+    if leg_mode != "off" and split_mode != "connected":
+        typer.echo("WARNING: --leg-filter acts only with --split-intermediates connected; it changes nothing here.")
     if split_mode != "populated" and (steer != "access" or str(refine_mode).lower() != "channels"):
         typer.echo(f"WARNING: --split-intermediates {split_mode} acts on the channel sampling of --steer access "
                    "--refine channels; with these settings it changes nothing.")
@@ -1054,6 +1065,7 @@ def expand(
                 steer_save_dir=output / "steer_single_points",
                 state_file=output / "expand_state.pkl", resume=resume is True, known=known_spec,
                 procedure=procedure, split_intermediates=split_mode,
+                **({"leg_filter": leg_mode} if leg_mode != "off" else {}),
                 validate_minima={"frequency_cutoff": validation["hessian_minimum_frequency_cutoff"],
                                  "rescue_displacement": validation["hessian_minima_rescue_displacement"]}
                 if validation else None,
@@ -1092,7 +1104,8 @@ def expand(
                      "max_products": max_products, "energy_window_kcal": energy_window,
                      "allow_radicals": allow_radicals, "allow_zwitterions": allow_zwitterions,
                      "hessian_validation": bool(validation),
-                     **({"split_intermediates": split_mode} if split_mode != "populated" else {})},
+                     **({"split_intermediates": split_mode} if split_mode != "populated" else {}),
+                     **({"leg_filter": leg_mode} if leg_mode != "off" else {})},
         "seed_energy": float(result.species[0].node.energy) if result.species[0].node._cached_energy is not None else None,
         "species": [{"index": k, "smiles": s.smiles, "round": s.round, "energy": float(s.node.energy),
                      "rel_energy_kcal": s.rel_energy_kcal, "loosely_minimized": s.loose, "validation": s.validation, "file": str(species_files[k]),
