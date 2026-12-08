@@ -62,7 +62,7 @@ def _disregard_stereochem(inputs: RunInputs) -> bool:
     return bool(getattr(inputs.path_min_inputs, "disregard_stereochem", False))
 
 
-PATH_METHODS = ["NEB", "FNEB", "FSM-TS", "MLPGI", "NEB-DLF", "GEOMETRIC-NEB", "GSM"]
+PATH_METHODS = ["NEB", "FNEB", "FSM-TS", "MLPGI", "NEB-DLF", "GEOMETRIC-NEB", "GSM", "SE-GSM"]
 DEFAULT_CONSECUTIVE_SAME_PAIR_SPLIT_LIMIT = 5
 DEFAULT_CYCLE_REVISITS = 5  # see NEBInputs.recursive_cycle_revisits
 
@@ -1112,11 +1112,19 @@ class MSMEP:
             f"Splitting chains based on: {elem_step_results.splitting_criterion}",
             snapshot=True,
         )
-        sequence_of_chains = self.make_sequence_of_chains(
-            chain=chain_trajectory[-1],
-            split_method=elem_step_results.splitting_criterion,
-            minimization_results=elem_step_results.minimization_results,
-        )
+        explicit = getattr(root_neb_obj, "split_points", None)
+        if explicit:
+            # The path method named its split points itself (SE-GSM: where its string stopped): the pieces are
+            # the pairs between them, nothing read off the path's energies.
+            ends = [chain_trajectory[-1][0], *explicit, chain_trajectory[-1][-1]]
+            sequence_of_chains = [self._make_chain_frag(chain=chain_trajectory[-1], geom_pair=pair, ind_pair=(None, None))
+                                  for pair in pairwise(ends)]
+        else:
+            sequence_of_chains = self.make_sequence_of_chains(
+                chain=chain_trajectory[-1],
+                split_method=elem_step_results.splitting_criterion,
+                minimization_results=elem_step_results.minimization_results,
+            )
         kept, offtarget = self._split_pieces_on_target(input_chain, sequence_of_chains)
         if len(kept) < len(sequence_of_chains):
             # direct_only: no compute on legs between two other species
@@ -1462,6 +1470,16 @@ class MSMEP:
                 initial_chain=initial_chain,
                 engine=self.inputs.engine,
                 parameters=self.inputs.path_min_inputs,
+            )
+        elif path_method == "SE-GSM":
+            from mepd.pathminimizers.segsm import SEGSMPath
+
+            self._say("Using single-ended GSM (split first at the string's end, remap)")
+            n = SEGSMPath(
+                initial_chain=initial_chain,
+                engine=self.inputs.engine,
+                parameters=self.inputs.path_min_inputs,
+                gi_inputs=self.inputs.gi_inputs,
             )
         elif path_method == "GSM":
             from mepd.pathminimizers.gsm import GSM

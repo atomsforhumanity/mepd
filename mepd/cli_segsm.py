@@ -20,8 +20,12 @@ def segsm(
         "lowest first). 1 = the given geometries only."),
     directions: str = typer.Option("both", "--directions", help="'both' (from the reactant and from the product) "
                                    "or 'forward' (from the reactant only)."),
-    remap: bool = typer.Option(True, "--remap/--no-remap", help="Re-map every new intermediate to the other end "
-                               "(fewest bond edits) before driving the next string."),
+    remap: bool = typer.Option(False, "--remap/--no-remap", help="Re-map every new intermediate to the other end "
+                               "(fewest bond edits) before driving the next string. Off: the mechanism's own atom "
+                               "mapping is kept for the whole run."),
+    mapping: str = typer.Option(
+        "explore", "--mapping", help="'explore': every mechanism SLAPMapper and --explore-mechanisms find; 'given': only "
+        "the bond changes between the two structures as given (same atom order: ends you mapped yourself)."),
     explore_mechanisms: int = typer.Option(
         5, "--explore-mechanisms", help="Mechanisms beyond SLAPMapper's fewest-edit ones (as `mepd channels`)."),
     max_mechanisms: int = typer.Option(0, "--max-mechanisms", help="Use at most this many mechanisms, fewest "
@@ -54,6 +58,8 @@ def segsm(
     from mepd.nodes.node import StructureNode
     from mepd.segsm_discover import scan
 
+    if mapping not in ("explore", "given"):
+        raise typer.BadParameter("--mapping must be 'explore' or 'given'")
     if directions not in ("both", "forward"):
         raise typer.BadParameter("--directions must be 'both' or 'forward'")
     ri = RunInputs.open(inputs) if inputs else RunInputs()
@@ -81,7 +87,7 @@ def segsm(
     summary = scan(a, b, ri, output=output, inputs_path=inputs.resolve() if inputs else None, pools=pools,
                    directions=directions, remap=remap, ssm=ssm, workers=workers,
                    max_continuations=max_continuations, max_returns=max_returns, max_mechanisms=max_mechanisms,
-                   explore_mechanisms=explore_mechanisms, log=typer.echo)
+                   explore_mechanisms=explore_mechanisms, given_mapping=mapping == "given", log=typer.echo)
     for side, pool in zip(("start", "end"), pools):
         (output / f"{side}_pool.xyz").write_text("".join(
             _xyz_text(n, f"{side} conformer {i} energy_hartree={float(n.energy)}") for i, n in enumerate(pool)))

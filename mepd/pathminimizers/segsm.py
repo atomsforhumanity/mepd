@@ -210,3 +210,163 @@ class SEGSM(GSM):
                 rec["workdir"] = str(workdir)
             else:
                 shutil.rmtree(workdir, ignore_errors=True)
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# SE-GSM as a path method (path_min_method = "SE-GSM"): split first, inside MSMEP's recursion.
+
+# Strings already grown, keyed by their two ends' coordinates: MSMEP searches the first piece of a split again,
+# and that piece is the string that made the split (start -> split point). Per process.
+_DONE: dict = {}
+
+
+def _key(a, b) -> tuple:
+    import numpy as np
+
+    return (tuple(np.round(np.asarray(a.coords, float).ravel(), 6)), tuple(np.round(np.asarray(b.coords, float).ravel(), 6)))
+
+
+@dataclass
+class SEGSMPath:
+    """`path_min_method = "SE-GSM"`: one single-ended string from the pair's start along the bond changes to its end
+    (BREAK/ADD from the two ends' bond graphs in their given atom order; with `remap`, the fewest-edit atom mapping
+    from the start to the end is chosen first). Where the string stops, its first intermediate minimum of another molecule, else its last node, is
+    minimized: if that is the end's molecule the path is one elementary step; else MSMEP splits there
+    (`split_points`) and searches (start, split point) and (split point, end) in turn, the first from the string it
+    already has. Without any bond change (conformers) the pair is searched with double-ended GSM.
+
+    [path_min_inputs]: GSM's own settings (nnodes 30 here, max_opt_iters, executable ...) plus `remap` (False: the
+    bond changes between the pair as given, in their atom order; True: the fewest-edit mapping chosen first),
+    `split_drop_kcal` (0.5), `max_returns` (2): strings driven again when one comes back to the start's molecule."""
+
+    initial_chain: object
+    engine: object
+    parameters: object
+    gi_inputs: object = None
+
+    search_converged = None
+
+    def __post_init__(self):
+        self.optimized = None
+        self.chain_trajectory = []
+        self.grad_calls_made = 0
+        self.geom_grad_calls_made = 0
+        self.split_points = None
+        self.segsm_record = {}
+
+    def _chain(self, nodes):
+        from mepd.chain import Chain
+
+        return Chain.model_validate({"nodes": list(nodes), "parameters": self.initial_chain.parameters})
+
+    def _energy(self, node):
+        if getattr(node, "_cached_energy", None) is None:
+            node._cached_energy = float(self.engine.compute_energies([node])[0])
+            self.grad_calls_made += 1
+        return node._cached_energy
+
+    def optimize_chain(self):
+        from types import SimpleNamespace
+
+        from mepd.compare import same_molecule
+        from mepd.compute import minimize
+        from mepd.elementarystep import ElemStepResults
+        from mepd.segsm_discover import bonds, drive_toward, first_interior_minimum, mechanisms, renumbered
+
+        p = self.parameters
+        start, end = self.initial_chain[0], self.initial_chain[-1]
+        for n in (start, end):
+            self._energy(n)
+        done = _DONE.pop(_key(start, end), None)
+        if done is not None:            # the first piece of a split this method made: its string, one step
+            chain = self._chain([start, *done[1:-1], end])
+            self.optimized, self.chain_trajectory, self.search_converged = chain, [chain], True
+            self.segsm_record = {"reused": True}
+            return ElemStepResults(is_elem_step=True, is_concave=None, splitting_criterion=None,
+                                   minimization_results=None, number_grad_calls=0)
+
+        target = end
+        if bool(getattr(p, "remap", False)):
+            try:
+                from mepd.atom_mapping import _EditCount
+                from mepd.inputs import RunInputs
+
+                ri = RunInputs(path_min_method="FSM-TS")
+                ri.atom_mapping_inputs.explore_mechanisms = int(getattr(p, "explore_mechanisms", 5))
+                found = mechanisms(start.structure, end.structure, ri)
+                ident = _EditCount(start.structure, end.structure).cost(tuple(range(len(start.structure.symbols))))
+                if found and found[0]["edits"] < ident:
+                    from mepd.nodes.node import StructureNode
+
+                    target = StructureNode(structure=renumbered(found[0]["map"], start.structure, end.structure))
+                    self.segsm_record["remap"] = {"edits": found[0]["edits"], "identity_edits": int(ident)}
+            except Exception as exc:  # noqa: BLE001   (a failed remap drives the pair as given)
+                self.segsm_record["remap"] = {"problem": f"{type(exc).__name__}: {exc}"[:200]}
+        drive = drive_toward(bonds(start.structure), bonds(target.structure))
+        if not drive["break"] and not drive["add"]:
+            return self._double_ended()
+
+        ssm = {k: v for k, v in vars(p).items()} if hasattr(p, "__dict__") else dict(p)
+        ssm.setdefault("nnodes", 30)
+        node, returns = start, 0
+        while True:
+            s = SEGSM(initial_chain=self._chain([node, node]), engine=self.engine, parameters=SimpleNamespace(**ssm),
+                      drive=drive_toward(bonds(node.structure), bonds(target.structure)))
+            try:
+                s.optimize_chain()
+            except SSMFailed as exc:
+                self.grad_calls_made += int(exc.record.get("grad_calls") or 0)
+                self.segsm_record["failed"] = str(exc)
+                return self._double_ended()
+            self.grad_calls_made += s.grad_calls_made
+            string = list(s.optimized.nodes)
+            e = [float(n.energy) for n in string]
+            k = first_interior_minimum(e, float(getattr(p, "split_drop_kcal", 0.5)))
+            y, cut = None, len(string) - 1
+            if k is not None:
+                mid = minimize(string[k], self.engine, check_frequencies=False)
+                if not same_molecule(mid, node):
+                    y, cut = mid, k
+            if y is None:
+                y = minimize(string[-1], self.engine, check_frequencies=False)
+            self._energy(y)
+            if same_molecule(y, node) and returns < int(getattr(p, "max_returns", 2)):
+                node, returns = y, returns + 1        # came back: drive again from where it stopped
+                continue
+            break
+        path = [start, *string[1:cut], y] if node is start else [start, *string[:cut], y]
+        if same_molecule(y, end) or same_molecule(y, start):
+            # One step: to the end's molecule (or back to the start's after the retries: a path with no split)
+            chain = self._chain([*path[:-1], end])
+            self.optimized, self.chain_trajectory, self.search_converged = chain, [chain], bool(s.search_converged)
+            self.segsm_record["outcome"] = "end" if same_molecule(y, end) else "returned"
+            return ElemStepResults(is_elem_step=True, is_concave=None, splitting_criterion=None,
+                                   minimization_results=None, number_grad_calls=0)
+        seen = [n for pair in (getattr(self.initial_chain, "_split_ancestors", None) or []) for n in pair]
+        if any(same_molecule(y, n) for n in seen):
+            # The string stopped at a molecule this branch has already split at: no progress single-ended. The
+            # pair is searched double-ended instead (a loop of splits otherwise, until MSMEP's cycle guard).
+            self.segsm_record["outcome"] = "repeats a species of this branch"
+            return self._double_ended()
+        _DONE[_key(start, y)] = path                 # MSMEP searches (start, y) next: this string
+        chain = self._chain([*path, end])
+        self.optimized, self.chain_trajectory, self.search_converged = chain, [chain], bool(s.search_converged)
+        self.split_points = [y]
+        self.segsm_record["outcome"] = "split"
+        return ElemStepResults(is_elem_step=False, is_concave=None, splitting_criterion="minima",
+                               minimization_results=[y], number_grad_calls=0)
+
+    def _double_ended(self):
+        from mepd.pathminimizers.gsm import GSM
+
+        g = GSM(initial_chain=self.initial_chain, engine=self.engine, parameters=self.parameters,
+                gi_inputs=self.gi_inputs)
+        res = g.optimize_chain()
+        self.grad_calls_made += getattr(g, "grad_calls_made", 0)
+        self.optimized, self.chain_trajectory = g.optimized, g.chain_trajectory
+        self.search_converged = getattr(g, "search_converged", None)
+        self.segsm_record["double_ended"] = True
+        return res
+
+    def write_to_disk(self, fp, write_history=True, write_qcio: bool = False):
+        self.chain_trajectory[-1].write_to_disk(fp, write_qcio=write_qcio)

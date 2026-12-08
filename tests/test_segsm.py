@@ -79,3 +79,24 @@ def test_result_reader_shows_every_string(tmp_path):
     entry = group["entries"][0]
     assert len(entry["frames"]) == 3 and entry["ts_index"] == 1
     assert "split at a new intermediate" in entry["note"]
+
+
+def test_path_method_is_offered_with_remap_off_by_default():
+    from mepd.inputs import RunInputs
+    from mepd.msmep import PATH_METHODS
+    from mepd.web.profile_form import PATH_METHODS as FORM_METHODS
+
+    assert "SE-GSM" in PATH_METHODS and "SE-GSM" in {k for k, _, _ in FORM_METHODS}
+    for name in ("SE-GSM", "segsm", "SSM"):
+        ri = RunInputs(path_min_method=name)
+        assert ri.path_min_inputs.remap is False          # the bond changes as given, unless asked
+        assert ri.path_min_inputs.nnodes == 30 and ri.path_min_inputs.max_returns == 2
+
+
+def test_operation_mapping_choice_hides_the_mechanism_settings():
+    from mepd.web.operations import SegsmParams, generic_flags
+
+    flags = generic_flags(SegsmParams(mapping="given"))
+    assert flags[flags.index("--mapping") + 1] == "given"
+    assert "--explore-mechanisms" not in flags and "--max-mechanisms" not in flags
+    assert "--no-remap" in generic_flags(SegsmParams())

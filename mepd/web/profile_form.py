@@ -40,6 +40,9 @@ PATH_METHODS = [
                "Hessian, a push both ways along the imaginary mode, two minimizations) decides: one step, split at "
                "the new minima, or, when the TS does not join the pair, search it again with GSM (or NEB)."),
     ("GSM", "GSM", "Growing string method (molecularGSM binary)."),
+    ("SE-GSM", "Single-ended GSM", "One growing string from the start along the bond changes to the end (the atom "
+                                   "mapping chosen again from every new minimum); where it stops, the path splits "
+                                   "and each piece is searched in turn. Experimental (molecularGSM binary)."),
     ("MLPGI", "MLP-GI", "Geodesic path on the energy surface: minimizes the path's energy-weighted length and adds "
                         "images near barriers. Runs on this profile's engine, or on a machine-learned potential "
                         "with the final path re-scored here."),
@@ -159,6 +162,7 @@ KEY_PATH_FIELDS = {
     "MLPGI": ["mlp_model", "mlp_device", "mlp_checkpoint", "fire_stage1_iter", "fire_stage2_iter", "climb",
               "refinement_step_interval"],
     "NEB-DLF": ["nstep", "min_nebk", "max_nebk", "min_image", "new_minimizer"],
+    "SE-GSM": ["remap", "nnodes", "max_opt_iters", "split_drop_kcal", "max_returns", "explore_mechanisms", "executable"],
 }
 # Types of settings whose mepd default is None (so the default says nothing).
 TYPE_HINTS = {"min_image": "int", "max_nebk": "float", "timeout": "float", "min_timestep": "float",
@@ -307,6 +311,13 @@ HELP = {
                    "the lowest endpoint RMSD (mepd channels).",
     "metric": "How candidate atom mappings are scored.",
     "veto_margin": "A remapping must beat 'don't reindex' by more than this.",
+    "remap": "Single-ended GSM: choose the fewest-edit atom mapping from each piece's start to its end before driving "
+             "the string. Off: the bond changes between the two structures as given, in their atom order.",
+    "split_drop_kcal": "Single-ended GSM: a minimum along the string, at least this far (kcal/mol) below the images on "
+                       "both sides, is where the path splits.",
+    "max_returns": "Single-ended GSM: strings driven again when one ends back in its start's molecule.",
+    "explore_mechanisms": "Single-ended GSM with remap: mechanisms beyond SLAPMapper's fewest-edit ones to choose from.",
+    "timeout_s": "Single-ended GSM: seconds one string may run.",
     "relax_top": "Rank mappings by relaxed path energy: the N best by raw xtb peak (plus SLAPMapper's minimal "
                  "mapping) relaxed except for their changing bonds, lowest relaxed barrier wins. 0 = raw peaks only.",
     "relax_margin": "kcal/mol by which a mapping with more bond changes than SLAPMapper's must beat it when ranked "

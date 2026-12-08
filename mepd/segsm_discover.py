@@ -72,6 +72,16 @@ def mechanisms(start_structure, end_structure, run_inputs) -> list[dict]:
     return out
 
 
+class _Identity:
+    """The identity atom mapping (`as_order` is all `renumbered` needs)."""
+
+    def __init__(self, n: int):
+        self.n = n
+
+    def as_order(self):
+        return list(range(self.n))
+
+
 def first_interior_minimum(energies: list, drop_kcal: float) -> Optional[int]:
     """The first image below both a higher image before it and one after it by at least `drop_kcal`."""
     e = [x * KCAL for x in energies]
@@ -420,16 +430,24 @@ def _plain(structure) -> dict:
 
 
 def scan(start, end, run_inputs, *, output: Path, inputs_path: Optional[Path] = None, pools=None,
-         directions: str = "both", remap: bool = True, ssm: Optional[dict] = None, workers: int = 1,
+         directions: str = "both", remap: bool = False, ssm: Optional[dict] = None, workers: int = 1,
          max_continuations: int = 4, max_returns: int = 2, max_mechanisms: int = 0,
-         explore_mechanisms: Optional[int] = None, log=print) -> dict:
+         explore_mechanisms: Optional[int] = None, given_mapping: bool = False, log=print) -> dict:
     """Every (conformer, mechanism, direction) run for the pair `start` -> `end` (minima, same atoms).
     `pools`: (reactant conformers, product conformers), each lowest first; default: the two ends themselves.
     Writes runs/<tag>.json, pairs.xyz and summary.json into `output`."""
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
     pools = pools or ([start], [end])
-    mechs = mechanisms(start.structure, end.structure, run_inputs)
+    if given_mapping:
+        # The two ends' own atom order: the bond changes between them as given (ends mapped by the user).
+        from mepd.atom_mapping import _EditCount
+
+        order = tuple(range(len(start.structure.symbols)))
+        mechs = [{"map": _Identity(len(order)),
+                  "order": order, "edits": int(_EditCount(start.structure, end.structure).cost(order))}]
+    else:
+        mechs = mechanisms(start.structure, end.structure, run_inputs)
     if max_mechanisms:
         mechs = mechs[:max_mechanisms]
     if not mechs:

@@ -48,6 +48,8 @@ def _normalized_path_method(path_min_method: str) -> str:
         "FNEB-TS": "FSM-TS",
         "FNEBTS": "FSM-TS",
         "MLP-GI": "MLPGI",
+        "SEGSM": "SE-GSM",
+        "SSM": "SE-GSM",
         "GI": "MLPGI",
     }
     return aliases.get(method, method)
@@ -718,7 +720,7 @@ class RunInputs:
                 "do_elem_step_checks": True,
                 "v": False,
             }
-        elif path_method == "GSM":
+        elif path_method in ("GSM", "SE-GSM"):
             default_kwds = {
                 "executable": None,  # falls back to $GSM_EXECUTABLE, then "gsm"
                 "nnodes": 9,
@@ -770,6 +772,10 @@ class RunInputs:
                 "hessian_minima_rescue_displacement": 0.3,
                 "verbosity": 1,
             }
+            if path_method == "SE-GSM":
+                # Single-ended GSM inside MSMEP (mepd.pathminimizers.segsm.SEGSMPath): split first, remap.
+                default_kwds.update({"nnodes": 30, "remap": False, "explore_mechanisms": 5, "split_drop_kcal": 0.5,
+                                     "max_returns": 2, "timeout_s": 3600.0, "early_stop_on_minima": False})
 
         if self.path_min_inputs is None:
             self.path_min_inputs = SimpleNamespace(**default_kwds)

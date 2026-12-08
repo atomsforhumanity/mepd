@@ -984,13 +984,18 @@ class SegsmParams(Params):
                           "12-atom pair, 1 per end took minutes, 5 per end hours.", cli="--n-conformers", ge=1)
     directions: Literal["both", "forward"] = P("both", "Directions", "both: runs from the reactant and from the "
                                                "product; forward: from the reactant only.", cli="--directions")
-    remap: bool = P(True, "Re-map at each intermediate", "Choose the fewest-edit atom mapping again from every new "
-                    "intermediate to the other end before the next string.", cli="--remap", kind="toggle")
+    mapping: Literal["explore", "given"] = P(
+        "explore", "Atom mapping", "explore: every mechanism SLAPMapper and Explore mechanisms find, a run each. given: "
+        "only the bond changes between the two structures as they are (same atom order: ends you mapped yourself).",
+        cli="--mapping", labels={"explore": "Explore mechanisms", "given": "As given"})
+    remap: bool = P(False, "Re-map at each intermediate", "Choose the fewest-edit atom mapping again from every new "
+                    "intermediate to the other end before the next string. Off: each run keeps its mechanism's mapping "
+                    "(for ends you mapped yourself, the bond changes you gave).", cli="--remap", kind="toggle")
     explore_mechanisms: int = P(5, "Explore mechanisms", "Mechanisms beyond SLAPMapper's fewest-edit ones; each "
                                 "one is a run per conformer and direction.", cli="--explore-mechanisms", ge=0,
-                                group="Mechanisms")
+                                group="Mechanisms", requires="mapping=explore")
     max_mechanisms: int = P(0, "Mechanisms at most", "Use only this many mechanisms, fewest edits first (0 = all).",
-                            cli="--max-mechanisms", ge=0, group="Mechanisms")
+                            cli="--max-mechanisms", ge=0, group="Mechanisms", requires="mapping=explore")
     max_continuations: int = P(4, "Intermediates per run", "Most new intermediates one run goes on from.",
                                cli="--max-continuations", ge=0, group="Strings", advanced=True)
     max_returns: int = P(2, "Retries after a return", "Most times a run drives again after a string comes back to "

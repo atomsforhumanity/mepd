@@ -1764,7 +1764,7 @@ def optimize(
         raise typer.Exit(code=1)
 
 
-_DEFAULT_INPUTS_PATH_METHODS = ("NEB", "FNEB", "FSM-TS", "NEB-DLF", "GEOMETRIC-NEB", "GSM", "MLPGI")
+_DEFAULT_INPUTS_PATH_METHODS = ("NEB", "FNEB", "FSM-TS", "NEB-DLF", "GEOMETRIC-NEB", "GSM", "SE-GSM", "MLPGI")
 
 
 @app.command("models")
