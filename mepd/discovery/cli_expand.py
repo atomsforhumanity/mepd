@@ -641,6 +641,15 @@ def expand(
         "(the band's rise inside the piece above the connected end) and the gate takes max(estimate, higher end) as "
         "the leg's top; legs above it are listed as above_estimate and tested again each pass; the front is taken "
         "lowest estimate first. 'off' (default): the higher end."),
+    leg_order: str = typer.Option(
+        "registered", "--leg-order",
+        help="With --split-intermediates connected: 'scout' searches the legs that pass the gate lowest scout first "
+        "(the highest g-xTB energy, this run's engine, along a 10-image geodesic interpolation between each piece's "
+        "two ends; lowest over the leg's pieces). It orders, never filters. 'registered' (default): today's order."),
+    leg_batch: int = typer.Option(
+        0, "--leg-batch",
+        help="With --split-intermediates connected: at most this many legs per pass (the rest stay open for the next "
+        "pass). 0 (default): every gate-passing leg."),
     standard_state: str = typer.Option("1M", "--standard-state",
                                        help="With --kinetics-energy free: '1M' (solution) or '1atm' (gas)."),
     mirror_images: bool = typer.Option(
@@ -898,6 +907,17 @@ def expand(
         raise typer.BadParameter("--leg-filter must be off or band.")
     if leg_mode != "off" and split_mode != "connected":
         typer.echo("WARNING: --leg-filter acts only with --split-intermediates connected; it changes nothing here.")
+    order_mode = str(leg_order).strip().lower() if isinstance(leg_order, str) else "registered"
+    if order_mode not in ("registered", "scout"):
+        raise typer.BadParameter("--leg-order must be registered or scout.")
+    batch_n = int(leg_batch) if isinstance(leg_batch, int) else 0
+    if (order_mode != "registered" or batch_n) and split_mode != "connected":
+        typer.echo("WARNING: --leg-order / --leg-batch act only with --split-intermediates connected; they change "
+                   "nothing here.")
+    if batch_n < 0:
+        typer.echo(f"WARNING: --leg-batch {batch_n} is below 0; it means no limit (as 0).")
+    if order_mode == "scout" and leg_mode == "band":
+        typer.echo("WARNING: --leg-order scout with --leg-filter band is not a tested combination.")
     if split_mode != "populated" and (steer != "access" or str(refine_mode).lower() != "channels"):
         typer.echo(f"WARNING: --split-intermediates {split_mode} acts on the channel sampling of --steer access "
                    "--refine channels; with these settings it changes nothing.")
@@ -1066,6 +1086,8 @@ def expand(
                 state_file=output / "expand_state.pkl", resume=resume is True, known=known_spec,
                 procedure=procedure, split_intermediates=split_mode,
                 **({"leg_filter": leg_mode} if leg_mode != "off" else {}),
+                **({"leg_order": order_mode} if order_mode != "registered" else {}),
+                **({"leg_batch": batch_n} if batch_n > 0 else {}),
                 validate_minima={"frequency_cutoff": validation["hessian_minimum_frequency_cutoff"],
                                  "rescue_displacement": validation["hessian_minima_rescue_displacement"]}
                 if validation else None,
@@ -1105,7 +1127,9 @@ def expand(
                      "allow_radicals": allow_radicals, "allow_zwitterions": allow_zwitterions,
                      "hessian_validation": bool(validation),
                      **({"split_intermediates": split_mode} if split_mode != "populated" else {}),
-                     **({"leg_filter": leg_mode} if leg_mode != "off" else {})},
+                     **({"leg_filter": leg_mode} if leg_mode != "off" else {}),
+                     **({"leg_order": order_mode} if order_mode != "registered" else {}),
+                     **({"leg_batch": batch_n} if batch_n > 0 else {})},
         "seed_energy": float(result.species[0].node.energy) if result.species[0].node._cached_energy is not None else None,
         "species": [{"index": k, "smiles": s.smiles, "round": s.round, "energy": float(s.node.energy),
                      "rel_energy_kcal": s.rel_energy_kcal, "loosely_minimized": s.loose, "validation": s.validation, "file": str(species_files[k]),

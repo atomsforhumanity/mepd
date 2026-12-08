@@ -640,6 +640,35 @@ def piece_band_deltas(piece_file) -> Optional[tuple]:
     return ((top - float(energies[i])) * HARTREE_TO_KCAL_PER_MOL, (top - float(energies[j])) * HARTREE_TO_KCAL_PER_MOL)
 
 
+def scout_pieces(files, engine, charge: int = 0, multiplicity: int = 1, nimages: int = 10) -> dict:
+    """{piece file: (highest energy, energy at the start frame, at the end frame, atom count) in Hartree, or an error
+    string}: a geodesic interpolation (`mepd.interpolate`, `nimages`) between each piece's two frames, `engine`'s
+    energies for all images of all pieces in one call (its own parallelism)."""
+    import mepd
+    from mepd.qcdata_structure_helpers import read_multiple_structure_from_file
+
+    out, chains = {}, []
+    for f in files:
+        try:
+            fr = read_multiple_structure_from_file(f, charge=charge, spinmult=multiplicity)
+            nodes = list(mepd.interpolate(StructureNode(structure=fr[0]), StructureNode(structure=fr[-1]),
+                                          nimages=nimages).nodes)
+            chains.append((f, nodes, len(fr[0].symbols)))
+        except Exception as exc:
+            out[f] = f"{type(exc).__name__}: {exc}"[:300]
+    flat = [n for _, nodes, _ in chains for n in nodes]
+    try:
+        if flat:
+            engine.compute_energies(flat)
+        for f, nodes, n_at in chains:
+            E = [float(n.energy) for n in nodes]
+            out[f] = (max(E), E[0], E[-1], n_at)
+    except Exception as exc:
+        for f, _, _ in chains:
+            out.setdefault(f, f"{type(exc).__name__}: {exc}"[:300])
+    return out
+
+
 def _open_structure(fp):
     from qcdata import Structure
 
@@ -1410,6 +1439,7 @@ def expand_network(
     state_file: Optional[Path] = None, resume: bool = False, schedule: str = "rounds",
     time_budget_s: Optional[float] = None, known: Optional[dict] = None, settle_kcal: Optional[float] = None,
     procedure: str = "classic", split_intermediates: str = "populated", leg_filter: str = "off",
+    leg_order: str = "registered", leg_batch: int = 0,
 ) -> ExpansionResult:
     """Breadth-first network expansion from `seed`. Each round proposes
     products of every species found in the previous round (within
@@ -1536,6 +1566,13 @@ def expand_network(
     at its higher end but not at its estimate is "above_estimate" (listed, tested again every pass). The front is
     taken lowest estimate first; rounds[*]["obligation_passes"] records its size per pass. Default "off".
 
+    `leg_order="scout"` (with split_intermediates="connected"): the legs that pass the gate are searched lowest scout
+    first. A leg's scout is the lowest, over its pieces, of the highest energy along a 10-image geodesic interpolation
+    between the piece's two end frames (this run's engine), relative to the seed (a subsystem piece through its
+    lower-energy end and the leg's lower-energy species); it orders, never filters: a leg whose scout fails is
+    searched last. `leg_batch` N > 0: a pass searches at most N legs (in the order above, else today's), the others
+    stay open for the next pass with its gate and scouts. Defaults ("registered", 0): today's behaviour.
+
     `split_intermediates` (steer="access" with `refine`): what happens to the intermediates where a path search
     split. "populated" (default): as above -- a piece left at a channel search's depth limit is searched only
     once the kinetics put material at one of its ends, and its far end becomes a species only then. Otherwise
@@ -1564,6 +1601,10 @@ def expand_network(
     if leg_filter not in ("off", "band"):
         raise ValueError(f"leg_filter must be 'off' or 'band', got {leg_filter!r}.")
     band_filter = leg_filter == "band" and split_mode == "connected"
+    if leg_order not in ("registered", "scout"):
+        raise ValueError(f"leg_order must be 'registered' or 'scout', got {leg_order!r}.")
+    scout_order = leg_order == "scout" and split_mode == "connected"
+    batch_legs = int(leg_batch) if split_mode == "connected" and int(leg_batch or 0) > 0 else 0
     if schedule not in ("rounds", "async"):
         raise ValueError(f"schedule must be 'rounds' or 'async', got {schedule!r}.")
     if schedule == "async":
@@ -1623,6 +1664,8 @@ def expand_network(
         fingerprint["split_intermediates"] = split_mode
     if fingerprint is not None and band_filter:
         fingerprint["leg_filter"] = leg_filter
+    if fingerprint is not None and scout_order:
+        fingerprint["leg_order"] = leg_order
     known_runs = list((known or {}).get("runs") or [])
     if fingerprint is not None and known:   # a resume must be given the same earlier runs, unchanged
         from mepd.discovery.known import fingerprint as known_fingerprint
@@ -3278,6 +3321,47 @@ def expand_network(
         vals = [e for e in (_leg_est(ob, k) for k in ends) if e is not None]
         return min(vals) if vals else None
 
+    scout_cache: dict = {}        # piece file -> (peak, E start frame, E end frame, atoms) in Hartree, or an error string
+    scout_time = [0.0]
+    leg_sel: dict = {}
+
+    def _scout_pieces(files: list) -> None:
+        """Scout raw values for the piece files not cached yet (`scout_pieces`)."""
+        import time as _tm
+
+        todo = [f for f in dict.fromkeys(files) if f and f not in scout_cache]
+        if not todo:
+            return
+        t0 = _tm.monotonic()
+        scout_cache.update(scout_pieces(todo, engine, int(seed.structure.charge), int(seed.structure.multiplicity)))
+        scout_time[0] += _tm.monotonic() - t0
+
+    def _leg_scout(ob: dict) -> Optional[float]:
+        """The leg's scout (kcal/mol above the seed) from the cached pieces, or None (recorded in ob["scout_error"])."""
+        vals, errs = [], []
+        n_seed = len(seed.structure.symbols)
+        for f in ob.get("pieces") or []:
+            raw = scout_cache.get(f)
+            if raw is None:
+                continue
+            if isinstance(raw, str):
+                errs.append(raw)
+                continue
+            peak, e_s, e_e, n_at = raw
+            if n_at == n_seed:
+                vals.append((peak - e0) * HARTREE_TO_KCAL_PER_MOL)
+            else:
+                low = ob["a"] if _rel_kcal(ob["a"]) <= _rel_kcal(ob["b"]) else ob["b"]
+                vals.append(_rel_kcal(low) + (peak - min(e_s, e_e)) * HARTREE_TO_KCAL_PER_MOL)
+        ob["scout_pieces"] = len(vals)
+        if vals:
+            ob["scout_kcal"] = min(vals)
+            ob.pop("scout_error", None)
+            return ob["scout_kcal"]
+        ob["scout_kcal"] = None
+        ob["scout_error"] = errs[0] if errs else "no piece file"
+        return None
+
     def _order_kcal(a: int, b: int) -> float:
         if band_filter:
             ob = obligations.get(frozenset((a, b)))
@@ -3353,6 +3437,10 @@ def expand_network(
                          "pieces": len(ob["pieces"]), "piece_files": ob["pieces"],
                          **({"est_kcal": None if _leg_est_kcal(ob) is None else round(_leg_est_kcal(ob), 3)}
                             if band_filter else {}),
+                         **({"scout_kcal": None if ob.get("scout_kcal") is None else round(ob["scout_kcal"], 3),
+                             "scout_pieces": ob.get("scout_pieces", 0),
+                             **({"scout_error": ob["scout_error"]} if ob.get("scout_error") and "scout_kcal" in ob else {})}
+                            if scout_order and "scout_kcal" in ob else {}),
                          **({"why": ob["why"]} if ob.get("why") else {})})
         kinds = ("connected", "undecided", "open", "above_bound", "above_cutoff", "no_connected_end",
                  "already_sampled") + (("above_estimate",) if band_filter else ())
@@ -3361,7 +3449,9 @@ def expand_network(
                **counts, **split_tally,
                "species_from_splits": [k for k, sp in enumerate(result.species)
                                        if (getattr(sp, "found_by", None) or {}).get("source") == "split"],
-               "cutoff_kcal": access_cutoff_kcal, "list": rows}
+               "cutoff_kcal": access_cutoff_kcal, "list": rows,
+               **({"leg_order": leg_order, "scout_seconds": round(scout_time[0], 2)} if scout_order else {}),
+               **({"leg_batch": batch_legs} if batch_legs else {})}
         if split_mode == "connected":
             out["connected_species"] = sorted(_connected())
             out["front"] = {k: counts[k] for k in ("connected", "undecided", "open")}
@@ -3429,16 +3519,28 @@ def expand_network(
             if ok:
                 todo.append((key, st.a, st.b))
                 keys.add(key)
+        legs = []
         for key, ob in obligations.items():
             if ob["status"] == "open" and key not in refined and key not in keys and _leg_pass(ob)[1]:
-                todo.append((key, ob["a"], ob["b"]))
+                (legs if (scout_order or batch_legs) else todo).append((key, ob["a"], ob["b"]))
                 keys.add(key)
         for key in sorted(proposed_pairs - refined - keys, key=sorted):
             a, b = sorted(key)
             if a in hot or b in hot:
                 todo.append((key, a, b))
         todo.sort(key=lambda t: (_order_kcal(t[1], t[2]), not (t[1] in hot or t[2] in hot)))
-        return todo
+        if not (scout_order or batch_legs):
+            return todo
+        # the gate-passing legs: today's order, or lowest scout first (a failed scout last); at most leg_batch of them
+        legs.sort(key=lambda t: (_order_kcal(t[1], t[2]), not (t[1] in hot or t[2] in hot)))
+        if scout_order:
+            _scout_pieces([f for key, _, _ in legs for f in obligations[key].get("pieces") or []])
+            sc = {key: _leg_scout(obligations[key]) for key, _, _ in legs}
+            legs.sort(key=lambda t: (sc[t[0]] is None, sc[t[0]] if sc[t[0]] is not None else 0.0))
+        chosen = legs[:batch_legs] if batch_legs else legs
+        leg_sel.update(searched=[{"a": a, "b": b, "scout_kcal": obligations[key].get("scout_kcal")}
+                                 for key, a, b in chosen], waiting=len(legs) - len(chosen), gate_passing=len(legs))
+        return todo + chosen
 
     def _sampled(a: int, b: int) -> tuple:
         """((structures, label) step a-b's channel sampling runs on, their subsystem or None): the two species,
@@ -3523,6 +3625,15 @@ def expand_network(
             todo = _refine_todo(kinetic)
             why = ("time budget" if time_budget_s and _t_mod.monotonic() - split_t0 > float(time_budget_s)
                    else "stop requested" if search_control.stop_requested() else None) if todo else None
+            if (scout_order or batch_legs) and not band_filter:   # this pass: the legs it searches, in order, and those left
+                rec.setdefault("obligation_passes", []).append({
+                    "pass": len(rec.get("obligation_passes", [])) + 1, "t": _now(), "calls": 0 if why else len(todo),
+                    "legs_searched": [] if why else list(leg_sel.get("searched", [])),
+                    "gate_passing_legs": leg_sel.get("gate_passing", 0),
+                    "gate_passing_waiting": leg_sel.get("gate_passing", 0) if why else leg_sel.get("waiting", 0),
+                    "legs": len(obligations), "species": len(result.species), "scout_seconds": round(scout_time[0], 2),
+                    **({"stopped": why} if why else {"closed": True} if not todo else {})})
+                leg_sel.clear()
             if band_filter:   # the front as this pass sees it: unsearched legs through the gate / also through the estimate
                 passes = [_leg_pass(ob) for ob in obligations.values() if ob["status"] == "open"]
                 rec.setdefault("obligation_passes", []).append({

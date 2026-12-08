@@ -439,3 +439,95 @@ def test_band_filter_keeps_a_leg_whose_band_rises_above_the_cutoff_out_and_lists
 def test_an_unknown_leg_filter_is_refused():
     with pytest.raises(ValueError, match="leg_filter"):
         _run(_Refiner(lambda a, b: (0.2, [])), mode="connected", leg_filter="nope")
+
+
+# ---- leg_order="scout" / leg_batch: an order on the front, never a filter (the scout itself stubbed)
+
+def _moved(node, atoms, shift_bohr=6.0):
+    """`node` with `atoms` moved together along x (bonds to the rest broken), same atom order."""
+    import numpy as np
+
+    X = np.array(node.structure.geometry, dtype=float)
+    X[list(atoms), 0] += shift_bohr
+    return node.__class__(structure=node.structure.model_copy(update={"geometry": X}))
+
+
+def _three_legs_script():
+    seed = _node("CO")
+    sym = list(seed.structure.symbols)
+    o = sym.index("O")
+    hs = [i for i, x in enumerate(sym) if x == "H"]
+    X = __import__("numpy").array(seed.structure.geometry)
+    h_o = min(hs, key=lambda i: ((X[i] - X[o]) ** 2).sum())          # the hydroxyl H
+    h_c = next(i for i in hs if i != h_o)
+    # three intermediates, one bond broken each (+0.63 on the stub surface, within the cutoff), same atom order
+    inters = [_moved(seed, [o, h_o]), _moved(seed, [h_c]), _moved(seed, [h_o])]
+
+    def script(a, b):
+        if _is(a, seed) and not any(_is(b, x) for x in inters):
+            return 0.2, [(a, x) for x in inters]          # pieces 0, 1, 2 of the seed's step
+        return 0.2, []
+    return seed, inters, script
+
+
+def _stub_scouts(monkeypatch, values):
+    """values: piece index -> scout kcal above the seed (None: the scout fails)."""
+    import mepd.discovery.network_expansion as ne
+
+    def fake(files, engine, charge=0, multiplicity=1, nimages=10):
+        out = {}
+        for f in files:
+            k = int(f.rsplit("_piece_", 1)[1].split(".")[0])
+            v = values.get(k)
+            out[f] = "RuntimeError: stub failure" if v is None else (-5e-3 + v / KCAL, -5e-3, -5e-3, 6)
+        return out
+    monkeypatch.setattr(ne, "scout_pieces", fake)
+
+
+def _legs_per_pass(res):
+    return [[(x["a"], x["b"]) for x in p["legs_searched"]] for p in res.rounds[0].get("obligation_passes", [])
+            if p.get("legs_searched")]
+
+
+def test_scout_order_with_a_batch_searches_lowest_scout_first_and_leaves_the_rest_open_for_later_passes(monkeypatch):
+    seed, inters, script = _three_legs_script()
+    _stub_scouts(monkeypatch, {0: 30.0, 1: 10.0, 2: None})
+    refine = _Refiner(script)
+    res = _run(refine, mode="connected", seed=seed, leg_order="scout", leg_batch=1)
+    k0, k1, k2 = (_index(res, x) for x in inters)
+    passes = _legs_per_pass(res)
+    assert [len(p) for p in passes] == [1, 1, 1]                       # one leg per pass, the rest waited
+    assert [set(p[0]) for p in passes] == [{0, k1}, {0, k0}, {0, k2}]  # 10, then 30, then the failed scout last
+    assert all(refine.asked_for(seed, x) == 1 for x in inters)         # nothing pruned
+    rows = {frozenset((r["a"], r["b"])): r for r in res.rounds[0]["obligations"]["list"]}
+    assert rows[frozenset((0, k1))]["scout_kcal"] == pytest.approx(10.0, abs=1e-3)
+    assert rows[frozenset((0, k2))]["scout_kcal"] is None and "stub failure" in rows[frozenset((0, k2))]["scout_error"]
+    waits = [p["gate_passing_waiting"] for p in res.rounds[0]["obligation_passes"] if p.get("legs_searched")]
+    assert waits == [2, 1, 0]
+    assert res.rounds[0]["obligations"]["leg_order"] == "scout" and res.rounds[0]["obligations"]["leg_batch"] == 1
+
+
+def test_registered_order_with_a_batch_also_limits_each_pass():
+    seed, inters, script = _three_legs_script()
+    refine = _Refiner(script)
+    res = _run(refine, mode="connected", seed=seed, leg_batch=2)
+    assert [len(p) for p in _legs_per_pass(res)] == [2, 1]
+    assert all(refine.asked_for(seed, x) == 1 for x in inters)
+
+
+def test_scout_order_without_a_batch_searches_the_same_legs_per_pass_as_registered(monkeypatch):
+    seed, inters, script = _three_legs_script()
+    plain = _Refiner(script)
+    _run(plain, mode="connected", seed=seed)
+    _stub_scouts(monkeypatch, {0: 30.0, 1: 10.0, 2: 20.0})
+    seed2, inters2, script2 = _three_legs_script()
+    scouted = _Refiner(script2)
+    res = _run(scouted, mode="connected", seed=seed2, leg_order="scout")
+    assert sorted(l for _, _, l in plain.asked) == sorted(l for _, _, l in scouted.asked)
+    passes = _legs_per_pass(res)
+    assert len(passes) == 1 and len(passes[0]) == 3
+
+
+def test_an_unknown_leg_order_is_refused():
+    with pytest.raises(ValueError, match="leg_order"):
+        _run(_Refiner(lambda a, b: (0.2, [])), mode="connected", leg_order="nope")
