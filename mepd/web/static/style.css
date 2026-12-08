@@ -1710,3 +1710,58 @@ input.invalid { border-color: var(--danger); outline-color: var(--danger); }
 
 /* phones: 16 px inputs, or iOS Safari zooms the page when one takes focus (last, after the controls' own font) */
 @media (max-width: 640px) { input, select, textarea { font-size: 16px; } }
+/* Single-ended GSM, live (SegsmLive.js) */
+.segsm-live { display: flex; flex-direction: column; gap: 10px; }
+.segsm-runs { display: flex; flex-wrap: wrap; gap: 4px; }
+.segsm-run { font: 12px var(--font-mono); border: 1px solid var(--border); background: var(--panel); color: var(--text);
+  border-radius: var(--radius); padding: 2px 7px; cursor: pointer; }
+.segsm-run.on { border-color: var(--accent); background: var(--accent-soft); }
+.segsm-run.growing::before { content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%; margin-right: 5px;
+  background: var(--accent); animation: segsm-pulse 1.2s ease-in-out infinite; }
+.segsm-run.reached { border-left: 3px solid var(--ok); }
+.segsm-run.ended { border-left: 3px solid var(--edge-idle); }
+.segsm-walk { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 2px; font-size: 13px; }
+.segsm-hop { display: inline-flex; align-items: center; gap: 2px; cursor: pointer; }
+.segsm-arrow { position: relative; padding: 0 16px 0 8px; color: var(--muted); font-size: 11px; white-space: nowrap; }
+.segsm-arrow::after { content: "⟶"; position: absolute; right: 0; color: var(--edge-idle); }
+.segsm-arrow.live { color: var(--accent); }
+.segsm-arrow.live::after { color: var(--accent); animation: segsm-pulse 1.2s ease-in-out infinite; }
+.segsm-hop.on .segsm-stop { outline: 2px solid var(--accent); outline-offset: 1px; }
+.segsm-stop { border: 1px solid var(--border-strong); border-radius: var(--radius); padding: 1px 6px; background: var(--node-bg);
+  font-family: var(--font-mono); font-size: 12px; color: var(--text); }
+.segsm-stop.start { background: var(--accent-strong); color: var(--accent-text); border-color: var(--accent-strong); font-family: var(--font-ui); }
+.segsm-stop.end { background: var(--ok-soft); border-color: var(--ok); }
+.segsm-stop.ret { border-style: dashed; color: var(--muted); }
+.segsm-stop.pending { border-style: dotted; color: var(--muted); font-family: var(--font-ui); }
+.segsm-stop.ghost { border-style: dashed; color: var(--muted); background: transparent; font-family: var(--font-ui); }
+.segsm-grid2 { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 12px; align-items: start; }
+@media (max-width: 900px) { .segsm-grid2 { grid-template-columns: minmax(0, 1fr); } }
+.segsm-mol { border: 1px solid var(--border); border-radius: var(--radius); }
+.segsm-caption { margin-top: 4px; }
+.segsm-profile { width: 100%; height: auto; cursor: crosshair; display: block; }
+.segsm-grid { stroke: var(--border); stroke-width: 1; }
+.segsm-tick { fill: var(--muted); font: 10px var(--font-mono); }
+.segsm-band { fill: transparent; } .segsm-band.odd { fill: var(--accent-soft); opacity: .5; }
+.segsm-split { fill: var(--accent-strong); stroke: var(--panel); stroke-width: 1.5; }
+.segsm-split.ret { fill: var(--panel); stroke: var(--muted); }
+.segsm-split.end { fill: var(--ok); }
+.segsm-tip { fill: var(--accent); animation: segsm-pulse 1s ease-in-out infinite; }
+.segsm-gauges { display: flex; flex-direction: column; gap: 4px; }
+.segsm-gauge { display: grid; grid-template-columns: 9.5em minmax(80px, 1fr) 64px 9em 6em; align-items: center; gap: 8px; font-size: 12px; }
+.segsm-gauge-name b { font-weight: 600; }
+.segsm-gauge.break .segsm-gauge-name b { color: var(--danger); }
+.segsm-gauge.add .segsm-gauge-name b { color: var(--accent); }
+.segsm-track { width: 100%; height: 18px; }
+.segsm-rail { stroke: var(--border-strong); stroke-width: 2; }
+.segsm-target { fill: var(--ok-soft); }
+.segsm-start { stroke: var(--muted); stroke-width: 1.5; }
+.segsm-gauge.break .segsm-moved { stroke: var(--danger); stroke-width: 4; }
+.segsm-gauge.add .segsm-moved { stroke: var(--accent); stroke-width: 4; stroke-dasharray: 4 3; }
+.segsm-gauge.break .segsm-knob { fill: var(--danger); } .segsm-gauge.add .segsm-knob { fill: var(--accent); }
+.segsm-knob { stroke: var(--panel); stroke-width: 2; transition: cx .35s ease; }
+.segsm-spark { width: 60px; height: 18px; } .segsm-spark polyline { stroke: var(--muted); stroke-width: 1.2; }
+.segsm-gauge.break .segsm-spark polyline { stroke: var(--danger); } .segsm-gauge.add .segsm-spark polyline { stroke: var(--accent); }
+.segsm-ok { color: var(--ok); font-weight: 600; } .segsm-stuck { color: var(--warn); }
+@keyframes segsm-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .segsm-tip, .segsm-run.growing::before, .segsm-arrow.live::after { animation: none; } .segsm-knob { transition: none; } }
+.segsm-growing { color: var(--accent); }

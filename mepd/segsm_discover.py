@@ -81,11 +81,113 @@ def first_interior_minimum(energies: list, drop_kcal: float) -> Optional[int]:
     return None
 
 
+
+# ------------------------------------------------------------------ live view
+
+class LiveWalk:
+    """One run's walk for a live viewer (kind "segsm", mepd web's SegsmLive): every string so far with its
+    driving coordinates, its energies on the run's scale (kcal/mol above `e_ref`), the driven bonds' lengths at
+    each node, and where it split; the newest string grows while molecularGSM runs. Display only; no-op without a
+    live viewer (MEPD_DRIVE_CHAIN_DIR)."""
+
+    KEEP_FRAMES = 4      # strings whose geometries are kept (older ones keep energies and distances only)
+
+    def __init__(self, stream: str, *, tag: str, direction: str, mechanism: int, symbols: list, e_ref: Optional[float],
+                 start_label: str, target_label: str):
+        from mepd.progress import live_viewer_attached
+
+        self.on = live_viewer_attached()
+        self.stream = stream
+        self.e_ref = e_ref
+        self.data = {"tag": tag, "direction": direction, "mechanism": mechanism, "symbols": [str(x) for x in symbols],
+                     "start_label": start_label, "target_label": target_label, "status": "starting", "stop": None,
+                     "strings": []}
+        self._t = 0.0
+
+    def _kcal(self, e_hartree):
+        return None if e_hartree is None or self.e_ref is None else round((float(e_hartree) - self.e_ref) * KCAL, 3)
+
+    def _write(self, force: bool = False) -> None:
+        if not self.on or (not force and time.time() - self._t < 0.4):
+            return
+        from mepd.progress import write_live_state
+
+        self._t = time.time()
+        strings = self.data["strings"]
+        for st in strings[:-self.KEEP_FRAMES]:
+            st["frames"] = None
+        write_live_state(self.stream, "segsm", self.data)
+
+    @staticmethod
+    def _dists(drive: dict, frames_ang: list) -> dict:
+        import math
+
+        out = {}
+        for kind in ("break", "add"):
+            for i, j in drive.get(kind) or []:
+                out[f"{i}-{j}"] = [round(math.dist(f[3 * i:3 * i + 3], f[3 * j:3 * j + 3]), 3) for f in frames_ang]
+        return out
+
+    def begin(self, index: int, drive: dict, node, came: str) -> None:
+        b = 0.529177210903
+        flat = [round(float(c) * b, 4) for r in node.structure.geometry for c in r]
+        e0 = self._kcal(getattr(node, "_cached_energy", None))
+        self.data["status"] = "growing"
+        self.data["strings"].append({"index": index, "came": came, "drive": {k: [list(p) for p in v] for k, v in drive.items()},
+                                     "e0": e0, "energies": [e0], "frames": [flat], "dist": self._dists(drive, [flat]),
+                                     "split": None, "outcome": None, "gsm": None})
+        self._write(force=True)
+
+    def grow(self, blocks) -> None:
+        st = self.data["strings"][-1]
+        e0 = st["e0"] or 0.0
+        frames = [[round(float(c), 4) for xyz in coords for c in xyz] for _, coords in blocks]
+        st["energies"] = [round(e0 + float(v), 3) for v, _ in blocks]
+        st["frames"] = frames
+        st["dist"] = self._dists(st["drive"], frames)
+        self._write()
+
+    def string_done(self, energies_hartree: list, nodes, gsm_stop: Optional[str], growth: Optional[list] = None) -> None:
+        b = 0.529177210903
+        st = self.data["strings"][-1]
+        frames = [[round(float(c) * b, 4) for r in n.structure.geometry for c in r] for n in nodes]
+        st.update(energies=[self._kcal(e) for e in energies_hartree], frames=frames, dist=self._dists(st["drive"], frames),
+                  gsm=gsm_stop)
+        if growth:
+            st["growth"] = [{"e": [self._kcal(x) for x in g["energies"]], "tip": g["tip"]} for g in growth]
+        self.data["status"] = "splitting"
+        self._write(force=True)
+
+    def split(self, label: str, image: int, energy_hartree, outcome: str, smiles: str = "") -> None:
+        st = self.data["strings"][-1]
+        st["split"] = {"label": label, "image": int(image), "energy": self._kcal(energy_hartree), "smiles": smiles}
+        st["outcome"] = outcome
+        self._write(force=True)
+
+    def failed(self, why: str) -> None:
+        if self.data["strings"]:
+            self.data["strings"][-1]["outcome"] = why
+        self._write(force=True)
+
+    def finish(self, stop: Optional[str], reached: bool) -> None:
+        self.data.update(status="done", stop=stop, reached=bool(reached))
+        if self.on:
+            from mepd.progress import _atomic_json_write, _stream_path
+
+            fp = _stream_path(self.stream)
+            if fp is not None:
+                try:
+                    _atomic_json_write(fp, {"kind": "segsm", "stream": self.stream, "label": self.stream,
+                                            "data": self.data, "updated": time.time(), "finished": True})
+                except Exception:  # noqa: BLE001
+                    pass
+
+
 # ------------------------------------------------------------------ one run
 
 def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap: Optional[Callable] = None,
                    on_pair: Optional[Callable] = None, max_continuations: int = 4, max_returns: int = 2,
-                   drop_kcal: float = 0.5, keep_strings: bool = True) -> dict:
+                   drop_kcal: float = 0.5, keep_strings: bool = True, live: Optional[LiveWalk] = None) -> dict:
     """One run from `start` (a minimum) toward `target` (the other end in `start`'s atom order).
 
     `ssm`: the string's parameters (SEGSM's). `remap(node) -> (new target | None, record)`: re-maps a new endpoint.
@@ -135,19 +237,34 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
         steps.append(rec)
         chain = Chain.model_validate({"nodes": [node, node], "parameters": chain_parameters})
         s = SEGSM(initial_chain=chain, engine=engine, parameters=SimpleNamespace(**ssm), drive=drive)
+        if live is not None:
+            if getattr(node, "_cached_energy", None) is None:
+                try:
+                    node._cached_energy = float(engine.compute_energies([node])[0])
+                except Exception:  # noqa: BLE001
+                    pass
+            live.begin(rec["index"], drive, node, came)
+            s.on_live = live.grow
+            s.keep_growth = live.on
         try:
             s.optimize_chain()
         except SSMFailed as exc:
             rec["ssm"] = dict(exc.record)
             grad_calls += int(exc.record.get("grad_calls") or 0)
             stop = f"no string: {exc}"
+            if live is not None:
+                live.failed(stop)
             break
         except Exception as exc:  # noqa: BLE001
             rec["ssm"] = {"problem": f"{type(exc).__name__}: {exc}"[:300]}
             stop = f"no string: {type(exc).__name__}"
+            if live is not None:
+                live.failed(stop)
             break
         string = s.optimized
         e = [float(n.energy) for n in string.nodes]
+        if live is not None:
+            live.string_done(e, string.nodes, s.record.get("stop"), s.record.pop("growth", None))
         rec["ssm"] = dict(s.record)
         grad_calls += int(s.record.get("grad_calls") or 0)
         rec["string"] = {"energies": e}
@@ -170,9 +287,21 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
         except Exception as exc:  # noqa: BLE001
             rec["split"] = {"problem": f"{type(exc).__name__}: {exc}"[:300]}
             stop = "the split point did not minimize"
+            if live is not None:
+                live.failed(stop)
             break
         y_label = label(y_node, node)
         rec["split"] = {"x_image": x_image, "y_image": y_image, "label": y_label, "energy": energy(y_node)}
+        if live is not None:
+            smi = ""
+            try:
+                from mepd.web.chem import perceive_smiles
+
+                smi = perceive_smiles(y_node.structure) or ""
+            except Exception:  # noqa: BLE001
+                pass
+            live.split(y_label, y_image, energy(y_node), {"A": "returned", "B": "reached the other end"}.get(
+                y_label, "new intermediate"), smi)
         if y_label == "A":
             rec["outcome"] = "returned"
             if n_ret >= max_returns:
@@ -200,10 +329,14 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
             try:
                 new_target, info = remap(node)
                 rec["remap"] = info
+                if live is not None and live.data["strings"]:
+                    live.data["strings"][-1]["remap"] = {k: info.get(k) for k in ("n_mechanisms", "edits")}
                 if new_target is not None:
                     target_bonds = bonds(new_target.structure)
             except Exception as exc:  # noqa: BLE001
                 rec["remap"] = {"problem": f"{type(exc).__name__}: {exc}"[:300]}
+    if live is not None:
+        live.finish(stop, reached)
     return {"steps": steps, "pairs": pairs, "stop": stop, "reached": bool(reached), "grad_calls": grad_calls,
             "wall_s": round(time.time() - t0, 2)}
 
@@ -260,10 +393,13 @@ def _run_job(job: dict) -> dict:
             append_live_event({"event": "reaction", "source": k, "target": job["target_key"]})
         return k
 
+    ends = ("reactant", "product") if job["direction"] == "forward" else ("product", "reactant")
+    live = LiveWalk(f"segsm_{job['tag']}", tag=job["tag"], direction=job["direction"], mechanism=job["mechanism"],
+                    symbols=job["start"]["symbols"], e_ref=e_ref, start_label=ends[0], target_label=ends[1])
     t0 = time.time()
     try:
         res = discover_route(start, target, engine, ssm=job["ssm"], chain_parameters=ri.chain_inputs,
-                             remap=remap if job["remap"] else None, on_pair=on_pair,
+                             remap=remap if job["remap"] else None, on_pair=on_pair, live=live,
                              max_continuations=job["max_continuations"], max_returns=job["max_returns"])
         rec.update(res)
     except Exception as exc:  # noqa: BLE001

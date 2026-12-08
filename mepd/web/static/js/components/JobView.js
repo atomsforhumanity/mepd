@@ -15,6 +15,7 @@ import { ChannelsMap } from './ChannelsMap.js';
 import { OptTree } from './OptTree.js';
 import { ReactorLive } from './ReactorLive.js';
 import { ComplexLive } from './ComplexLive.js';
+import { SegsmLive } from './SegsmLive.js';
 import { ReactionTable, SpawnedSearches } from './Reactions.js';
 import { ReactorStory } from './ReactorStory.js';
 import { RetroRoutes } from './Retro.js';
@@ -41,7 +42,7 @@ function livePaths(progress, now) {
   if (!Object.keys(streams).length && progress?.chain) streams.main = progress.chain;  // older jobs
   const out = [];
   for (const [name, st] of Object.entries(streams)) {
-    if (st.kind === 'queue' || st.kind === 'kinetics' || st.kind === 'phase') continue;   // whole-state streams: AsyncLive and the live network show them
+    if (st.kind === 'queue' || st.kind === 'kinetics' || st.kind === 'phase' || st.kind === 'segsm') continue;   // whole-state streams: AsyncLive, the live network and SegsmLive show them
     const age = st.updated ? now - st.updated : Infinity;
     const state = st.finished ? (st.status === 'failed' ? 'failed' : 'done') : age < 30 ? 'running' : 'idle';
     if (st.kind === 'morph') {
@@ -197,6 +198,7 @@ function LivePanel({ job }) {
       ${nano && html`<${SpawnedSearches} job=${job} />`}
       ${fg && (fg.kind === 'minimization' || fg.kind === 'sampling') && html`<${MinimizationLive} job=${job} fg=${fg} />`}
       <${AsyncLive} progress=${progress} />
+      ${Object.values(progress?.streams || {}).some((st) => st.kind === 'segsm') && html`<${SegsmLive} job=${job} progress=${progress} />`}
       ${(reactions.length > 0 || job.op === 'graph-enumeration') && html`<${NetworkLive} job=${job} reactions=${reactions} />`}
       ${fg && fg.kind !== 'minimization' && fg.kind !== 'sampling' && html`
         <div class="card-block live-path">

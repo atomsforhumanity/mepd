@@ -38,6 +38,33 @@ _NO_STRING = (("Max'd out nodes", "ran out of nodes while growing"),
               ("didn't find any isomers", "no driving coordinate read"))
 
 
+GROWTH_FRAMES = 60
+
+
+def _growth(log: Path) -> list:
+    """Snapshots of the string as it grew: after each gradient request, every node's latest energy (Hartree), node
+    order; thinned to GROWTH_FRAMES (the last kept)."""
+    import json
+
+    snaps, latest = [], {}
+    try:
+        lines = log.read_text().splitlines()
+    except OSError:
+        return []
+    for line in lines:
+        try:
+            r = json.loads(line)
+            latest[int(r["node"])] = float(r["E"])
+        except (ValueError, KeyError, TypeError):
+            continue
+        keys = sorted(latest)
+        snaps.append({"energies": [latest[k] for k in keys], "tip": keys.index(int(r["node"]))})
+    if len(snaps) > GROWTH_FRAMES:
+        step = len(snaps) / GROWTH_FRAMES
+        snaps = [snaps[int(i * step)] for i in range(GROWTH_FRAMES - 1)] + [snaps[-1]]
+    return snaps
+
+
 class SSMFailed(RuntimeError):
     """The run wrote no usable string. `record` says how it ended."""
 
@@ -67,6 +94,50 @@ class SEGSM(GSM):
     allow executing programs) and `keep_workdirs`."""
 
     drive: dict = None
+    # Called with the string so far, [(energy above the start in kcal/mol, [[x, y, z] in Angstrom per atom]), ...] in
+    # node order, whenever the engine server reports a new one while molecularGSM runs (a live view,
+    # mepd.segsm_discover.LiveWalk). Display only.
+    on_live: object = None
+    # After the run: how the string grew, rebuilt from the engine server's request log (every gradient request with
+    # its node and energy): up to GROWTH_FRAMES snapshots [{"energies": [Hartree per node so far], "tip": node index
+    # of that request (0 = the start)}]. Display only; set in `record["growth"]` when asked for.
+    keep_growth: bool = False
+
+    def _run_binary(self, workdir: Path, env: dict, start, e_start: float, timeout_s: float):
+        """Run molecularGSM in `workdir`; its exit code, or "timeout". With `on_live`, polls the engine server's
+        live string (live_string.xyz0000) and hands each new one over."""
+        live_path = workdir / "live_string.xyz0000"
+        last = None
+        with open(workdir / "gsm.out", "w") as fh:
+            proc = subprocess.Popen(self._dies_with_parent([self._resolve_executable(), "0", "1"]), cwd=workdir,
+                                    env=env, stdout=fh, stderr=subprocess.STDOUT)
+            t0 = time.time()
+            while True:
+                try:
+                    code = proc.wait(timeout=0.5)
+                    break
+                except subprocess.TimeoutExpired:
+                    pass
+                if time.time() - t0 > timeout_s:
+                    proc.kill()
+                    proc.wait()
+                    return "timeout"
+                if self.on_live is None:
+                    continue
+                try:
+                    mtime = live_path.stat().st_mtime
+                except OSError:
+                    continue
+                if mtime == last:
+                    continue
+                last = mtime
+                try:
+                    blocks = self._parse_string_blocks(live_path.read_text(), len(start.structure.symbols))
+                    if blocks:
+                        self.on_live(blocks)
+                except Exception:  # noqa: BLE001   (a live view must never stop the string)
+                    pass
+        return int(code)
 
     def optimize_chain(self):
         p = self.parameters
@@ -99,13 +170,7 @@ class SEGSM(GSM):
             env = os.environ.copy()
             env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
             env["OMP_NUM_THREADS"] = str(int(getattr(p, "node_threads", None) or 1))
-            try:
-                with open(workdir / "gsm.out", "w") as fh:
-                    done = subprocess.run([self._resolve_executable(), "0", "1"], cwd=workdir, env=env, stdout=fh,
-                                          stderr=subprocess.STDOUT, timeout=float(getattr(p, "timeout_s", 3600)))
-                rec["exit"] = int(done.returncode)
-            except subprocess.TimeoutExpired:
-                rec["exit"] = "timeout"
+            rec["exit"] = self._run_binary(workdir, env, start, e_start, float(getattr(p, "timeout_s", 3600)))
             out = (workdir / "gsm.out").read_text(errors="replace")
             n_calls = counter.read_text().count("\n") if counter.exists() else 0
             self.grad_calls_made += n_calls
@@ -127,6 +192,8 @@ class SEGSM(GSM):
                 rec["problem"] = "NaN in the string"
             if rec["problem"] is not None:
                 raise SSMFailed(rec["problem"], rec)
+            if self.keep_growth:
+                rec["growth"] = _growth(workdir / "requests.log")
             chain = self._parse_stringfile(workdir, start, e_start, self.initial_chain.parameters)
             rec["n_nodes"] = len(chain)
             if len(chain) < 3:
