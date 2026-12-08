@@ -531,3 +531,80 @@ def test_scout_order_without_a_batch_searches_the_same_legs_per_pass_as_register
 def test_an_unknown_leg_order_is_refused():
     with pytest.raises(ValueError, match="leg_order"):
         _run(_Refiner(lambda a, b: (0.2, [])), mode="connected", leg_order="nope")
+
+
+def test_one_failed_image_fails_only_its_own_piece_not_the_whole_batch(tmp_path):
+    """scout_pieces: the batch energy call raises when any image of the bad piece is in it; the retry piece by
+    piece keeps the good pieces' values."""
+    import mepd
+    from mepd.discovery.network_expansion import scout_pieces
+
+    good, bad = _node("CO"), _node("O")
+    gfp, bfp = tmp_path / "good_deferred_0.xyz", tmp_path / "bad_deferred_0.xyz"
+    mepd.write_xyz(gfp, [good.structure, _moved(good, [0]).structure])
+    mepd.write_xyz(bfp, [bad.structure, _moved(bad, [0]).structure])
+
+    class _Flaky(_GraphEngine):
+        def compute_energies(self, nodes):
+            if any(len(n.structure.symbols) == 3 for n in nodes):
+                raise RuntimeError("SCF not converged")
+            return super().compute_energies(nodes)
+    out = scout_pieces([str(gfp), str(bfp)], _Flaky())
+    assert isinstance(out[str(bfp)], str) and "SCF" in out[str(bfp)]
+    assert isinstance(out[str(gfp)], tuple)
+
+
+def test_a_leg_keeps_its_scout_from_a_good_piece_when_another_piece_failed(monkeypatch):
+    import mepd.discovery.network_expansion as ne
+
+    seed, inters, script = _three_legs_script()
+
+    def two_pieces(a, b):
+        kcal, pieces = script(a, b)
+        return kcal, pieces + ([(a, inters[0])] if pieces else [])      # piece 3: a second piece of leg 0
+    def fake(files, engine, charge=0, multiplicity=1, nimages=10):
+        vals = {0: None, 1: 10.0, 2: None, 3: 5.0}                     # leg 0: one failed, one good piece
+        return {f: ("RuntimeError: stub" if vals[int(f.rsplit("_piece_", 1)[1].split(".")[0])] is None else
+                    (-5e-3 + vals[int(f.rsplit("_piece_", 1)[1].split(".")[0])] / KCAL, -5e-3, -5e-3, 6)) for f in files}
+    monkeypatch.setattr(ne, "scout_pieces", fake)
+    refine = _Refiner(two_pieces)
+    res = _run(refine, mode="connected", seed=seed, leg_order="scout", leg_batch=1)
+    k0, k1, k2 = (_index(res, x) for x in inters)
+    assert [set(p[0]) for p in _legs_per_pass(res)] == [{0, k0}, {0, k1}, {0, k2}]   # 5, 10, failed last
+    rows = {frozenset((r["a"], r["b"])): r for r in res.rounds[0]["obligations"]["list"]}
+    assert rows[frozenset((0, k0))]["scout_kcal"] == pytest.approx(5.0, abs=1e-3)
+
+
+def _explore_run(monkeypatch, explore):
+    seed, inters, script = _three_legs_script()
+    _stub_scouts(monkeypatch, {0: 30.0, 1: 10.0, 2: 20.0})
+    refine = _Refiner(script)
+    res = _run(refine, mode="connected", seed=seed, leg_order="scout", leg_batch=1, leg_explore=explore)
+    return res, refine, seed, inters
+
+
+def test_leg_explore_adds_random_legs_from_outside_the_best_and_repeats_its_draw(monkeypatch):
+    res, refine, seed, inters = _explore_run(monkeypatch, 1)
+    k0, k1, k2 = (_index(res, x) for x in inters)
+    first = next(p for p in res.rounds[0]["obligation_passes"] if p.get("legs_searched"))
+    picks = [(x["pick"], {x["a"], x["b"]}) for x in first["legs_searched"]]
+    assert [pk for pk, _ in picks] == ["scout", "random"]
+    assert picks[0][1] == {0, k1}                                  # the best scout (10)
+    assert picks[1][1] in ({0, k0}, {0, k2})                       # one of the other two
+    assert all(refine.asked_for(seed, x) == 1 for x in inters)     # everything searched in the end
+    assert res.rounds[0]["obligations"]["leg_explore"] == 1
+    again, _, _, inters2 = _explore_run(monkeypatch, 1)
+    first2 = next(p for p in again.rounds[0]["obligation_passes"] if p.get("legs_searched"))
+    assert [(x["pick"], x["a"], x["b"]) for x in first2["legs_searched"]] == \
+        [(x["pick"], x["a"], x["b"]) for x in first["legs_searched"]]
+
+
+def test_leg_explore_takes_what_exists_and_is_inert_without_a_batch(monkeypatch):
+    res, refine, seed, inters = _explore_run(monkeypatch, 5)          # 5 asked, 2 others exist: 2 drawn
+    first = next(p for p in res.rounds[0]["obligation_passes"] if p.get("legs_searched"))
+    assert [x["pick"] for x in first["legs_searched"]] == ["scout", "random", "random"]
+    seed, inters, script = _three_legs_script()
+    _stub_scouts(monkeypatch, {0: 30.0, 1: 10.0, 2: 20.0})
+    res = _run(_Refiner(script), mode="connected", seed=seed, leg_order="scout", leg_explore=2)   # no batch
+    assert "leg_explore" not in res.rounds[0]["obligations"]
+    assert all("pick" not in x for p in res.rounds[0]["obligation_passes"] for x in p.get("legs_searched", []))

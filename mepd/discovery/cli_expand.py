@@ -650,6 +650,11 @@ def expand(
         0, "--leg-batch",
         help="With --split-intermediates connected: at most this many legs per pass (the rest stay open for the next "
         "pass). 0 (default): every gate-passing leg."),
+    leg_explore: int = typer.Option(
+        0, "--leg-explore",
+        help="With --leg-order scout and --leg-batch N > 0: each pass also searches this many legs drawn at random "
+        "(fixed seed and the pass number) from the other gate-passing legs, so the tail of the order gets data. 0 "
+        "(default): none."),
     standard_state: str = typer.Option("1M", "--standard-state",
                                        help="With --kinetics-energy free: '1M' (solution) or '1atm' (gas)."),
     mirror_images: bool = typer.Option(
@@ -916,6 +921,12 @@ def expand(
                    "nothing here.")
     if batch_n < 0:
         typer.echo(f"WARNING: --leg-batch {batch_n} is below 0; it means no limit (as 0).")
+    explore_n = int(leg_explore) if isinstance(leg_explore, int) else 0
+    if explore_n < 0:
+        typer.echo(f"WARNING: --leg-explore {explore_n} is below 0; it means 0.")
+    if explore_n > 0 and not (split_mode == "connected" and order_mode == "scout" and batch_n > 0):
+        typer.echo("WARNING: --leg-explore acts only with --split-intermediates connected, --leg-order scout and "
+                   "--leg-batch N > 0; it changes nothing here.")
     if order_mode == "scout" and leg_mode == "band":
         typer.echo("WARNING: --leg-order scout with --leg-filter band is not a tested combination.")
     if split_mode != "populated" and (steer != "access" or str(refine_mode).lower() != "channels"):
@@ -1088,6 +1099,7 @@ def expand(
                 **({"leg_filter": leg_mode} if leg_mode != "off" else {}),
                 **({"leg_order": order_mode} if order_mode != "registered" else {}),
                 **({"leg_batch": batch_n} if batch_n > 0 else {}),
+                **({"leg_explore": explore_n} if explore_n > 0 else {}),
                 validate_minima={"frequency_cutoff": validation["hessian_minimum_frequency_cutoff"],
                                  "rescue_displacement": validation["hessian_minima_rescue_displacement"]}
                 if validation else None,
@@ -1129,7 +1141,9 @@ def expand(
                      **({"split_intermediates": split_mode} if split_mode != "populated" else {}),
                      **({"leg_filter": leg_mode} if leg_mode != "off" else {}),
                      **({"leg_order": order_mode} if order_mode != "registered" else {}),
-                     **({"leg_batch": batch_n} if batch_n > 0 else {})},
+                     **({"leg_batch": batch_n} if batch_n > 0 else {}),
+                     **({"leg_explore": explore_n} if explore_n > 0 and split_mode == "connected" and order_mode == "scout"
+                        and batch_n > 0 else {})},
         "seed_energy": float(result.species[0].node.energy) if result.species[0].node._cached_energy is not None else None,
         "species": [{"index": k, "smiles": s.smiles, "round": s.round, "energy": float(s.node.energy),
                      "rel_energy_kcal": s.rel_energy_kcal, "loosely_minimized": s.loose, "validation": s.validation, "file": str(species_files[k]),

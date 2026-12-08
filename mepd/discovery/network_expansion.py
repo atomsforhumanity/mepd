@@ -640,6 +640,9 @@ def piece_band_deltas(piece_file) -> Optional[tuple]:
     return ((top - float(energies[i])) * HARTREE_TO_KCAL_PER_MOL, (top - float(energies[j])) * HARTREE_TO_KCAL_PER_MOL)
 
 
+EXPLORE_SEED = 20261208   # leg_explore's draws: random.Random(EXPLORE_SEED * 100003 + pass number)
+
+
 def scout_pieces(files, engine, charge: int = 0, multiplicity: int = 1, nimages: int = 10) -> dict:
     """{piece file: (highest energy, energy at the start frame, at the end frame, atom count) in Hartree, or an error
     string}: a geodesic interpolation (`mepd.interpolate`, `nimages`) between each piece's two frames, `engine`'s
@@ -663,9 +666,16 @@ def scout_pieces(files, engine, charge: int = 0, multiplicity: int = 1, nimages:
         for f, nodes, n_at in chains:
             E = [float(n.energy) for n in nodes]
             out[f] = (max(E), E[0], E[-1], n_at)
-    except Exception as exc:
-        for f, _, _ in chains:
-            out.setdefault(f, f"{type(exc).__name__}: {exc}"[:300])
+    except Exception:
+        # one failed image (an SCF that does not converge) failed the whole batch: each piece on its own, so
+        # only a piece whose own images fail is recorded as failed
+        for f, nodes, n_at in chains:
+            try:
+                engine.compute_energies(nodes)
+                E = [float(n.energy) for n in nodes]
+                out[f] = (max(E), E[0], E[-1], n_at)
+            except Exception as exc:
+                out[f] = f"{type(exc).__name__}: {exc}"[:300]
     return out
 
 
@@ -1439,7 +1449,7 @@ def expand_network(
     state_file: Optional[Path] = None, resume: bool = False, schedule: str = "rounds",
     time_budget_s: Optional[float] = None, known: Optional[dict] = None, settle_kcal: Optional[float] = None,
     procedure: str = "classic", split_intermediates: str = "populated", leg_filter: str = "off",
-    leg_order: str = "registered", leg_batch: int = 0,
+    leg_order: str = "registered", leg_batch: int = 0, leg_explore: int = 0,
 ) -> ExpansionResult:
     """Breadth-first network expansion from `seed`. Each round proposes
     products of every species found in the previous round (within
@@ -1571,7 +1581,10 @@ def expand_network(
     between the piece's two end frames (this run's engine), relative to the seed (a subsystem piece through its
     lower-energy end and the leg's lower-energy species); it orders, never filters: a leg whose scout fails is
     searched last. `leg_batch` N > 0: a pass searches at most N legs (in the order above, else today's), the others
-    stay open for the next pass with its gate and scouts. Defaults ("registered", 0): today's behaviour.
+    stay open for the next pass with its gate and scouts. `leg_explore` R > 0 (with scout order and a batch): the
+    pass also searches R legs drawn uniformly at random from the other gate-passing legs (random.Random seeded from a
+    fixed integer and the pass number, over the legs sorted by (a, b)), so the tail of the order gets data too.
+    Defaults ("registered", 0, 0): today's behaviour.
 
     `split_intermediates` (steer="access" with `refine`): what happens to the intermediates where a path search
     split. "populated" (default): as above -- a piece left at a channel search's depth limit is searched only
@@ -1605,6 +1618,7 @@ def expand_network(
         raise ValueError(f"leg_order must be 'registered' or 'scout', got {leg_order!r}.")
     scout_order = leg_order == "scout" and split_mode == "connected"
     batch_legs = int(leg_batch) if split_mode == "connected" and int(leg_batch or 0) > 0 else 0
+    explore_legs = int(leg_explore) if scout_order and batch_legs and int(leg_explore or 0) > 0 else 0
     if schedule not in ("rounds", "async"):
         raise ValueError(f"schedule must be 'rounds' or 'async', got {schedule!r}.")
     if schedule == "async":
@@ -1666,6 +1680,8 @@ def expand_network(
         fingerprint["leg_filter"] = leg_filter
     if fingerprint is not None and scout_order:
         fingerprint["leg_order"] = leg_order
+    if fingerprint is not None and explore_legs:
+        fingerprint["leg_explore"] = explore_legs
     known_runs = list((known or {}).get("runs") or [])
     if fingerprint is not None and known:   # a resume must be given the same earlier runs, unchanged
         from mepd.discovery.known import fingerprint as known_fingerprint
@@ -3451,7 +3467,8 @@ def expand_network(
                                        if (getattr(sp, "found_by", None) or {}).get("source") == "split"],
                "cutoff_kcal": access_cutoff_kcal, "list": rows,
                **({"leg_order": leg_order, "scout_seconds": round(scout_time[0], 2)} if scout_order else {}),
-               **({"leg_batch": batch_legs} if batch_legs else {})}
+               **({"leg_batch": batch_legs} if batch_legs else {}),
+               **({"leg_explore": explore_legs} if explore_legs else {})}
         if split_mode == "connected":
             out["connected_species"] = sorted(_connected())
             out["front"] = {k: counts[k] for k in ("connected", "undecided", "open")}
@@ -3538,8 +3555,19 @@ def expand_network(
             sc = {key: _leg_scout(obligations[key]) for key, _, _ in legs}
             legs.sort(key=lambda t: (sc[t[0]] is None, sc[t[0]] if sc[t[0]] is not None else 0.0))
         chosen = legs[:batch_legs] if batch_legs else legs
-        leg_sel.update(searched=[{"a": a, "b": b, "scout_kcal": obligations[key].get("scout_kcal")}
-                                 for key, a, b in chosen], waiting=len(legs) - len(chosen), gate_passing=len(legs))
+        picks = ["scout"] * len(chosen)
+        if explore_legs:
+            import random
+
+            pass_no = len(result.rounds[-1].get("obligation_passes", [])) + 1
+            rest = sorted(legs[batch_legs:], key=lambda t: (t[1], t[2]))
+            drawn = random.Random(EXPLORE_SEED * 100003 + pass_no).sample(rest, min(explore_legs, len(rest)))
+            chosen = chosen + drawn
+            picks += ["random"] * len(drawn)
+        leg_sel.update(searched=[{"a": a, "b": b, "scout_kcal": obligations[key].get("scout_kcal"),
+                                  **({"pick": pk} if explore_legs else {})}
+                                 for (key, a, b), pk in zip(chosen, picks)],
+                       waiting=len(legs) - len(chosen), gate_passing=len(legs))
         return todo + chosen
 
     def _sampled(a: int, b: int) -> tuple:
