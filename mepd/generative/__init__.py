@@ -11,12 +11,12 @@ ends on the pair). See docs/generative-models.md.
 
 Off by default: nothing in mepd calls this unless asked (`mepd generate ...`).
 """
-from mepd.generative.bundle import (SCHEMA, TASKS, Answer, Piece, Request, Response, pair_request, read_request,
+from mepd.generative.bundle import (SCHEMA, TASKS, Answer, Piece, Request, Response, channels_request, pair_request, read_request,
                                     read_response, write_request, write_response)
 from mepd.generative.check import check_ts, score_table
 from mepd.generative.models import MODELS, Model, get_model, load_model_file, models_for
 from mepd.generative.run import run
 
-__all__ = ["SCHEMA", "TASKS", "Piece", "Request", "Answer", "Response", "pair_request", "read_request",
+__all__ = ["SCHEMA", "TASKS", "Piece", "Request", "Answer", "Response", "pair_request", "channels_request", "read_request",
            "write_request", "read_response", "write_response", "Model", "MODELS", "get_model", "load_model_file",
            "models_for", "run", "check_ts", "score_table"]

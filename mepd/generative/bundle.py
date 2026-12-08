@@ -5,8 +5,8 @@ request.json
     piece: {id, kind, role, ...}; kinds:
       structure  file (xyz, Angstrom), charge, multiplicity, smiles (None when not perceived), energy_kcal
       pair       start, end (structure ids, one atom order), mapped (bool)
-      ts         structure (id), imaginary_cm, ends [ids]
-      path       file (multi-frame xyz), energies_kcal[], path_length[], highest (frame index)
+      ts         structure (id), ends [ids of its IRC ends], barrier_kcal, route, route_kind, connects
+      path       file (multi-frame xyz), n_frames, energies_kcal[], highest (frame index), step (ts piece id)
       network    species [ids], steps [{reactants, products, ts, barrier_kcal}], conditions {}
       atoms      of (piece id), indices[]
 response.json
@@ -108,7 +108,8 @@ def structure_piece(pid: str, node, role: str, energy_kcal: float | None = None)
     s = node.structure
     return Piece(pid, "structure", role, {"file": f"{pid}.xyz", "charge": int(s.charge),
                                           "multiplicity": int(s.multiplicity), "n_atoms": len(s.symbols),
-                                          "smiles": _smiles(node), "energy_kcal": energy_kcal}, node=node)
+                                          "smiles": None if role == "ts" else _smiles(node),   # a TS has no bond perception
+                                          "energy_kcal": energy_kcal}, node=node)
 
 
 def pair_request(start, end, *, task: str = "ts", n: int = 1, seed: int = 0, mapped: bool = True,
@@ -119,6 +120,70 @@ def pair_request(start, end, *, task: str = "ts", n: int = 1, seed: int = 0, map
     pieces = [structure_piece("start", start, "reactant"), structure_piece("end", end, "product"),
               Piece("pair", "pair", "", {"start": "start", "end": "end", "mapped": bool(mapped)})]
     return Request(task=task, pieces=pieces, n=int(n), seed=int(seed), level=dict(level or {}))
+
+
+def _energy(node) -> float | None:
+    try:
+        return float(node.energy)
+    except Exception:
+        return None
+
+
+def channels_request(folder: str | Path, *, task: str = "molecule", routes: str = "lowest",
+                     objective: dict | None = None, n: int = 1, seed: int = 0) -> Request:
+    """A request about what a channel search found (`mepd channels` output folder).
+
+    `routes`: "lowest" (the route whose highest TS is lowest) or "all" (every route from start to end). Pieces: the
+    lowest start and end conformers and their pair; per step a `ts` piece (its TS, its two IRC ends, its barrier)
+    and a `path` piece (the IRC's frames and energies). Energies are kcal/mol above the lowest start conformer
+    (`level.zero`). The default objective asks to lower the barrier of the route's highest step.
+    """
+    from mepd.channel_search import read_channels
+    from mepd.units import HARTREE_TO_KCAL
+
+    res = read_channels(folder)
+    chosen = res.routes if routes == "all" else [r for r in [res.lowest()] if r is not None]
+    if routes not in ("all", "lowest"):
+        raise ValueError(f"routes must be 'lowest' or 'all', not {routes!r}")
+    if not chosen:
+        raise ValueError(f"{folder}: the channel search found no route from start to end.")
+    low = lambda pool: min(pool, key=lambda x: _energy(x) if _energy(x) is not None else float("inf"))  # noqa: E731
+    if not res.start_conformers or not res.end_conformers:
+        raise ValueError(f"{folder}: no conformers/start.xyz and end.xyz to take the ends from.")
+    start, end = low(res.start_conformers), low(res.end_conformers)
+    zero = _energy(start)
+    rel = lambda nd: (None if zero is None or _energy(nd) is None  # noqa: E731
+                      else round((_energy(nd) - zero) * HARTREE_TO_KCAL, 2))
+    pieces = [structure_piece("start", start, "reactant", rel(start)), structure_piece("end", end, "product", rel(end)),
+              Piece("pair", "pair", "", {"start": "start", "end": "end",
+                                         "mapped": list(start.structure.symbols) == list(end.structure.symbols)})]
+    highest = None
+    for i, route in enumerate(chosen):
+        for j, step in enumerate(route.steps):
+            sid = f"r{i}s{j}"
+            ts = structure_piece(f"{sid}_ts", step.ts, "ts", rel(step.ts))
+            pieces.append(ts)
+            ends = []
+            if step.irc is not None:
+                for side, nd in zip("ab", step.irc.ends):
+                    pieces.append(structure_piece(f"{sid}_end_{side}", nd, "intermediate", rel(nd)))
+                    ends.append(f"{sid}_end_{side}")
+                frames = step.irc.nodes
+                e = [rel(x) for x in frames]
+                path_file = f"{sid}_irc.xyz"
+                known = [x for x in e if x is not None]
+                pieces.append(Piece(f"{sid}_path", "path", "irc", {
+                    "file": path_file, "n_frames": len(frames), "energies_kcal": e,
+                    "highest": e.index(max(known)) if known else None, "step": sid}, node=frames))
+            pieces.append(Piece(sid, "ts", "", {"structure": f"{sid}_ts", "ends": ends, "barrier_kcal": rel(step.ts),
+                                                "route": i, "route_kind": route.kind, "connects": step.connects}))
+            if i == 0 and rel(step.ts) is not None and (highest is None or rel(step.ts) > highest[1]):
+                highest = (sid, rel(step.ts))
+    if objective is None and highest is not None:
+        objective = {"kind": "lower_barrier", "step": highest[0], "baseline_kcal": highest[1]}
+    return Request(task=task, pieces=pieces, objective=dict(objective or {}), n=int(n), seed=int(seed),
+                   level={"zero": "lowest start conformer", "source": str(folder),
+                          "method": (res.stats or {}).get("engine") or None})
 
 
 def write_request(request: Request, folder: str | Path) -> Path:
@@ -132,6 +197,9 @@ def write_request(request: Request, folder: str | Path) -> Path:
     folder.mkdir(parents=True, exist_ok=True)
     for p in request.of_kind("structure"):
         write_xyz(folder / p.data["file"], p.node)
+    for p in request.of_kind("path"):
+        if p.node is not None:
+            write_xyz(folder / p.data["file"], p.node)
     doc = {"schema": SCHEMA, "task": request.task, "pieces": [p.to_json() for p in request.pieces],
            "objective": request.objective, "constraints": request.constraints, "n": request.n, "seed": request.seed,
            "level": request.level}

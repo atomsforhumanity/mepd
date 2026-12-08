@@ -83,8 +83,11 @@ def models_cmd(as_json: bool = typer.Option(False, "--json", help="Print JSON.")
 
 @generate_app.command("request")
 def request_cmd(
-        start: Path = typer.Argument(..., exists=True, help="Reactant xyz."),
-        end: Path = typer.Argument(..., exists=True, help="Product xyz, same atom order."),
+        start: Optional[Path] = typer.Argument(None, help="Reactant xyz."),
+        end: Optional[Path] = typer.Argument(None, help="Product xyz, same atom order."),
+        from_channels: Optional[Path] = typer.Option(None, "--from-channels", help="A `mepd channels` output "
+                                                     "folder: its ends, TSs, IRC paths and barriers as the pieces."),
+        routes: str = typer.Option("lowest", "--routes", help="With --from-channels: lowest | all."),
         output: Path = typer.Option(..., "--output", "-o", help="Folder to write the request to."),
         task: str = typer.Option("ts", "--task", help="What to ask for (ts, path)."),
         n: int = typer.Option(1, "-n", help="How many answers to ask for."),
@@ -93,10 +96,23 @@ def request_cmd(
         multiplicity: Optional[int] = typer.Option(None, "--multiplicity"),
         unmapped: bool = typer.Option(False, "--unmapped", help="The atom order is not an atom mapping.")):
     """Write the request folder a model would get, without running one."""
-    from mepd.generative import write_request
+    from mepd.generative import channels_request, write_request
 
-    folder = write_request(_pair(start, end, charge, multiplicity, task, n, seed, unmapped), output)
-    typer.echo(f"Request written to {folder}")
+    try:
+        if from_channels is not None:
+            req = channels_request(from_channels, task="molecule" if task == "ts" else task, routes=routes, n=n,
+                                   seed=seed)
+        elif start is None or end is None or not start.exists() or not end.exists():
+            raise typer.BadParameter("give a reactant and a product xyz, or --from-channels")
+        else:
+            req = _pair(start, end, charge, multiplicity, task, n, seed, unmapped)
+        folder = write_request(req, output)
+    except (ValueError, FileNotFoundError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1)
+    kinds = {k: len(req.of_kind(k)) for k in ("structure", "pair", "ts", "path")}
+    typer.echo(f"Request ({req.task}) written to {folder}: " + ", ".join(f"{v} {k}" for k, v in kinds.items() if v)
+               + (f"; objective {json.dumps(req.objective)}" if req.objective else ""))
 
 
 @generate_app.command("ts")

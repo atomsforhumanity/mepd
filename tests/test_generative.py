@@ -146,3 +146,34 @@ def test_a_response_made_by_hand_gets_the_same_guards(pair, tmp_path):
 
     with pytest.raises(ValueError, match="takes ts_guess"):
         check_ts(pair_request(*pair), Response({}, [Answer("product", "")]), None)
+
+
+def test_request_from_a_channels_run(pair, tmp_path):
+    try:
+        eng = mepd.engine("gxtb")
+        mepd.energies(list(pair), eng)
+    except Exception as exc:
+        pytest.skip(f"g-xTB not usable here: {exc}")
+    from mepd.chain import Chain
+    from mepd.generative import channels_request
+    from mepd.inputs import ChainInputs
+
+    ts = mepd.find_ts(run("geodesic", pair_request(*pair), tmp_path / "g", engine=eng).answers and mepd.load(
+        tmp_path / "g" / "response" / "ts_0.xyz"), eng)
+    mepd.energies(ts, eng)
+    path = mepd.irc(ts, eng).path
+    mepd.energies(path.nodes, eng)
+    out = tmp_path / "chan"
+    for name, nodes in (("conformers/start", [pair[0]]), ("conformers/end", [pair[1]]),
+                        ("channels/channel_0/ts", [ts]), ("channels/channel_0/irc", path.nodes)):
+        (out / name).parent.mkdir(parents=True, exist_ok=True)
+        Chain.model_validate({"nodes": nodes, "parameters": ChainInputs()}).write_to_disk(out / f"{name}.xyz")
+    req = channels_request(out)
+    assert req.task == "molecule" and req.objective["kind"] == "lower_barrier" and req.objective["step"] == "r0s0"
+    assert 45 < req.objective["baseline_kcal"] < 57
+    step = req.piece("r0s0")
+    assert step.data["ends"] == ["r0s0_end_a", "r0s0_end_b"] and req.piece("r0s0_ts").data["smiles"] is None
+    folder = write_request(req, tmp_path / "req")
+    assert (folder / "r0s0_irc.xyz").exists() and (folder / "r0s0_ts.xyz").exists()
+    back = read_request(folder)
+    assert back.piece("r0s0_path").data["n_frames"] == len(path.nodes) and back.objective == req.objective

@@ -3,7 +3,8 @@
 Status: draft for Jan. Built so far (branch `generative-interface`, `mepd/generative/`, `mepd generate`): the
 request and response folders, the model file, the command and import-path runners, and task `ts` with its check
 and the geodesic baseline; and the path method `MODEL-TS` (a model's TS guess in place of FSM-TS's string, FSM-TS's
-checks after it, FSM-TS as the fallback). The endpoint runner, the other tasks' checks, `bench` and the web part are not built.
+checks after it, FSM-TS as the fallback). `mepd generate request --from-channels DIR` writes a channels run's ends, TSs, IRC
+paths and barriers as pieces, with the default objective of lowering the highest step's barrier. The endpoint runner, the other tasks' checks, `bench` and the web part are not built.
 A structure's `energy_kcal` and the request's `level` are not filled yet. Owed before any merge: manual page,
 llms.txt line.
 
