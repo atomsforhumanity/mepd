@@ -640,6 +640,7 @@ def piece_band_deltas(piece_file) -> Optional[tuple]:
     return ((top - float(energies[i])) * HARTREE_TO_KCAL_PER_MOL, (top - float(energies[j])) * HARTREE_TO_KCAL_PER_MOL)
 
 
+KEEP_LOWER_TS_KCAL = 0.1   # keep_lower_ts: an earlier verified TS this much lower than the lowest direct channel stays
 EXPLORE_SEED = 20261208   # leg_explore's draws: random.Random(EXPLORE_SEED * 100003 + pass number)
 
 
@@ -1450,6 +1451,7 @@ def expand_network(
     time_budget_s: Optional[float] = None, known: Optional[dict] = None, settle_kcal: Optional[float] = None,
     procedure: str = "classic", split_intermediates: str = "populated", leg_filter: str = "off",
     leg_order: str = "registered", leg_batch: int = 0, leg_explore: int = 0,
+    keep_lower_ts: bool = False, channels_retry: str = "none",
 ) -> ExpansionResult:
     """Breadth-first network expansion from `seed`. Each round proposes
     products of every species found in the previous round (within
@@ -1586,6 +1588,17 @@ def expand_network(
     fixed integer and the pass number, over the legs sorted by (a, b)), so the tail of the order gets data too.
     Defaults ("registered", 0, 0): today's behaviour.
 
+    `keep_lower_ts`: when a pair's channel sampling returns direct channels, an earlier verified step of the pair
+    (not a path peak) whose TS lies more than KEEP_LOWER_TS_KCAL below the lowest of them stays (by default every
+    earlier step of the pair is replaced). channels_log records them ("kept_lower").
+
+    `channels_retry="neb"` (with a `refine` that has `.retry`): after a channel sampling that gave no verified direct
+    step within the cutoff but rejected at least one saddle within it because both its IRC ends are the same species,
+    the conformer pairs that gave those saddles are searched once more with NEB (`refine.retry`); verified steps join
+    as the call's own would. "Within the cutoff": with split_intermediates="connected" the gate's own test (the
+    route over that energy keeps its span within the cutoff, `_leg_ok`), else the energy above the seed; no cutoff:
+    always. One retry per call; channels_log records it ("retry").
+
     `split_intermediates` (steer="access" with `refine`): what happens to the intermediates where a path search
     split. "populated" (default): as above -- a piece left at a channel search's depth limit is searched only
     once the kinetics put material at one of its ends, and its far end becomes a species only then. Otherwise
@@ -1619,6 +1632,9 @@ def expand_network(
     scout_order = leg_order == "scout" and split_mode == "connected"
     batch_legs = int(leg_batch) if split_mode == "connected" and int(leg_batch or 0) > 0 else 0
     explore_legs = int(leg_explore) if scout_order and batch_legs and int(leg_explore or 0) > 0 else 0
+    if channels_retry not in ("none", "neb"):
+        raise ValueError(f"channels_retry must be 'none' or 'neb', got {channels_retry!r}.")
+    retry_neb = channels_retry == "neb" and getattr(refine, "retry", None) is not None
     if schedule not in ("rounds", "async"):
         raise ValueError(f"schedule must be 'rounds' or 'async', got {schedule!r}.")
     if schedule == "async":
@@ -1682,6 +1698,10 @@ def expand_network(
         fingerprint["leg_order"] = leg_order
     if fingerprint is not None and explore_legs:
         fingerprint["leg_explore"] = explore_legs
+    if fingerprint is not None and keep_lower_ts:
+        fingerprint["keep_lower_ts"] = True
+    if fingerprint is not None and retry_neb:
+        fingerprint["channels_retry"] = channels_retry
     known_runs = list((known or {}).get("runs") or [])
     if fingerprint is not None and known:   # a resume must be given the same earlier runs, unchanged
         from mepd.discovery.known import fingerprint as known_fingerprint
@@ -3636,10 +3656,14 @@ def expand_network(
         _minimize_ends([n for out in outs if out for n in out.get("conformers", [])]
                        + [rec[k] for out in outs if out for rec in out.get("direct", []) + out.get("other", [])
                           if "pair" not in rec for k in ("start", "end")])
-        for (key, a, b), out in zip(todo, outs):
+        retries = _retry_calls(todo, outs, sampled)
+        for (key, a, b), out, rt in zip(todo, outs, retries):
             _channels_done(key, a, b, out)
+            if rt is not None:
+                _retry_done(key, a, b, rt)
         result.rounds[-1].setdefault("channels_sampled", []).extend([a, b] for _, a, b in todo)
-        _search_deferred([d for out in outs if out for d in out.get("deferred", [])])
+        _search_deferred([d for out in outs if out for d in out.get("deferred", [])]
+                         + [d for rt in retries if rt and rt["out"] for d in rt["out"].get("deferred", [])])
         return len(todo)
 
     def _refine_steps_reachable(kinetic) -> int:
@@ -3683,9 +3707,12 @@ def expand_network(
             _minimize_ends([n for out in outs if out for n in out.get("conformers", [])]
                            + [r[k] for out in outs if out for r in out.get("direct", []) + out.get("other", [])
                               if "pair" not in r for k in ("start", "end")])
-            for (key, a, b), out in zip(todo, outs):
+            retries = _retry_calls(todo, outs, sampled)
+            for (key, a, b), out, rt in zip(todo, outs, retries):
                 n_log = len(result.channels_log)
                 _channels_done(key, a, b, out)
+                if rt is not None:
+                    _retry_done(key, a, b, rt)
                 ob = obligations.get(key)
                 if ob is not None and ob["status"] == "open":
                     ob["status"] = "connected" if any(frozenset((st.a, st.b)) == key for st in result.steps) \
@@ -3695,9 +3722,11 @@ def expand_network(
                     if len(result.channels_log) > n_log:
                         result.channels_log[-1]["leg"] = True
             rec.setdefault("channels_sampled", []).extend([a, b] for _, a, b in todo)
-            for (key, a, b), out in zip(todo, outs):
+            for (key, a, b), out, rt in zip(todo, outs, retries):
                 if out:
                     _register_pieces(out.get("deferred", []), a, b)
+                if rt is not None and rt["out"]:
+                    _register_pieces(rt["out"].get("deferred", []), a, b)
             total += len(todo)
             _save(force=True)
         rec["obligations"] = _obligations_record()
@@ -3709,12 +3738,7 @@ def expand_network(
         if out:
             for node in out.get("conformers", []):
                 k, _ = _species_for(node)          # the lowest conformer of each end becomes the reference
-            before = [st for st in result.steps if frozenset((st.a, st.b)) == key]
-            if out.get("direct"):
-                # sampled TSs of this step supersede the single one (counting both would double its rate)
-                for st in before:
-                    _left(st.label, st.a, st.b, "superseded_by_channel_sampling")
-                result.steps[:] = [st for st in result.steps if frozenset((st.a, st.b)) != key]
+            before, kept = _supersede(key, out)
             for rec in out.get("direct", []) + out.get("other", []):
                 _add_found(rec)
             after = [st for st in result.steps if frozenset((st.a, st.b)) == key]
@@ -3724,7 +3748,120 @@ def expand_network(
                 "a": a, "b": b, "round": rnd, "direct": len(out.get("direct", [])),
                 "before": [{"label": st.label, "ts_energy": st.ts_energy, "kind": st.files.get("ts_kind", "ts"),
                             "ts": st.files.get("ts")} for st in before],
-                "after": [{"label": st.label, "ts_energy": st.ts_energy} for st in after]})
+                "after": [{"label": st.label, "ts_energy": st.ts_energy} for st in after],
+                **({"kept_lower": [{"label": st.label, "ts_energy": st.ts_energy} for st in kept]}
+                   if keep_lower_ts else {})})
+
+    def _supersede(key, out) -> tuple:
+        """The pair's steps before its channels `out` joins, and those kept: its direct channels replace the earlier
+        steps of the pair (counting both would double its rate); with keep_lower_ts an earlier verified step whose TS
+        lies more than KEEP_LOWER_TS_KCAL below the lowest direct channel stays (a lower saddle the sampling missed)."""
+        before = [st for st in result.steps if frozenset((st.a, st.b)) == key]
+        kept = []
+        if out.get("direct"):
+            if keep_lower_ts:
+                low = min(float(r["ts"].energy) for r in out["direct"])
+                kept = [st for st in before if st.files.get("verified") is True and st.files.get("ts_kind") != "path_peak"
+                        and (low - float(st.ts_energy)) * HARTREE_TO_KCAL_PER_MOL > KEEP_LOWER_TS_KCAL]
+            for st in before:
+                if not any(st is k for k in kept):
+                    _left(st.label, st.a, st.b, "superseded_by_channel_sampling")
+            result.steps[:] = [st for st in result.steps if frozenset((st.a, st.b)) != key
+                               or any(st is k for k in kept)]
+        return before, kept
+
+    def _within_cutoff(a: int, b: int, kcal: float) -> bool:
+        """channels_retry: an energy (kcal/mol above the seed) on the pair (a, b) "within the cutoff": the connected
+        gate's own test of a top at that energy (split_intermediates="connected"), else the energy itself."""
+        if access_cutoff_kcal is None:
+            return True
+        if split_mode == "connected":
+            return _leg_ok(a, b, kcal)
+        return kcal <= float(access_cutoff_kcal)
+
+    def _retry_spec(a: int, b: int, out, cut) -> Optional[dict]:
+        """channels_retry: the conformer pairs of the call `out` to search again, or None (see `channels_retry`)."""
+        import json as _json
+
+        folder = (out or {}).get("folder")
+        if not out or not folder:
+            return None
+        env = float(cut.env) if cut is not None else 0.0
+        for r in out.get("direct", []):
+            if r.get("files", {}).get("verified") is not False and \
+                    _within_cutoff(a, b, (float(r["ts"].energy) - e0) * HARTREE_TO_KCAL_PER_MOL):
+                return None
+        folder = Path(folder)
+        try:
+            table = {m["pair"]: m for m in _json.loads((folder / "pair_mechanisms.json").read_text())}
+        except (OSError, ValueError):
+            table = {}
+        pairs, saddles = [], []
+        for fp in sorted((folder / "ts").glob("ts_pair_*_check_failed.txt")):
+            try:
+                if "both IRC ends are the same species" not in fp.read_text():
+                    continue
+                stem = fp.name[:-len("_check_failed.txt")]
+                e = float(np.atleast_1d(np.loadtxt(fp.with_name(stem + ".energies")))[0]) + env
+            except (OSError, ValueError, IndexError):
+                continue
+            kcal = (e - e0) * HARTREE_TO_KCAL_PER_MOL
+            if not _within_cutoff(a, b, kcal):
+                continue
+            label = "pair_" + "_".join(stem.split("_")[2:4])
+            m = table.get(label)
+            if m is None:
+                continue
+            entry = {"start": int(m["start_conformer"]), "end": int(m["end_conformer"]), "mechanism": m["mechanism"]}
+            if entry not in pairs:
+                pairs.append(entry)
+            saddles.append({"pair": label, "ts_kcal": round(kcal, 3)})
+        return {"folder": str(folder), "pairs": pairs, "saddles": saddles} if pairs else None
+
+    def _retry_calls(todo, outs, sampled) -> list:
+        """channels_retry="neb": one NEB retry per qualifying call (`refine.retry`); its outs aligned with `todo`."""
+        import time as _tm
+
+        if not retry_neb:
+            return [None] * len(todo)
+        specs = [_retry_spec(a, b, out, cut) for (_, a, b), out, (_, cut) in zip(todo, outs, sampled)]
+        jobs = [(i, sampled[i][0], specs[i]) for i in range(len(todo)) if specs[i] is not None]
+        res = [None] * len(todo)
+        if not jobs:
+            return res
+        t0 = _tm.monotonic()
+        backs = refine.retry([(item, spec) for _, item, spec in jobs])
+        took = _tm.monotonic() - t0
+        for (i, _, spec), back in zip(jobs, backs):
+            res[i] = {"out": _whole_sampled(back, sampled[i][1]) if back else None, "spec": spec, "seconds": took}
+        _minimize_ends([n for r in res if r and r["out"] for n in r["out"].get("conformers", [])]
+                       + [rec[k] for r in res if r and r["out"] for rec in r["out"].get("direct", []) + r["out"].get("other", [])
+                          if "pair" not in rec for k in ("start", "end")])
+        return res
+
+    def _retry_done(key, a, b, retry) -> None:
+        """A call's NEB retry is back: its channels join as the call's own (supersede, keep_lower_ts), and the
+        call's channels_log entry records it."""
+        out = retry["out"]
+        info = {"pairs": retry["spec"]["pairs"], "saddles": retry["spec"]["saddles"],
+                "seconds": round(retry["seconds"], 1), "found": False, "direct_ts_kcal": []}
+        if out:
+            _, kept = _supersede(key, out)
+            for rec in out.get("direct", []) + out.get("other", []):
+                _add_found(rec)
+            info["direct_ts_kcal"] = [round((float(r["ts"].energy) - e0) * HARTREE_TO_KCAL_PER_MOL, 3)
+                                      for r in out.get("direct", [])]
+            info["found"] = any(_within_cutoff(a, b, x) for x in info["direct_ts_kcal"])
+            if keep_lower_ts:
+                info["kept_lower"] = [{"label": st.label, "ts_energy": st.ts_energy} for st in kept]
+            info["after"] = [{"label": st.label, "ts_energy": st.ts_energy} for st in result.steps
+                             if frozenset((st.a, st.b)) == key]
+        else:
+            info["error"] = "retry failed"
+        entry = next((e for e in reversed(result.channels_log) if frozenset((e["a"], e["b"])) == key), None)
+        if entry is not None:
+            entry["retry"] = info
+        result.rounds[-1].setdefault("channels_retries", []).append({"a": a, "b": b, **info})
 
     def _search_deferred(pieces: list) -> None:
         """Pieces the channel searches left unsplit at their depth limit ({"start", "end"}): searched by the

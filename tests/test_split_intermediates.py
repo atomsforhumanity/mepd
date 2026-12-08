@@ -608,3 +608,135 @@ def test_leg_explore_takes_what_exists_and_is_inert_without_a_batch(monkeypatch)
     res = _run(_Refiner(script), mode="connected", seed=seed, leg_order="scout", leg_explore=2)   # no batch
     assert "leg_explore" not in res.rounds[0]["obligations"]
     assert all("pick" not in x for p in res.rounds[0]["obligation_passes"] for x in p.get("legs_searched", []))
+
+
+# ---- keep_lower_ts: an earlier verified TS clearly lower than the sampling's direct channels stays
+
+class _VerifiedConnector(_LowConnector):
+    """As _LowConnector, its steps IRC-verified."""
+
+    def __call__(self, pairs, nodes, search=False, on_found=None, relevant=None, on_pair_done=None):
+        self.calls.append(list(pairs))
+        for i, j in pairs:
+            ts = nodes[i].copy()
+            ts._cached_energy = max(nodes[i].energy, nodes[j].energy) + self.ts_kcal / KCAL
+            on_found({"start": nodes[i], "end": nodes[j], "ts": ts, "label": f"fast_{i}_{j}",
+                      "files": {"verified": True}})
+            on_pair_done((i, j))
+        return []
+
+
+@pytest.mark.parametrize("keep,direct_kcal,kept", [(False, 0.5, False), (True, 0.5, True), (True, 0.25, False)])
+def test_keep_lower_ts_keeps_an_earlier_step_more_than_a_tenth_below_the_direct_channels(keep, direct_kcal, kept):
+    seed = _node("CO")
+    refine = _Refiner(lambda a, b: (direct_kcal, []))
+    res = expand_network(seed, _GraphEngine(), rounds=1, steer="access", connect=_VerifiedConnector(0.2),
+                         access_cutoff_kcal=CUT, max_products=2, refine=refine, kinetics={"threshold": 0.5},
+                         keep_lower_ts=keep)
+    labels = [st.label for st in res.steps]
+    assert any(l.startswith("ch_") for l in labels)
+    assert any(l.startswith("fast_") for l in labels) == kept
+    log = res.channels_log[0]
+    if keep:
+        assert [k["label"].startswith("fast_") for k in log["kept_lower"]] == ([True] if kept else [])
+    else:
+        assert "kept_lower" not in log
+
+
+# ---- channels_retry="neb": one NEB retry of a call that rejected a same-species saddle within the cutoff
+
+SAME = "both IRC ends are the same species, so this TS joins no two species: a saddle of another motion"
+
+
+def _call_folder(tmp_path, name, saddle_kcal, reason=SAME):
+    import json
+
+    d = tmp_path / name
+    (d / "ts").mkdir(parents=True)
+    (d / "pair_mechanisms.json").write_text(json.dumps([{"pair": "pair_1_7", "start_conformer": 1,
+                                                          "end_structure": 3, "end_conformer": 2, "mechanism": "m0"}]))
+    if saddle_kcal is not None:
+        (d / "ts" / "ts_pair_1_7_leaf_0_check_failed.txt").write_text(reason)
+        (d / "ts" / "ts_pair_1_7_leaf_0.energies").write_text(f"{-5e-3 + saddle_kcal / KCAL}\n")
+    return str(d)
+
+
+class _RetryRefiner(_Refiner):
+    """A refiner whose calls carry a channels folder; `.retry` records its jobs and returns `retry_direct` kcal
+    direct channels (None: nothing)."""
+
+    def __init__(self, script, folder, retry_direct):
+        super().__init__(script)
+        self.folder, self.retry_direct, self.retries = folder, retry_direct, []
+
+    def __call__(self, items):
+        out = super().__call__(items)
+        for rec in out:
+            rec["folder"] = self.folder
+        return out
+
+    def retry(self, jobs):
+        out = []
+        for (a, b, label), spec in jobs:
+            self.retries.append((label, spec))
+            direct = [] if self.retry_direct is None else [
+                {"start": a, "end": b, "ts": _ts(a, b, self.retry_direct), "label": f"ch_{label}_retry_neb_0",
+                 "files": {"verified": True}}]
+            out.append({"direct": direct, "other": [], "conformers": [], "deferred": []})
+        return out
+
+
+@pytest.mark.parametrize("case", ["qualifies", "off", "direct_within", "no_saddle", "saddle_above", "other_reason"])
+def test_channels_retry_triggers_only_when_every_condition_holds(tmp_path, case):
+    seed = _node("CO")
+    direct = 0.2 if case == "direct_within" else 5.0     # a direct channel within (+0.83) / above the cutoff
+    saddle = None if case == "no_saddle" else 3.0 if case == "saddle_above" else 0.5
+    folder = _call_folder(tmp_path, "call", saddle, "some other rejection" if case == "other_reason" else SAME)
+    refine = _RetryRefiner(lambda a, b: (direct, []), folder, retry_direct=0.3)
+    res = expand_network(seed, _GraphEngine(), rounds=1, steer="access", connect=_LowConnector(),
+                         access_cutoff_kcal=CUT, max_products=2, refine=refine, kinetics={"threshold": 0.5},
+                         channels_retry="none" if case == "off" else "neb")
+    if case != "qualifies":
+        assert refine.retries == [] and "channels_retries" not in res.rounds[0]
+        return
+    assert len(refine.retries) == 1                                   # one retry per call
+    label, spec = refine.retries[0]
+    assert spec["pairs"] == [{"start": 1, "end": 2, "mechanism": "m0"}]
+    info = res.channels_log[0]["retry"]
+    assert info["found"] is True and info["saddles"][0]["pair"] == "pair_1_7"
+    assert any(st.label.endswith("_retry_neb_0") for st in res.steps)
+    assert res.rounds[0]["channels_retries"][0]["found"] is True
+
+
+def test_a_retry_that_finds_nothing_is_recorded_and_not_repeated(tmp_path):
+    seed = _node("CO")
+    refine = _RetryRefiner(lambda a, b: (5.0, []), _call_folder(tmp_path, "call", 0.5), retry_direct=None)
+    res = expand_network(seed, _GraphEngine(), rounds=1, steer="access", connect=_LowConnector(),
+                         access_cutoff_kcal=CUT, max_products=2, refine=refine, kinetics={"threshold": 0.5},
+                         channels_retry="neb")
+    assert len(refine.retries) == 1
+    assert res.channels_log[0]["retry"]["found"] is False and res.channels_log[0]["retry"]["direct_ts_kcal"] == []
+
+
+def test_a_leg_whose_retry_finds_the_step_is_connected(tmp_path):
+    seed, inters, script = _three_legs_script()
+    leg_folder = _call_folder(tmp_path, "leg", 0.5)
+
+    class _LegRetry(_RetryRefiner):
+        def __call__(self, items):
+            out = _Refiner.__call__(self, items)
+            for (a, b, label), rec in zip(items, out):
+                if _is(b, inters[0]) or _is(a, inters[0]):
+                    rec["direct"] = []                                   # the leg's own call: nothing direct
+                    rec["folder"] = self.folder
+            return out
+    refine = _LegRetry(script, leg_folder, retry_direct=0.3)
+    res = _run(refine, mode="connected", seed=seed, channels_retry="neb")
+    k0 = _index(res, inters[0])
+    row = next(r for r in res.rounds[0]["obligations"]["list"] if {r["a"], r["b"]} == {0, k0})
+    assert row["status"] == "connected" and len(refine.retries) == 1
+
+
+def test_an_unknown_channels_retry_is_refused():
+    with pytest.raises(ValueError, match="channels_retry"):
+        _run(_Refiner(lambda a, b: (0.2, [])), mode="connected", channels_retry="gsm")

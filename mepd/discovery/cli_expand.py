@@ -171,7 +171,7 @@ def _horizontal(run_inputs, output: Path, workers: int, fast_ts_steps: int = 300
 
 
 def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max_depth: int = 0,
-                      prefetch_steps: bool = False, keep_all_deferred: bool = False):
+                      prefetch_steps: bool = False, keep_all_deferred: bool = False, retry_neb: bool = False):
     """`refine` for the explorer: `mepd channels` (conformers of both ends, `explore_mechanisms` atom
     mappings, a TS + IRC per distinct path) between the two species of each step. The steps' searches run
     at once, `workers` shared between them (one step's slowest path search would otherwise idle the rest).
@@ -190,7 +190,13 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
 
     `keep_all_deferred` (--split-intermediates connected/optimistic): a step whose every path search split and was left at
     the depth limit (channels finds no completed pair: ChannelSearchError) still hands back its pieces, with no
-    channels, instead of None (by default the step keeps its single TS and those pieces are not seen)."""
+    channels, instead of None (by default the step keeps its single TS and those pieces are not seen).
+
+    `retry_neb` (--channels-retry neb): each record also carries its channels "folder", and `refine.retry(jobs)`
+    ([((a, b, label), {"folder", "pairs"}), ...]) searches the listed conformer pairs of an earlier call once more,
+    from that call's saved conformer pools (--start-pool / --end-pool / --search-pairs of `mepd channels`), with
+    FSM-TS's fallback set to NEB (a profile whose path method is not FSM-TS: NEB as the path method), in
+    channels/pair_<label>_retry_neb. Returns records as `refine` does (None where it failed)."""
     import copy
     import multiprocessing
     import time
@@ -272,10 +278,20 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
         except (OSError, ValueError):
             return 0
 
-    def _sample(a, b, label, folder, done_fp, key, each, background=False):
+    def _sample(a, b, label, folder, done_fp, key, each, background=False, extra_opts=None, neb=False):
         import pickle
 
         profile = copy.deepcopy(run_inputs)
+        if neb:
+            from mepd.inputs import RunInputs, _normalized_path_method
+
+            if _normalized_path_method(getattr(profile, "path_min_method", "")) == "FSM-TS":
+                profile.path_min_inputs.fallback = "NEB"     # the pair's NEB search after FSM-TS's own TS
+            else:   # NEB as the path method, the profile's other path settings kept where NEB takes them
+                kept = {k: v for k, v in vars(profile.path_min_inputs).items()
+                        if k in vars(RunInputs(path_min_method="NEB").path_min_inputs)}
+                fresh = RunInputs(path_min_method="NEB", path_min_inputs=kept)
+                profile.path_min_method, profile.path_min_inputs = "NEB", fresh.path_min_inputs
         if getattr(profile.engine, "n_parallel", None) is not None:
             profile.engine.n_parallel = _CoreShare(int(workers), background_searches if background else searches)
         path_min = getattr(profile, "path_min_inputs", None)
@@ -293,7 +309,7 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
             extra = {"parallel_workers": BACKGROUND_BRANCHES} if background else {}
             res = mepd.channels(a, b, output=folder, profile=profile,
                                 **{"workers": each, "explore_mechanisms": 2, "pairs_per_mechanism": 3,
-                                   **extra, **options})
+                                   **extra, **options, **(extra_opts or {})})
         except Exception as exc:
             from mepd.channel_search import ChannelSearchError
 
@@ -303,7 +319,7 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
                 typer.echo(f"Channels of step {label}: no path search completed ({exc}); it keeps its single TS, "
                            f"and the {len(pieces)} piece(s) left at the depth limit go back to the explorer.")
                 rec = {"direct": [], "other": [], "conformers": [], "key": key, "deferred": pieces,
-                       "all_deferred": True}
+                       "all_deferred": True, **({"folder": str(folder)} if retry_neb else {})}
                 tmp = done_fp.with_name(done_fp.name + ".tmp")
                 folder.mkdir(parents=True, exist_ok=True)
                 tmp.write_bytes(pickle.dumps(rec))
@@ -313,7 +329,8 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
                        "it keeps its single TS.")
             return None
         rec = {"direct": [], "other": [], "conformers": [], "key": key, "deferred": _deferred_pieces(
-            folder, int(a.structure.charge), int(a.structure.multiplicity), keep_all_deferred)}
+            folder, int(a.structure.charge), int(a.structure.multiplicity), keep_all_deferred),
+            **({"folder": str(folder)} if retry_neb else {})}
         for kind, chans in (("direct", res.direct), ("other", res.multistep + res.offtarget)):
             for ch in chans:
                 for st in ch.steps:
@@ -410,6 +427,36 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
 
     # at most half the workers: two sampling jobs fit the queue at once (3 of 4 workers left the 4th idle or
     # oversubscribed behind each of them, (HCOOH)4)
+    def retry(jobs):
+        """`retry_neb`: one NEB search of the listed conformer pairs of earlier calls (see the docstring)."""
+        import json as _json
+
+        def one(job):
+            (a, b, label), spec = job
+            src = Path(spec["folder"])
+            folder = output / "channels" / f"pair_{label}_retry_neb"
+            folder.mkdir(parents=True, exist_ok=True)
+            pairs_fp = folder / "retry_pairs.json"
+            pairs_fp.write_text(_json.dumps(spec["pairs"], indent=1))
+            extra_opts = {"start_pool": src / "conformers" / "start.xyz", "end_pool": src / "conformers" / "end.xyz",
+                          "search_pairs": pairs_fp}
+            return _sample(a, b, f"{label}_retry_neb", folder, folder / "explorer_record.pkl",
+                           fingerprint(a, b) + "-retry-neb", job_each[0], extra_opts=extra_opts, neb=True)
+
+        jobs = list(jobs)
+        if not jobs:
+            return []
+        each, at_once = widths(len(jobs), int(workers))
+        job_each[0] = each
+        cli_common._SEARCH_SHARE = (int(workers), searches)
+        try:
+            return _fork_map(one, jobs, at_once)
+        finally:
+            cli_common._SEARCH_SHARE = None
+
+    job_each = [1]
+    if retry_neb:
+        refine.retry = retry
     refine.pairs, refine.width = pairs, min(3, max(1, int(workers) // 2))
     if prefetch_steps:
         # off by default: the steps it guesses from the kinetics before the IRC checks are mostly not the
@@ -655,6 +702,16 @@ def expand(
         help="With --leg-order scout and --leg-batch N > 0: each pass also searches this many legs drawn at random "
         "(fixed seed and the pass number) from the other gate-passing legs, so the tail of the order gets data. 0 "
         "(default): none."),
+    keep_lower_ts: bool = typer.Option(
+        False, "--keep-lower-ts/--no-keep-lower-ts",
+        help="When a pair's channel sampling returns direct channels, keep an earlier verified step of the pair whose "
+        "TS lies more than 0.1 kcal/mol below the lowest of them (default: every earlier step is replaced)."),
+    channels_retry: str = typer.Option(
+        "none", "--channels-retry",
+        help="'neb': after a channel sampling that gave no verified direct step within the cutoff but rejected a "
+        "saddle within it because both IRC ends are the same species, search the conformer pairs that gave those "
+        "saddles once more with NEB (FSM-TS's fallback set to NEB), from that call's own conformer pools. One retry "
+        "per call. 'none' (default): no retry."),
     standard_state: str = typer.Option("1M", "--standard-state",
                                        help="With --kinetics-energy free: '1M' (solution) or '1atm' (gas)."),
     mirror_images: bool = typer.Option(
@@ -927,6 +984,13 @@ def expand(
     if explore_n > 0 and not (split_mode == "connected" and order_mode == "scout" and batch_n > 0):
         typer.echo("WARNING: --leg-explore acts only with --split-intermediates connected, --leg-order scout and "
                    "--leg-batch N > 0; it changes nothing here.")
+    retry_mode = str(channels_retry).strip().lower() if isinstance(channels_retry, str) else "none"
+    if retry_mode not in ("none", "neb"):
+        raise typer.BadParameter("--channels-retry must be none or neb.")
+    if retry_mode != "none" and (steer != "access" or str(refine_mode).lower() != "channels"):
+        typer.echo("WARNING: --channels-retry acts on the channel sampling of --steer access --refine channels; "
+                   "it changes nothing here.")
+    keep_lower = keep_lower_ts is True
     if order_mode == "scout" and leg_mode == "band":
         typer.echo("WARNING: --leg-order scout with --leg-filter band is not a tested combination.")
     if split_mode != "populated" and (steer != "access" or str(refine_mode).lower() != "channels"):
@@ -1083,7 +1147,8 @@ def expand(
                 refine=(_channels_refiner(run_inputs, output, workers,
                                           _parse_options(channels_option) if isinstance(channels_option, list) else {},
                                           int(channels_max_depth) if isinstance(channels_max_depth, int) else 0,
-                                          channels_prefetch is True, keep_all_deferred=split_mode != "populated")
+                                          channels_prefetch is True, keep_all_deferred=split_mode != "populated",
+                                          **({"retry_neb": True} if retry_mode == "neb" else {}))
                         if steer == "access" and str(refine_mode).lower() == "channels" else None),
                 kinetics={"temperature": temperature, "time_s": time_s, "threshold": flux_threshold,
                           "free_energy": str(kinetics_energy).lower() == "free" if isinstance(kinetics_energy, str)
@@ -1100,6 +1165,8 @@ def expand(
                 **({"leg_order": order_mode} if order_mode != "registered" else {}),
                 **({"leg_batch": batch_n} if batch_n > 0 else {}),
                 **({"leg_explore": explore_n} if explore_n > 0 else {}),
+                **({"keep_lower_ts": True} if keep_lower else {}),
+                **({"channels_retry": retry_mode} if retry_mode != "none" else {}),
                 validate_minima={"frequency_cutoff": validation["hessian_minimum_frequency_cutoff"],
                                  "rescue_displacement": validation["hessian_minima_rescue_displacement"]}
                 if validation else None,
@@ -1143,7 +1210,9 @@ def expand(
                      **({"leg_order": order_mode} if order_mode != "registered" else {}),
                      **({"leg_batch": batch_n} if batch_n > 0 else {}),
                      **({"leg_explore": explore_n} if explore_n > 0 and split_mode == "connected" and order_mode == "scout"
-                        and batch_n > 0 else {})},
+                        and batch_n > 0 else {}),
+                     **({"keep_lower_ts": True} if keep_lower else {}),
+                     **({"channels_retry": retry_mode} if retry_mode != "none" else {})},
         "seed_energy": float(result.species[0].node.energy) if result.species[0].node._cached_energy is not None else None,
         "species": [{"index": k, "smiles": s.smiles, "round": s.round, "energy": float(s.node.energy),
                      "rel_energy_kcal": s.rel_energy_kcal, "loosely_minimized": s.loose, "validation": s.validation, "file": str(species_files[k]),
