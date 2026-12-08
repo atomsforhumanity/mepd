@@ -60,6 +60,8 @@ def _print_rows(rows: list[dict], score: dict) -> None:
         f = lambda x, fmt: "-" if x is None else format(x, fmt)  # noqa: E731
         typer.echo(f"{r['answer']:>6}  {r['status']:<18} {f(r['barrier_kcal'], '8.1f'):>8} "
                    f"{f(r['imaginary_cm'], '8.0f'):>8} {f(r['guess_rmsd'], '6.2f'):>6} {f(r.get('wall_s'), '6.0f'):>6}")
+        if r.get("irc_ends") and r["status"] != "pass":
+            typer.echo(f"        joins {r['irc_ends'][0]}  and  {r['irc_ends'][1]}")
     lo = score["lowest_barrier_kcal"]
     typer.echo(f"{score['pass']} of {score['answers']} pass"
                + (f"; lowest confirmed barrier {lo:.1f} kcal/mol" if lo is not None else ""))

@@ -24,11 +24,21 @@ def _rmsd(a, b) -> float | None:
         return None
 
 
+def _label(node) -> str | None:
+    try:
+        from mepd.web.chem import perceive_smiles
+
+        return perceive_smiles(node.structure)
+    except Exception:
+        return None
+
+
 def check_ts(request: Request, response: Response, engine, output: str | Path | None = None, *,
              stereo: bool = True) -> list[dict]:
     """TS optimization, one imaginary mode, IRC with minimized ends, and the ends on the request's pair, for every
     `ts_guess`. One row per answer: status (TS_STATUS), barrier_kcal above the pair's start as given (its energy
-    with `engine`), imaginary_cm, guess_rmsd (guess to optimized TS, Angstrom), wall_s, problem. With `output`,
+    with `engine`), imaginary_cm, guess_rmsd (guess to optimized TS, Angstrom), irc_ends (SMILES of the two minimized
+    IRC ends: what the TS joins, also when it is not the pair), ts_energy (Hartree), wall_s, problem. With `output`,
     writes `<output>/check.json` and the confirmed TSs and IRCs under `<output>/checked/`."""
     from mepd.compare import connects
     from mepd.compute import energies, find_ts, irc
@@ -46,7 +56,8 @@ def check_ts(request: Request, response: Response, engine, output: str | Path | 
     rows = []
     for k, a in enumerate(response.answers):
         row = {"answer": k, "file": a.file, "model_score": a.score, "status": "bad_answer", "barrier_kcal": None,
-               "imaginary_cm": None, "guess_rmsd": None, "problem": None}
+               "imaginary_cm": None, "guess_rmsd": None, "problem": None, "irc_ends": None,
+               "ts_energy": None}
         t0 = time.time()
         try:
             try:
@@ -78,6 +89,8 @@ def check_ts(request: Request, response: Response, engine, output: str | Path | 
                 row["status"], row["problem"] = "irc_failed", str(exc)
                 continue
             hit = connects(path, start, end, stereo=stereo)
+            row["irc_ends"] = [_label(x) for x in path.ends]   # what the TS joins, also when it is not the pair
+            row["ts_energy"] = float(ts.energy)
             row["status"] = "pass" if hit else "other_ends"
             if not hit:
                 row["problem"] = f"IRC ends: start {'matches' if hit.start else 'differs'}, " \
