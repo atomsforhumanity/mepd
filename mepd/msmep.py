@@ -62,7 +62,7 @@ def _disregard_stereochem(inputs: RunInputs) -> bool:
     return bool(getattr(inputs.path_min_inputs, "disregard_stereochem", False))
 
 
-PATH_METHODS = ["NEB", "FNEB", "FSM-TS", "MLPGI", "NEB-DLF", "GEOMETRIC-NEB", "GSM"]
+PATH_METHODS = ["NEB", "FNEB", "FSM-TS", "MODEL-TS", "MLPGI", "NEB-DLF", "GEOMETRIC-NEB", "GSM"]
 DEFAULT_CONSECUTIVE_SAME_PAIR_SPLIT_LIMIT = 5
 DEFAULT_CYCLE_REVISITS = 5  # see NEBInputs.recursive_cycle_revisits
 
@@ -1441,6 +1441,18 @@ class MSMEP:
                 gi_inputs=self.inputs.gi_inputs,
             )
 
+        elif path_method == "MODEL-TS":
+            from mepd.pathminimizers.model_ts import ModelTS
+
+            self._say("Using MODEL-TS (a generative model's TS guess, TS + pseudo-IRC check, fallback)")
+            n = ModelTS(
+                initial_chain=initial_chain,
+                engine=self.inputs.engine,
+                parameters=self.inputs.path_min_inputs,
+                optimizer=self._build_neb_optimizer(),
+                neb_optimizer=self._build_neb_optimizer(),
+                gi_inputs=self.inputs.gi_inputs,
+            )
         elif path_method == "MLPGI":
             from mepd.pathminimizers.mlpgi import MLPGI
             self._say("Using MLP-GI (geodesic path length on the PES)")
@@ -1474,7 +1486,7 @@ class MSMEP:
             )
         else:
             raise NotImplementedError(
-                "Invalid path minimization method. Select from NEB, FNEB, FSM-TS, MLPGI, NEB-DLF, GEOMETRIC-NEB, or GSM.")
+                "Invalid path minimization method. Select from NEB, FNEB, FSM-TS, MODEL-TS, MLPGI, NEB-DLF, GEOMETRIC-NEB, or GSM.")
 
         return n
 

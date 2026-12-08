@@ -121,7 +121,8 @@ class FSMTS(PathMinimizer):
         app), not the transient status line: each FSM-TS step is part of the
         record of how a pair was decided."""
         if getattr(self.parameters, "verbosity", 1) >= 1:
-            print_persistent(("FSM-TS: " if level != "warning" else "FSM-TS ⚠ ") + " ".join(str(p) for p in parts))
+            name = getattr(self, "log_name", "FSM-TS")
+            print_persistent((f"{name}: " if level != "warning" else f"{name} ⚠ ") + " ".join(str(p) for p in parts))
 
     # ------------------------------------------------------------------ run
     def optimize_chain(self) -> ElemStepResults:
@@ -151,8 +152,7 @@ class FSMTS(PathMinimizer):
     def _ts_and_pseudo_irc(self, chain: Chain) -> ElemStepResults:
         guess = chain.get_ts_node()
         peak = (chain.energies.max() - chain.energies[0]) * 627.509474
-        self._log(f"FSM path done ({len(chain)} images, peak {peak:.1f} kcal/mol); optimizing the TS from its "
-                  f"highest image (step 2 of 4)")
+        self._log(self._guess_line(chain, peak))
         try:
             try:
                 ts = self.engine.compute_transition_state(node=guess, keywords={"maxiter": int(self._p("ts_maxiter")),
@@ -220,6 +220,10 @@ class FSMTS(PathMinimizer):
         side = "reactant" if labels[0] == "reactant" else "product"
         return self._fallback(f"pseudo-IRC: both sides of the TS minimize to the {side}, so this TS does not "
                               f"join the pair", chain)
+
+    def _guess_line(self, chain: Chain, peak: float) -> str:
+        return (f"FSM path done ({len(chain)} images, peak {peak:.1f} kcal/mol); optimizing the TS from its "
+                f"highest image (step 2 of 4)")
 
     def _end_on_ts(self, chain: Chain, ts: StructureNode) -> None:
         """The result's last chain becomes [reactant, converged TS, product]
