@@ -1499,9 +1499,11 @@ def expand_network(
     of neighbouring minima (u, v) is a leg ("obligation") sampled by its own `refine` call (a channels call per
     leg) once the gate lets it through; the same gate, not the population, decides which known steps (TS within
     `access_cutoff_kcal`) get channel sampling and which pieces the connector runs:
-      * "connected": one end is connected to the seed by verified steps whose TSs all lie within the cutoff, and
-        the other end's energy lies within it. Open legs carry no weight; a leg whose sampling connects nothing
-        ("undecided") leaves its far end unconnected, and its own pieces become legs under the same rule.
+      * "connected": one end is connected to the seed over verified steps (the explorer's measure,
+        `accessibility`: the route's largest climb out of a preceding well within the cutoff, as `kinetic_reach`),
+        and that route continued over the leg's higher end (a known step: over its own TS) to the other end stays
+        within it. Open legs carry no weight; a leg whose sampling connects nothing ("undecided") leaves its far end
+        unconnected, and its own pieces become legs under the same rule.
       * "optimistic": both ends lie within the cutoff on the best route (`accessibility`) over the steps found
         and the open legs, each open leg counted at the higher of its two ends' energies. Much wider (on one
         glycine 34x the channels calls of "connected" for the same connected set); kept for comparison.
@@ -2139,10 +2141,18 @@ def expand_network(
     def _piece_reachable(chain):
         """split_intermediates connected/optimistic: a waiting piece runs when one end is a known species that
         passes `_within_bound` and neither end lies above the cutoff (an end above it can only be reached over a TS
-        higher still). An end with no energy yet is not held against it."""
+        higher still); connected: and the route continued over the higher end keeps its span within the cutoff.
+        An end with no energy yet is not held against it."""
         ends = [(node, _end_species(node)) for node in (chain[0], chain[-1])]
         if not any(idx is not None and _within_bound(idx) for _, idx in ends):
             return None
+        if split_mode == "connected":
+            rel = [((float(result.species[i].node.energy) if i is not None else getattr(n, "_cached_energy", None)))
+                   for n, i in ends]
+            rel = [None if x is None else (float(x) - e0) * HARTREE_TO_KCAL_PER_MOL for x in rel]
+            if all(x is not None for x in rel) and not any(
+                    i is not None and i in _connected() and _via_ok(i, rel[1 - j], max(rel)) for j, (_, i) in enumerate(ends)):
+                return None
         for node, idx in ends:
             e = result.species[idx].node.energy if idx is not None else getattr(node, "_cached_energy", None)
             if e is not None and (float(e) - e0) * HARTREE_TO_KCAL_PER_MOL > _cut_kcal():
@@ -3145,25 +3155,34 @@ def expand_network(
 
     conn_memo: dict = {}
 
+    def _conn_acc() -> dict:
+        """split_intermediates="connected": {species: RouteState} of its best route from the seed over the verified
+        steps only (files["verified"] True), by the explorer's own measure (`accessibility`, as `kinetic_reach`)."""
+        from mepd.network_aware import accessibility
+
+        energies = [float(s.node.energy) for s in result.species]
+        edges = tuple((st.a, st.b, float(st.ts_energy)) for st in result.steps
+                      if (st.files or {}).get("verified") is True)
+        key = (tuple(energies), edges)
+        if conn_memo.get("key") != key:
+            acc = accessibility(edges, energies, e0)
+            conn_memo.update(key=key, acc=acc,
+                             set={k for k, rs in acc.items() if rs.span <= _cut_kcal()} | {0})
+        return conn_memo["acc"]
+
     def _connected() -> set:
-        """split_intermediates="connected": the species connected to the seed by verified steps whose TSs all lie
-        within the cutoff (the steps' own records: files["verified"] True)."""
-        cut = _cut_kcal()
-        edges = tuple((st.a, st.b) for st in result.steps if (st.files or {}).get("verified") is True
-                      and (float(st.ts_energy) - e0) * HARTREE_TO_KCAL_PER_MOL <= cut)
-        if conn_memo.get("key") != edges:
-            adj: dict = {}
-            for a, b in edges:
-                adj.setdefault(a, set()).add(b)
-                adj.setdefault(b, set()).add(a)
-            seen, todo = {0}, [0]
-            while todo:
-                for y in adj.get(todo.pop(), ()):
-                    if y not in seen:
-                        seen.add(y)
-                        todo.append(y)
-            conn_memo.update(key=edges, set=seen)
+        """split_intermediates="connected": the species the seed reaches over verified steps with the largest
+        climb out of a preceding well (the route's span) within the cutoff -- the explorer's `kinetic_reach` on
+        verified steps."""
+        _conn_acc()
         return conn_memo["set"]
+
+    def _via_ok(near: int, far_kcal: float, peak_kcal: float) -> bool:
+        """split_intermediates="connected": the route to `near` (connected), continued over a barrier top at
+        `peak_kcal` to a minimum at `far_kcal` (kcal/mol above the seed), keeps its span within the cutoff."""
+        e_near = _rel_kcal(near)
+        rs = _conn_acc()[int(near)].through(e_near).over(max(peak_kcal, e_near, far_kcal)).through(far_kcal)
+        return rs.span <= _cut_kcal()
 
     def _rel_kcal(k: int) -> float:
         return (float(result.species[k].node.energy) - e0) * HARTREE_TO_KCAL_PER_MOL
@@ -3175,11 +3194,13 @@ def expand_network(
         b = _bound_kcal(k)
         return b is not None and b <= _cut_kcal()
 
-    def _leg_ok(a: int, b: int) -> bool:
-        """The gate for a leg or a known step's channel sampling (see `split_intermediates`)."""
+    def _leg_ok(a: int, b: int, peak_kcal: Optional[float] = None) -> bool:
+        """The gate for a leg (`peak_kcal` None: its optimistic top, the higher end) or a known step's channel
+        sampling (`peak_kcal`: its own TS, kcal/mol above the seed); see `split_intermediates`."""
         if split_mode == "connected":
-            return (_within_bound(a) and _rel_kcal(b) <= _cut_kcal()) or \
-                (_within_bound(b) and _rel_kcal(a) <= _cut_kcal())
+            top = max(_rel_kcal(a), _rel_kcal(b)) if peak_kcal is None else peak_kcal
+            return (_within_bound(a) and _via_ok(a, _rel_kcal(b), top)) or \
+                (_within_bound(b) and _via_ok(b, _rel_kcal(a), top))
         return _within_bound(a) and _within_bound(b)
 
     def _order_kcal(a: int, b: int) -> float:
@@ -3231,8 +3252,8 @@ def expand_network(
             if status == "open" and not _leg_ok(a, b):
                 if split_mode != "connected":
                     status = "above_bound"
-                elif max(_rel_kcal(a), _rel_kcal(b)) > _cut_kcal():
-                    status = "above_cutoff"
+                elif _within_bound(a) or _within_bound(b) or max(_rel_kcal(a), _rel_kcal(b)) > _cut_kcal():
+                    status = "above_cutoff"      # a connected end, but the route through the leg climbs too high
                 else:
                     status = "no_connected_end"
             bounds = [_bound_kcal(a), _bound_kcal(b)] if split_mode == "optimistic" else None
@@ -3310,8 +3331,12 @@ def expand_network(
             key = frozenset((st.a, st.b))
             if key in refined or key in keys:
                 continue
-            open_ = _ts_gated(st)[0] if staged else (st.ts_energy - e0) * HARTREE_TO_KCAL_PER_MOL <= _cut_kcal()
-            if open_ and _leg_ok(st.a, st.b):
+            ts_kcal = (st.ts_energy - e0) * HARTREE_TO_KCAL_PER_MOL
+            if split_mode == "connected":
+                ok = _leg_ok(st.a, st.b, ts_kcal)       # the route over its own TS keeps the span within the cutoff
+            else:
+                ok = (_ts_gated(st)[0] if staged else ts_kcal <= _cut_kcal()) and _leg_ok(st.a, st.b)
+            if ok:
                 todo.append((key, st.a, st.b))
                 keys.add(key)
         for key, ob in obligations.items():

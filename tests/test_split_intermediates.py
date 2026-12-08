@@ -324,3 +324,46 @@ def test_connected_ends_when_legs_keep_coming_back():
     labels = [label for _, _, label in refine.asked]
     assert len(labels) == len(set(labels))                  # each pair sampled once
     assert res.rounds[0]["obligations"]["front"]["open"] == 0
+
+
+# ---- connected uses the explorer's own reach (the route's largest climb out of a preceding well), not the TS height
+
+class _MapEngine(_GraphEngine):
+    """The stub surface with some species placed by hand (kcal/mol above `base`, by their bond graph)."""
+
+    def __init__(self, table, base):
+        super().__init__()
+        from mepd.discovery.network_expansion import graph_edges
+
+        self.table = {frozenset(graph_edges(n)): base + kcal / KCAL for n, kcal in table}
+
+    def _energize(self, node):
+        from mepd.discovery.network_expansion import graph_edges
+
+        node = super()._energize(node)
+        key = frozenset(graph_edges(node))
+        if key in self.table:
+            node._cached_energy = self.table[key]
+        return node
+
+
+def test_connected_measures_a_leg_from_a_well_below_the_seed_by_its_climb_out_of_the_well():
+    """seed (0) -> well W (-5, TS +0.5). From W: a leg to X (-3.5) climbs 1.5 out of the well (cutoff 1.0): not
+    searched, though X and the leg's top lie below the seed; a leg to Y (-4.5) climbs 0.5: searched."""
+    seed, well, x, y = _node("CO"), _node("[CH3].[OH]"), _node("[CH2]O.[H]"), _node("C=O.[H][H]")
+    engine = _MapEngine([(well, -5.0), (x, -3.5), (y, -4.5)], base=-5e-3)   # -5 mHa: the seed's own (5 bonds)
+
+    def script(a, b):
+        if (_is(a, seed) and _is(b, well)) or (_is(a, well) and _is(b, seed)):
+            return 0.5, [(well, x), (well, y)]
+        if _is(a, seed):
+            return 0.2, [(a, well)]
+        return 0.2, []
+    refine = _Refiner(script)
+    res = expand_network(seed, engine, rounds=1, steer="access", connect=_LowConnector(), access_cutoff_kcal=CUT,
+                         max_products=2, refine=refine, kinetics={"threshold": 0.5}, split_intermediates="connected")
+    kw, kx = _index(res, well), _index(res, x)
+    ob = res.rounds[0]["obligations"]
+    assert kw in ob["connected_species"]
+    assert refine.asked_for(well, x) == 0 and refine.asked_for(well, y) == 1
+    assert next(r for r in ob["list"] if {r["a"], r["b"]} == {kw, kx})["status"] == "above_cutoff"
