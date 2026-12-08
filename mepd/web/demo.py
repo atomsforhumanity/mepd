@@ -70,6 +70,9 @@ class DemoPolicy:
         # conformer, at most max_atoms atoms, so job_timeout_s bounds it.
         # (a complex's atoms are capped by max_atoms, like any structure: /api/complexes)
         "complex": {"keep": 3},
+        # SE-GSM: strings run in molecularGSM, one core each; a demo-sized pair with one conformer per end
+        # takes minutes, job_timeout_s bounds the rest.
+        "segsm": {"workers": 2, "n_conformers": 2},
         # A 6 A shell around a demo-sized molecule: a few hundred solvent atoms.
         "qmmm-build": {"shell": 6.0, "active_radius": 6.0},
         "qmmm-reaction": {"shell": 6.0, "active_radius": 6.0},
@@ -109,7 +112,9 @@ class DemoPolicy:
                           # capped below: few workers, small combinations, two generations
                           "network-mixture",
                           # DFT single points along one path (linus, in process): capped below
-                          "orbitals")
+                          "orbitals",
+                          # single-ended GSM discovery (molecularGSM, the image's): capped below
+                          "segsm")
 
     # Tables of numbers that MEPD_DEMO_<FIELD> may change, as JSON merged into
     # the defaults. (What may run at all -- ops, engines, allowed values,

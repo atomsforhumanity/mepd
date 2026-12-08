@@ -1073,6 +1073,8 @@ class JobManager:
         limit = explore_limit(job)
         if seeds:
             nodes.setdefault("0", seeds[0])
+        if job.get("op") == "segsm" and len(seeds) > 1:
+            nodes.setdefault("1", seeds[1])    # SE-GSM runs from either end: species 1 is the product
         known = self.ws.snapshot()["structures"]
         changed = False
         for raw in chunk[:end].splitlines():

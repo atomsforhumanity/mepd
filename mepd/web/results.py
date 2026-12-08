@@ -1917,6 +1917,54 @@ def collect_orbitals(out: Path, charge: int, multiplicity: int) -> dict:
                    warnings=warn)
 
 
+def collect_segsm(out: Path, charge: int, multiplicity: int) -> dict:
+    """A `mepd segsm` folder: every string of every run (start to split point), and what the runs found. The
+    steps themselves join Explore as proposed reactions while the job runs (live events)."""
+    import numpy as np
+    from qcdata import Structure
+
+    from mepd.nodes.node import StructureNode
+
+    s = _read_json(out / "summary.json") or {}
+    runs = []
+    for fp in sorted((out / "runs").glob("*.json")) if (out / "runs").exists() else []:
+        r = _read_json(fp)
+        if r:
+            runs.append(r)
+    floor = s.get("e_ref_hartree")
+    entries = []
+    for r in runs:
+        for st in r.get("steps") or []:
+            string = st.get("string") or {}
+            if not string.get("structures"):
+                continue
+            nodes = []
+            for plain, e in zip(string["structures"], string["energies"]):
+                n = StructureNode(structure=Structure(symbols=plain["symbols"], geometry=np.asarray(plain["geometry"], float),
+                                                      charge=plain["charge"], multiplicity=plain["multiplicity"]))
+                n._cached_energy = float(e)
+                nodes.append(n)
+            split = st.get("split") or {}
+            what = {"returned": "came back to its start", "split to the target": "reached the other end",
+                    "split to a new molecule": "split at a new intermediate"}.get(st.get("outcome"), "no split point")
+            gsm = (st.get("ssm") or {}).get("stop") or "?"
+            entries.append(_entry(f"{r['tag']}_s{st['index']}", f"{r['tag']} · string {st['index'] + 1}", nodes, floor,
+                                  note=f"{what} · GSM {gsm}" + (f" · split at image {split['y_image']}"
+                                                                 if split.get("y_image") is not None else "")))
+    n_pairs = int(s.get("n_pairs") or sum(len(r.get("pairs") or []) for r in runs))
+    head = (f"{n_pairs} step(s) found by {len(runs)} run(s)" if runs else "No run finished yet") + \
+        ("; connect them with Transition state on the proposed reactions in Explore" if n_pairs else "")
+    stops = s.get("stops") or {}
+    return _result(head, [_group("Strings", "path", entries)],
+                   [{"label": "Runs", "value": s.get("n_runs") or len(runs)},
+                    {"label": "Strings", "value": s.get("n_strings")},
+                    {"label": "Steps found", "value": n_pairs},
+                    {"label": "Mechanisms", "value": s.get("n_mechanisms")},
+                    {"label": "Re-mapping", "value": None if "remap" not in s else ("on" if s["remap"] else "off")},
+                    {"label": "Gradient calls (strings)", "value": s.get("grad_calls")},
+                    {"label": "How runs ended", "value": "; ".join(f"{k}: {v}" for k, v in stops.items()) or None}])
+
+
 COLLECTORS = {
     "orbitals": collect_orbitals,
     "qmmm-build": collect_qmmm_build,
@@ -1935,6 +1983,7 @@ COLLECTORS = {
     "complex": collect_complex,
     "ts": collect_ts,
     "channels": collect_channels,
+    "segsm": collect_segsm,
     # A "Sample more paths" follow-up writes into its source's folder: the same, extended, result.
     "channels-more": collect_channels,
     "tsopt": collect_tsopt,
@@ -2095,7 +2144,7 @@ def _log_warnings(log: Path, limit: int = 8) -> list[str]:
 
 
 # Bump when collectors change what they return, so cached results are rebuilt.
-RESULT_VERSION = 41   # 41: a --conformer-changes run keeps its steps apart (conformer_changes); 40: channel, off-target and alternate titles count from 1; 39: channels' entries list their distinct TS conformers (ts_conformers); 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
+RESULT_VERSION = 42   # 42: SE-GSM (segsm) results; 41: a --conformer-changes run keeps its steps apart (conformer_changes); 40: channel, off-target and alternate titles count from 1; 39: channels' entries list their distinct TS conformers (ts_conformers); 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
 
 
 def collect_cached(job: dict, job_dir: Path) -> dict:

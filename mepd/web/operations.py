@@ -975,6 +975,51 @@ RETRO_FAMILY = {"key": "retrosynthesis", "title": "Retrosynthesis",
                            "proposes each step; every route's steps join Explore."}
 
 
+class SegsmParams(Params):
+    """Single-ended GSM, split first (`mepd segsm`): strings driven by the atom mapping's bond changes from each
+    end; every place a string stops becomes a new intermediate (no TS search there), re-mapped to the other end,
+    and the next string starts from it. Each step found joins Explore as a proposed reaction for a path search."""
+    n_conformers: int = P(1, "Conformers per end", "Runs start from this many conformers of each end (RDKit, "
+                          "minimized, lowest first). 1 = the chosen geometries only. Cost grows with it: on a "
+                          "12-atom pair, 1 per end took minutes, 5 per end hours.", cli="--n-conformers", ge=1)
+    directions: Literal["both", "forward"] = P("both", "Directions", "both: runs from the reactant and from the "
+                                               "product; forward: from the reactant only.", cli="--directions")
+    remap: bool = P(True, "Re-map at each intermediate", "Choose the fewest-edit atom mapping again from every new "
+                    "intermediate to the other end before the next string.", cli="--remap", kind="toggle")
+    explore_mechanisms: int = P(5, "Explore mechanisms", "Mechanisms beyond SLAPMapper's fewest-edit ones; each "
+                                "one is a run per conformer and direction.", cli="--explore-mechanisms", ge=0,
+                                group="Mechanisms")
+    max_mechanisms: int = P(0, "Mechanisms at most", "Use only this many mechanisms, fewest edits first (0 = all).",
+                            cli="--max-mechanisms", ge=0, group="Mechanisms")
+    max_continuations: int = P(4, "Intermediates per run", "Most new intermediates one run goes on from.",
+                               cli="--max-continuations", ge=0, group="Strings", advanced=True)
+    max_returns: int = P(2, "Retries after a return", "Most times a run drives again after a string comes back to "
+                         "its start's molecule.", cli="--max-returns", ge=0, group="Strings", advanced=True)
+    nnodes: int = P(30, "Nodes per string", "Most nodes one string may grow.", cli="--nnodes", ge=5,
+                    group="Strings", advanced=True)
+    max_opt_iters: int = P(500, "Iterations per string", "molecularGSM's iteration limit for one string.",
+                           cli="--max-opt-iters", ge=10, group="Strings", advanced=True)
+    workers: int = P(2, "Runs at once", "Runs in parallel, one core each.", cli="--workers", ge=1, group="Run")
+    endpoints: EndpointMode = P("auto", "Endpoint source", _ENDPOINTS_HELP, kind="custom", advanced=True)
+
+
+def _gsm_problem() -> str:
+    """Why molecularGSM cannot run here ("" when it can): $GSM_EXECUTABLE (the image's) or `gsm` on PATH."""
+    import os
+
+    exe = os.environ.get("GSM_EXECUTABLE")
+    if (exe and Path(exe).exists()) or shutil.which("gsm"):
+        return ""
+    return "needs molecularGSM built with -DGSM_ENABLE_ASE=1 ($GSM_EXECUTABLE or gsm on the server's PATH)"
+
+
+def _build_segsm(ctx: JobContext, p: SegsmParams) -> list[str]:
+    argv = ["segsm", *ctx.endpoint_flags(p.endpoints), *ctx.common_flags(), *generic_flags(p)]
+    needs = not all(ctx.at_job_level(rec) for rec in ctx.structures)
+    argv.append("--minimize-ends" if needs else "--no-minimize-ends")
+    return argv + ["--output", str(ctx.output_dir)]
+
+
 def _build_ts(ctx: JobContext, p: TsParams) -> list[str]:
     if p.irc and not p.use_tsopt:
         raise WorkspaceError("'Run IRC' needs 'Optimize TS'")
@@ -2408,6 +2453,20 @@ OPERATIONS: dict[str, Operation] = {op.key: op for op in [
                        "once per mechanism, all those pairs are scored by the xtb peak of their interpolation, and "
                        "only the lowest is searched. A path that splits has each piece re-sampled, rebuilt and "
                        "rescored the same way. Then TS, IRC and channels as for Reaction channels. Experimental."})),
+    Operation(
+        "segsm", "Single-ended GSM", "Single-ended growing strings driven by the atom mapping's bond changes, split "
+        "first: every intermediate a string stops at is re-mapped and grown from, and each step found joins "
+        "Explore as a proposed reaction. Experimental. (`mepd segsm`)",
+        "pair", PAIR, SegsmParams, _build_segsm, min_structures=2, cli_path=("segsm",),
+        cli_extra_flags=("--charge", "--multiplicity", "--inputs", "--output", "--start", "--end",
+                         "--minimize-ends", "--no-minimize-ends"),
+        produces=["intermediates", "proposed reactions"], family=TS_FAMILY, methods=({
+            "label": "Single-ended GSM", "rank": 3, "check": _gsm_problem,
+            "short": "Split first from each end; experimental",
+            "summary": "Single-ended GSM from each end along the mapping's bond changes. Where a string stops, its "
+                       "end is minimized and becomes a new intermediate (no TS search yet), the mapping is chosen "
+                       "again from there, and the next string starts. Each step found joins Explore as a proposed "
+                       "reaction: select them and run Transition state to connect them. Experimental."},)),
     Operation(
         "optimize", "Optimize geometry", "Minimize the selected structures at the chosen profile's level of "
         "theory, replacing their geometry and energy in place. (`mepd optimize`)",
