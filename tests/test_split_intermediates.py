@@ -1,0 +1,242 @@
+"""expand_network(split_intermediates="reachable"): the intermediates where a channel search split are species
+at once, and each leg (pair of neighbouring minima) gets its own channel sampling while the barrier bound
+reaches it. Stub engine, connector and refiner (no electronic structure)."""
+import pickle
+from types import SimpleNamespace
+
+import pytest
+
+from mepd.discovery.network_expansion import expand_network
+from mepd.nodes.nodehelpers import _connectivity_matches
+
+from test_network_expansion import _GraphEngine, _node
+
+KCAL = 627.509
+CUT = 1.0   # kcal/mol: one bond lost (+0.63 on the stub surface) is within it, two (+1.25) are not
+
+
+class _LowConnector:
+    """A live connector whose TSs lie `ts_kcal` over the higher end."""
+    live = True
+    reports_pairs = True
+
+    def __init__(self, ts_kcal=0.2):
+        self.ts_kcal, self.calls = ts_kcal, []
+
+    def __call__(self, pairs, nodes, search=False, on_found=None, relevant=None, on_pair_done=None):
+        self.calls.append(list(pairs))
+        for i, j in pairs:
+            ts = nodes[i].copy()
+            ts._cached_energy = max(nodes[i].energy, nodes[j].energy) + self.ts_kcal / KCAL
+            on_found({"start": nodes[i], "end": nodes[j], "ts": ts, "label": f"{i}-{j}"})
+            on_pair_done((i, j))
+        return []
+
+
+def _ts(a, b, kcal):
+    ts = a.copy()
+    ts._cached_energy = max(a.energy, b.energy) + kcal / KCAL
+    return ts
+
+
+class _Refiner:
+    """A `refine` stub: `script(a, b)` -> (direct TS kcal over the higher end or None, [(start, end), ...] pieces
+    left at the depth limit). Records which pairs it was asked for (as (a, b) nodes)."""
+
+    def __init__(self, script):
+        self.script, self.asked = script, []
+
+    def __call__(self, items):
+        out = []
+        for a, b, label in items:
+            self.asked.append((a, b, label))
+            kcal, pieces = self.script(a, b)
+            direct = [] if kcal is None else [{"start": a, "end": b, "ts": _ts(a, b, kcal), "label": f"ch_{label}",
+                                               "files": {"verified": True}}]
+            out.append({"direct": direct, "other": [], "conformers": [],
+                        "deferred": [{"start": s.copy(), "end": e.copy(), "file": f"{label}_piece_{k}.xyz"}
+                                     for k, (s, e) in enumerate(pieces)]})
+        return out
+
+    def asked_for(self, x, y) -> int:
+        return sum(1 for a, b, _ in self.asked
+                   if (_connectivity_matches(a, x) and _connectivity_matches(b, y))
+                   or (_connectivity_matches(a, y) and _connectivity_matches(b, x)))
+
+
+def _is(n, ref):
+    return _connectivity_matches(n, ref)
+
+
+def _run(refine, mode="reachable", **kw):
+    seed = kw.pop("seed", _node("CO"))
+    return expand_network(seed, _GraphEngine(), rounds=1, steer="access", connect=_LowConnector(),
+                          access_cutoff_kcal=CUT, max_products=2, refine=refine, kinetics={"threshold": 0.5},
+                          split_intermediates=mode, **kw)
+
+
+def _index(res, ref):
+    return next(k for k, s in enumerate(res.species) if _is(s.node, ref))
+
+
+def test_split_intermediates_register_at_once_and_each_leg_gets_its_own_sampling():
+    seed, inter = _node("CO"), _node("[CH3].[OH]")      # the intermediate: +0.63 kcal/mol, within the cutoff
+
+    def script(a, b):
+        if _is(a, seed) and not _is(b, inter):          # a seed step: its search split at `inter`
+            return 0.2, [(a, inter), (inter, b)]
+        return 0.2, []                                  # a leg: one direct step
+    refine = _Refiner(script)
+    res = _run(refine, seed=seed)
+    k = _index(res, inter)
+    assert res.species[k].found_by["source"] == "split"
+    ob = res.rounds[0]["obligations"]
+    assert ob["opened"] >= 2 and ob["open"] == 0 and k in ob["species_from_splits"]
+    legs = [r for r in ob["list"] if k in (r["a"], r["b"])]
+    assert legs and all(r["status"] == "connected" for r in legs)
+    assert refine.asked_for(seed, inter) == 1                   # the leg seed -> intermediate, once
+    onward = [r for r in legs if 0 not in (r["a"], r["b"])]
+    assert onward                                               # the intermediate's onward leg ...
+    other = onward[0]["b"] if onward[0]["a"] == k else onward[0]["a"]
+    assert refine.asked_for(inter, res.species[other].node) == 1   # ... has its own sampling, once
+    assert any({st.a, st.b} == {0, k} for st in res.steps)      # a node of the network with its own step
+    assert any(log.get("leg") for log in res.channels_log)
+
+
+def test_default_leaves_an_unpopulated_intermediates_onward_leg_unsampled():
+    """The same network at 5 K, where the kinetics leave the intermediate and the product empty: by default the
+    piece between them is iced and never sampled; with "reachable" it is, populated or not."""
+    inter = _node("[CH3].[OH]")
+
+    def script(a, b):
+        if _is(a, seed) and not _is(b, inter):
+            return 0.2, [(a, inter), (inter, b)]
+        return 0.2, []
+
+    def onward(refine):     # samplings of the intermediate with anything but the seed
+        return sum(1 for a, b, _ in refine.asked if (_is(a, inter) and not _is(b, seed))
+                   or (_is(b, inter) and not _is(a, seed)))
+    cold = {"threshold": 0.01, "temperature": 5.0, "time_s": 1e-3}
+    seed = _node("CO")
+    by_default = _Refiner(script)
+    res = expand_network(seed, _GraphEngine(), rounds=1, steer="access", connect=_LowConnector(),
+                         access_cutoff_kcal=CUT, max_products=2, refine=by_default, kinetics=cold)
+    assert onward(by_default) == 0
+    assert any(d["iced"] for d in res.rounds[0]["deferred"])
+    assert "obligations" not in res.rounds[0]
+    assert all(getattr(s, "found_by", None) is None for s in res.species)
+    seed = _node("CO")
+    reachable = _Refiner(script)
+    expand_network(seed, _GraphEngine(), rounds=1, steer="access", connect=_LowConnector(),
+                   access_cutoff_kcal=CUT, max_products=2, refine=reachable, kinetics=cold,
+                   split_intermediates="reachable")
+    assert onward(reachable) == 1
+
+
+def test_a_leg_whose_far_end_lies_above_the_cutoff_is_registered_but_not_sampled():
+    seed, high = _node("CO"), _node("[CH2].[OH].[H]")    # two bonds lost: +1.25 kcal/mol, above the cutoff
+
+    def script(a, b):
+        if _is(a, seed) and not _is(b, high):
+            return 0.2, [(a, high)]
+        return 0.2, []
+    refine = _Refiner(script)
+    res = _run(refine, seed=seed)
+    k = _index(res, high)
+    assert res.species[k].found_by is not None
+    row = next(r for r in res.rounds[0]["obligations"]["list"] if k in (r["a"], r["b"]))
+    assert row["status"] == "above_bound"
+    assert refine.asked_for(seed, high) == 0
+
+
+def test_a_confirmed_ts_above_the_cutoff_closes_what_lies_behind_it():
+    seed, inter, behind = _node("CO"), _node("[CH3].[OH]"), _node("C=O.[H][H]")
+
+    def script(a, b):
+        if _is(a, seed) and _is(b, inter) or _is(a, inter) and _is(b, seed):
+            return 5.0, [(inter, behind)]                # the leg's TS: 5 kcal/mol over, above the cutoff
+        if _is(a, seed):
+            return 0.2, [(a, inter)]
+        return 0.2, []
+    refine = _Refiner(script)
+    res = _run(refine, seed=seed)
+    ki, kb = _index(res, inter), _index(res, behind)
+    rows = {frozenset((r["a"], r["b"])): r for r in res.rounds[0]["obligations"]["list"]}
+    assert rows[frozenset((0, ki))]["status"] == "connected"
+    assert rows[frozenset((ki, kb))]["status"] == "above_bound"
+    assert refine.asked_for(inter, behind) == 0
+
+
+def test_repeated_pieces_count_once_and_a_piece_that_minimizes_into_its_neighbour_adds_none():
+    seed, inter = _node("CO"), _node("[CH3].[OH]")
+
+    def script(a, b):
+        if _is(a, seed) and not _is(b, inter):
+            return 0.2, [(a, inter), (a, inter), (inter, inter)]
+        return 0.2, []
+    refine = _Refiner(script)
+    res = _run(refine, seed=seed)
+    ob = res.rounds[0]["obligations"]
+    assert ob["split_collapsed"] >= 1 and ob["duplicate_pieces"] >= 1
+    k = _index(res, inter)
+    assert sum(1 for r in ob["list"] if {r["a"], r["b"]} == {0, k}) == 1
+    assert refine.asked_for(seed, inter) == 1
+
+
+def test_a_leg_that_connects_nothing_is_undecided_and_the_work_list_ends():
+    seed, inter = _node("CO"), _node("[CH3].[OH]")
+
+    def script(a, b):
+        if _is(a, inter) or _is(b, inter):
+            return None, [(inter, seed), (seed, inter)]   # no TS, and the same leg handed back again
+        return 0.2, [(a, inter)]
+    refine = _Refiner(script)
+    res = _run(refine, seed=seed)
+    k = _index(res, inter)
+    row = next(r for r in res.rounds[0]["obligations"]["list"] if {r["a"], r["b"]} == {0, k})
+    assert row["status"] == "undecided"
+    assert refine.asked_for(seed, inter) == 1             # searched once, not again
+    assert len({label for _, _, label in refine.asked}) == len(refine.asked)
+
+
+def test_obligations_survive_a_resume(tmp_path):
+    seed, inter = _node("CO"), _node("[CH3].[OH]")
+
+    def script(a, b):
+        if _is(a, seed) and not _is(b, inter):
+            return 0.2, [(a, inter), (inter, b)]
+        return 0.2, []
+    res = _run(_Refiner(script), seed=seed, state_file=tmp_path / "state.pkl")
+    state = pickle.load(open(tmp_path / "state.pkl", "rb"))
+    assert state["obligations"] and state["fingerprint"]["split_intermediates"] == "reachable"
+    assert len(state["obligations"]) == res.rounds[0]["obligations"]["opened"]
+
+
+def test_an_unknown_mode_is_refused():
+    with pytest.raises(ValueError, match="split_intermediates"):
+        _run(_Refiner(lambda a, b: (0.2, [])), mode="everything")
+
+
+@pytest.mark.parametrize("keep", [False, True])
+def test_a_step_whose_every_search_was_deferred_hands_its_pieces_back_only_when_asked(monkeypatch, tmp_path, keep):
+    """mepd channels raises ChannelSearchError when every pair's search split and was deferred. By default the
+    explorer's refiner then returns None (the step keeps its single TS, its pieces unseen); with
+    keep_all_deferred (--split-intermediates reachable) it returns the pieces."""
+    import mepd
+    from mepd.channel_search import ChannelSearchError
+    from mepd.discovery.cli_expand import _channels_refiner
+
+    a, b = _node("CO"), _node("C=O.[H][H]")
+
+    def channels(start, end, output=None, **kw):
+        tree = output / "pairs" / "pair_0_0" / "tree"
+        tree.mkdir(parents=True)
+        mepd.write_xyz(tree / "node_0_deferred_0.xyz", [start.structure, end.structure])
+        raise ChannelSearchError("No pairs completed successfully; nothing to build a network from.")
+    monkeypatch.setattr(mepd, "channels", channels)
+    run_inputs = SimpleNamespace(engine=SimpleNamespace(), path_min_inputs=SimpleNamespace())
+    out = _channels_refiner(run_inputs, tmp_path, 1, {}, keep_all_deferred=keep)([(a, b, "0_1")])[0]
+    if keep:
+        assert out["direct"] == [] and len(out["deferred"]) == 1 and out["deferred"][0]["file"].endswith(".xyz")
+    else:
+        assert out is None

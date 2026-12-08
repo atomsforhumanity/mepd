@@ -171,7 +171,7 @@ def _horizontal(run_inputs, output: Path, workers: int, fast_ts_steps: int = 300
 
 
 def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max_depth: int = 0,
-                      prefetch_steps: bool = False):
+                      prefetch_steps: bool = False, keep_all_deferred: bool = False):
     """`refine` for the explorer: `mepd channels` (conformers of both ends, `explore_mechanisms` atom
     mappings, a TS + IRC per distinct path) between the two species of each step. The steps' searches run
     at once, `workers` shared between them (one step's slowest path search would otherwise idle the rest).
@@ -186,7 +186,11 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
     `max_depth` (a profile's own recursive_split_max_depth wins): how many levels of a step's path searches
     split here. The pieces of a split at that depth come back unminimized under "deferred" ({"start",
     "end"}): the explorer searches each only once the kinetics put material at one of its ends (0: every
-    piece past a mechanism's first split)."""
+    piece past a mechanism's first split).
+
+    `keep_all_deferred` (--split-intermediates reachable): a step whose every path search split and was left at
+    the depth limit (channels finds no completed pair: ChannelSearchError) still hands back its pieces, with no
+    channels, instead of None (by default the step keeps its single TS and those pieces are not seen)."""
     import copy
     import multiprocessing
     import time
@@ -291,11 +295,25 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
                                 **{"workers": each, "explore_mechanisms": 2, "pairs_per_mechanism": 3,
                                    **extra, **options})
         except Exception as exc:
+            from mepd.channel_search import ChannelSearchError
+
+            pieces = (_deferred_pieces(folder, int(a.structure.charge), int(a.structure.multiplicity), True)
+                      if keep_all_deferred and isinstance(exc, ChannelSearchError) else [])
+            if pieces:
+                typer.echo(f"Channels of step {label}: no path search completed ({exc}); it keeps its single TS, "
+                           f"and the {len(pieces)} piece(s) left at the depth limit go back to the explorer.")
+                rec = {"direct": [], "other": [], "conformers": [], "key": key, "deferred": pieces,
+                       "all_deferred": True}
+                tmp = done_fp.with_name(done_fp.name + ".tmp")
+                folder.mkdir(parents=True, exist_ok=True)
+                tmp.write_bytes(pickle.dumps(rec))
+                tmp.replace(done_fp)
+                return rec
             typer.echo(f"WARNING: channel sampling of step {label} failed ({type(exc).__name__}: {exc}); "
                        "it keeps its single TS.")
             return None
         rec = {"direct": [], "other": [], "conformers": [], "key": key, "deferred": _deferred_pieces(
-            folder, int(a.structure.charge), int(a.structure.multiplicity))}
+            folder, int(a.structure.charge), int(a.structure.multiplicity), keep_all_deferred)}
         for kind, chans in (("direct", res.direct), ("other", res.multistep + res.offtarget)):
             for ch in chans:
                 for st in ch.steps:
@@ -404,9 +422,9 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
 BACKGROUND_BRANCHES = 4
 
 
-def _deferred_pieces(folder: Path, charge: int = 0, multiplicity: int = 1) -> list:
+def _deferred_pieces(folder: Path, charge: int = 0, multiplicity: int = 1, with_files: bool = False) -> list:
     """The pieces the path searches under a channels `folder` handed back unminimized at their depth limit
-    (defer_split_pieces), as {"start", "end"} nodes (each piece's band ends)."""
+    (defer_split_pieces), as {"start", "end"} nodes (each piece's band ends; `with_files`: and "file")."""
     from mepd.nodes.node import StructureNode
     from mepd.qcdata_structure_helpers import read_multiple_structure_from_file
 
@@ -414,7 +432,8 @@ def _deferred_pieces(folder: Path, charge: int = 0, multiplicity: int = 1) -> li
     for fp in sorted(Path(folder).glob("pairs/*/tree/node_*_deferred_*.xyz")):
         frames = read_multiple_structure_from_file(fp, charge=charge, spinmult=multiplicity)
         if len(frames) >= 2:
-            out.append({"start": StructureNode(structure=frames[0]), "end": StructureNode(structure=frames[-1])})
+            out.append({"start": StructureNode(structure=frames[0]), "end": StructureNode(structure=frames[-1]),
+                        **({"file": str(fp)} if with_files else {})})
     return out   # branch processes per path search the channels background runs (see `run`)
 
 
@@ -606,6 +625,14 @@ def expand(
              "recursive_split_max_depth wins). The pieces of a split at that depth are searched later by the "
              "connector, each only once the kinetics put material at one of its ends (0: every piece past a "
              "mechanism's first split)."),
+    split_intermediates: str = typer.Option(
+        "populated", "--split-intermediates",
+        help="--steer access with --refine channels: where a channel search splits a path, 'populated' (default) "
+        "searches a piece only once the kinetics put material at one of its ends. 'reachable' minimizes every "
+        "piece's ends into species at once and gives each leg (pair of neighbouring minima) its own channels call "
+        "once both ends lie within the barrier cutoff on the best route over the steps found and the legs not yet "
+        "searched (counted at their higher end); the same bound, not the population, decides which steps are "
+        "sampled. summary.json: rounds[*].obligations, species[*].found_by."),
     standard_state: str = typer.Option("1M", "--standard-state",
                                        help="With --kinetics-energy free: '1M' (solution) or '1atm' (gas)."),
     mirror_images: bool = typer.Option(
@@ -851,10 +878,16 @@ def expand(
         pmi.cutoff_margin_kcal = num(cutoff_margin, 10.0)
     access_cutoff = resolve_cutoff(pmi)
     procedure = str(procedure).strip().lower() if isinstance(procedure, str) else "classic"
+    split_mode = str(split_intermediates).strip().lower() if isinstance(split_intermediates, str) else "populated"
+    if split_mode not in ("populated", "reachable"):
+        raise typer.BadParameter("--split-intermediates must be populated or reachable.")
     if procedure not in ("classic", "staged"):
         raise typer.BadParameter("--procedure must be classic or staged.")
     if steer == "auto":
         steer = "access" if access_cutoff is not None else ("flux" if rounds > 1 else "window")
+    if split_mode == "reachable" and (steer != "access" or str(refine_mode).lower() != "channels"):
+        typer.echo("WARNING: --split-intermediates reachable acts on the channel sampling of --steer access "
+                   "--refine channels; with these settings it changes nothing.")
     if steer == "access" and access_cutoff is None:
         raise typer.BadParameter("--steer access needs --cutoff-temperature or --barrier-cutoff.")
     if steer == "access" and num(cutoff_temperature) is not None:
@@ -1006,7 +1039,7 @@ def expand(
                 refine=(_channels_refiner(run_inputs, output, workers,
                                           _parse_options(channels_option) if isinstance(channels_option, list) else {},
                                           int(channels_max_depth) if isinstance(channels_max_depth, int) else 0,
-                                          channels_prefetch is True)
+                                          channels_prefetch is True, keep_all_deferred=split_mode == "reachable")
                         if steer == "access" and str(refine_mode).lower() == "channels" else None),
                 kinetics={"temperature": temperature, "time_s": time_s, "threshold": flux_threshold,
                           "free_energy": str(kinetics_energy).lower() == "free" if isinstance(kinetics_energy, str)
@@ -1018,7 +1051,7 @@ def expand(
                 steer_engine=steer_engine if steer in ("flux", "access") else None,
                 steer_save_dir=output / "steer_single_points",
                 state_file=output / "expand_state.pkl", resume=resume is True, known=known_spec,
-                procedure=procedure,
+                procedure=procedure, split_intermediates=split_mode,
                 validate_minima={"frequency_cutoff": validation["hessian_minimum_frequency_cutoff"],
                                  "rescue_displacement": validation["hessian_minima_rescue_displacement"]}
                 if validation else None,
@@ -1056,11 +1089,13 @@ def expand(
                      "n_break": n_break, "n_form": n_form, "form_distance_angstrom": form_distance,
                      "max_products": max_products, "energy_window_kcal": energy_window,
                      "allow_radicals": allow_radicals, "allow_zwitterions": allow_zwitterions,
-                     "hessian_validation": bool(validation)},
+                     "hessian_validation": bool(validation),
+                     **({"split_intermediates": split_mode} if split_mode != "populated" else {})},
         "seed_energy": float(result.species[0].node.energy) if result.species[0].node._cached_energy is not None else None,
         "species": [{"index": k, "smiles": s.smiles, "round": s.round, "energy": float(s.node.energy),
                      "rel_energy_kcal": s.rel_energy_kcal, "loosely_minimized": s.loose, "validation": s.validation, "file": str(species_files[k]),
-                     **({"known": s.known} if getattr(s, "known", None) else {})}
+                     **({"known": s.known} if getattr(s, "known", None) else {}),
+                     **({"found_by": s.found_by} if getattr(s, "found_by", None) else {})}
                     for k, s in enumerate(result.species)],
         "reactions": [{"source": e.source, "target": e.target, "outcome": e.outcome, "proposed_smiles": e.proposal.smiles,
                        "broken": [list(b) for b in e.proposal.broken], "formed": [list(f) for f in e.proposal.formed],
