@@ -5,6 +5,7 @@ request and response folders, the model file, the command and import-path runner
 and the geodesic baseline; and the path method `MODEL-TS` (a model's TS guess in place of FSM-TS's string, FSM-TS's
 checks after it, FSM-TS as the fallback). `mepd generate request --from-channels DIR` writes a channels run's ends, TSs, IRC
 paths and barriers as pieces, with the default objective of lowering the highest step's barrier. The endpoint runner, the other tasks' checks, `bench` and the web part are not built.
+Worked adapters for three published TS generators are in `docs/generative/` (Drift-React, MolGEN, ReCurveflow): each is one script run in the model's own environment plus a model file.
 A structure's `energy_kcal` and the request's `level` are not filled yet. Owed before any merge: manual page,
 llms.txt line.
 
