@@ -86,7 +86,8 @@ def main(req, resp):
     one_hot = torch.zeros(len(sym), len(elements))
     for i, s in enumerate(sym):
         one_hot[i, elements.index(Z[s])] = 1.0
-    F = int(cfg.model.n_frames)
+    opts = json.loads((resp / "options.json").read_text()) if (resp / "options.json").exists() else {}
+    F = int(opts.get("frames") or cfg.model.n_frames)   # the checkpoint was trained at cfg.model.n_frames
 
     class Batch:
         atom_one_hot = one_hot.to(dev)
@@ -115,7 +116,7 @@ def main(req, resp):
     for k in order[: max(1, int(doc.get("n", 1)))] if doc.get("n", 1) < F - 2 else order:
         (resp / f"frame_{k}.xyz").write_text(block(x[k]))
         answers.append({"kind": "ts_guess", "file": f"frame_{k}.xyz", "score": None,
-                        "info": {"frame": k, "n_frames": F, "path": "path.xyz"}})
+                        "info": {"frame": k, "n_frames": F, "trained_frames": int(cfg.model.n_frames), "path": "path.xyz"}})
     (resp / "response.json").write_text(json.dumps({
         "schema": "mepd.generate/1", "seed": doc.get("seed", 0), "answers": answers,
         "model": {"name": "drift-react", "version": "70ae870", "checkpoint": CKPT.name, "device": dev,

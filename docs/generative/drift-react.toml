@@ -7,4 +7,3 @@ command = ["/path/to/drift-react/.venv/bin/python", "/path/to/drift_react_infer.
 license = "MIT (code); CC BY 4.0 (weights, Zenodo 24910243)"
 references = ["Schlama and Schwaller, Drift-React: One-step Generation of Reaction Pathways via SE(3) Drifting Fields, arXiv:2605.22990 (2026)"]
 gpu = true
-max_n = 8
