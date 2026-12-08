@@ -851,7 +851,7 @@ class Species:
     loose: bool = False   # minimized only to the proposals' loose threshold so far
     known: Optional[str] = None   # the earlier run's folder it was taken from (--known), not found here
     t_found: float = field(default_factory=_now)   # recording only: when it joined the network
-    # split_intermediates="reachable": how it joined ({"source": "split", "pair": [a, b], "piece": file}); else None
+    # split_intermediates connected/optimistic: how it joined ({"source": "split", "pair": [a, b], "piece": file}); else None
     found_by: Optional[dict] = None
 
 
@@ -1494,21 +1494,26 @@ def expand_network(
 
     `split_intermediates` (steer="access" with `refine`): what happens to the intermediates where a path search
     split. "populated" (default): as above -- a piece left at a channel search's depth limit is searched only
-    once the kinetics put material at one of its ends, and its far end becomes a species only then. "reachable":
-    every piece's two ends are minimized and registered at once (a new species records `found_by`); each pair of
-    neighbouring minima (u, v) is an obligation, sampled by its own `refine` call (a channels call per leg) once
-    both ends lie within `access_cutoff_kcal` on the best route over the steps found and the open obligations
-    (an open obligation counts at the higher of its two ends' energies: an optimistic bound that a confirmed TS
-    then replaces). The same bound, not the population, decides which steps get channel sampling and which
-    pieces the connector runs. A leg whose sampling connects nothing stays "undecided". With
-    schedule="rounds" the sampling repeats until no obligation within the bound is open (or `time_budget_s`
-    runs out: those left open are listed); rounds[*]["obligations"] records it. With schedule="async" only the
-    gates change (its channel pieces run inside the connector)."""
+    once the kinetics put material at one of its ends, and its far end becomes a species only then. Otherwise
+    every piece's two ends are minimized and registered at once (a new species records `found_by`), and each pair
+    of neighbouring minima (u, v) is a leg ("obligation") sampled by its own `refine` call (a channels call per
+    leg) once the gate lets it through; the same gate, not the population, decides which known steps (TS within
+    `access_cutoff_kcal`) get channel sampling and which pieces the connector runs:
+      * "connected": one end is connected to the seed by verified steps whose TSs all lie within the cutoff, and
+        the other end's energy lies within it. Open legs carry no weight; a leg whose sampling connects nothing
+        ("undecided") leaves its far end unconnected, and its own pieces become legs under the same rule.
+      * "optimistic": both ends lie within the cutoff on the best route (`accessibility`) over the steps found
+        and the open legs, each open leg counted at the higher of its two ends' energies. Much wider (on one
+        glycine 34x the channels calls of "connected" for the same connected set); kept for comparison.
+    With schedule="rounds" the sampling repeats until no leg passes the gate (or `time_budget_s` runs out: those
+    left open are listed); rounds[*]["obligations"] records it. With schedule="async" only the gates change (its
+    channel pieces run inside the connector)."""
     if procedure not in ("classic", "staged"):
         raise ValueError(f"procedure must be 'classic' or 'staged', got {procedure!r}.")
     staged = procedure == "staged"
-    if split_intermediates not in ("populated", "reachable"):
-        raise ValueError(f"split_intermediates must be 'populated' or 'reachable', got {split_intermediates!r}.")
+    if split_intermediates not in ("populated", "connected", "optimistic"):
+        raise ValueError("split_intermediates must be 'populated', 'connected' or 'optimistic', "
+                         f"got {split_intermediates!r}.")
     split_mode = split_intermediates
     if schedule not in ("rounds", "async"):
         raise ValueError(f"schedule must be 'rounds' or 'async', got {schedule!r}.")
@@ -2107,9 +2112,9 @@ def expand_network(
 
     def _piece_relevant(chain, final: bool = False):
         """Run a waiting piece of a path search only if material reaches one of its ends: a known species
-        the live kinetics populate (_live_hot). split_intermediates="reachable": a known species within the
-        barrier bound instead (`_piece_reachable`)."""
-        if split_mode == "reachable":
+        the live kinetics populate (_live_hot). split_intermediates connected/optimistic: the leg gate instead
+        (`_piece_reachable`)."""
+        if split_mode != "populated":
             return _piece_reachable(chain)
         hot = _live_hot(final)
         for node in (chain[0], chain[-1]):
@@ -2132,9 +2137,9 @@ def expand_network(
         return idx
 
     def _piece_reachable(chain):
-        """split_intermediates="reachable": a waiting piece runs when one end is a known species within the
-        barrier bound (`_within_bound`) and neither end lies above the cutoff (an end above it can only be
-        reached over a TS higher still). An end with no energy yet is not held against it."""
+        """split_intermediates connected/optimistic: a waiting piece runs when one end is a known species that
+        passes `_within_bound` and neither end lies above the cutoff (an end above it can only be reached over a TS
+        higher still). An end with no energy yet is not held against it."""
         ends = [(node, _end_species(node)) for node in (chain[0], chain[-1])]
         if not any(idx is not None and _within_bound(idx) for _, idx in ends):
             return None
@@ -3108,8 +3113,8 @@ def expand_network(
         return checked
 
     refined: set = set()
-    # split_intermediates="reachable": frozenset pair -> {"a", "b", "from", "pieces", "status", "round"}; status
-    # "open" until its leg is sampled, then "connected" (a step between the two now) or "undecided"
+    # split_intermediates connected/optimistic: frozenset pair -> {"a", "b", "from", "pieces", "status", "round"};
+    # status "open" until its leg is sampled, then "connected" (a step between the two now) or "undecided"
     obligations: dict = {}
     split_tally: dict = {"pieces": 0, "split_collapsed": 0, "end_not_a_species": 0, "duplicate_pieces": 0}
     bounds_memo: dict = {}
@@ -3138,12 +3143,54 @@ def expand_network(
         st = _bounds().get(int(k))
         return None if st is None else float(st.span)
 
+    conn_memo: dict = {}
+
+    def _connected() -> set:
+        """split_intermediates="connected": the species connected to the seed by verified steps whose TSs all lie
+        within the cutoff (the steps' own records: files["verified"] True)."""
+        cut = _cut_kcal()
+        edges = tuple((st.a, st.b) for st in result.steps if (st.files or {}).get("verified") is True
+                      and (float(st.ts_energy) - e0) * HARTREE_TO_KCAL_PER_MOL <= cut)
+        if conn_memo.get("key") != edges:
+            adj: dict = {}
+            for a, b in edges:
+                adj.setdefault(a, set()).add(b)
+                adj.setdefault(b, set()).add(a)
+            seen, todo = {0}, [0]
+            while todo:
+                for y in adj.get(todo.pop(), ()):
+                    if y not in seen:
+                        seen.add(y)
+                        todo.append(y)
+            conn_memo.update(key=edges, set=seen)
+        return conn_memo["set"]
+
+    def _rel_kcal(k: int) -> float:
+        return (float(result.species[k].node.energy) - e0) * HARTREE_TO_KCAL_PER_MOL
+
     def _within_bound(k: int) -> bool:
+        """connected: k is connected (`_connected`); optimistic: its bound lies within the cutoff."""
+        if split_mode == "connected":
+            return int(k) in _connected()
         b = _bound_kcal(k)
         return b is not None and b <= _cut_kcal()
 
+    def _leg_ok(a: int, b: int) -> bool:
+        """The gate for a leg or a known step's channel sampling (see `split_intermediates`)."""
+        if split_mode == "connected":
+            return (_within_bound(a) and _rel_kcal(b) <= _cut_kcal()) or \
+                (_within_bound(b) and _rel_kcal(a) <= _cut_kcal())
+        return _within_bound(a) and _within_bound(b)
+
+    def _order_kcal(a: int, b: int) -> float:
+        if split_mode == "connected":
+            return max(_rel_kcal(a), _rel_kcal(b))
+        far = float("inf")
+        return max(_bound_kcal(a) if _bound_kcal(a) is not None else far,
+                   _bound_kcal(b) if _bound_kcal(b) is not None else far)
+
     def _register_pieces(pieces: list, a: int, b: int) -> None:
-        """split_intermediates="reachable": the pieces step (a, b)'s channel sampling left at its depth limit.
+        """split_intermediates connected/optimistic: the pieces step (a, b)'s channel sampling left at its depth limit.
         Both ends of each are minimized and become species (a new one records `found_by`; a known one's lower
         conformer becomes its reference), and each pair of distinct species is an obligation, once."""
         if not pieces:
@@ -3173,29 +3220,50 @@ def expand_network(
                                 "status": "already_sampled" if key in refined else "open"}
 
     def _obligations_record() -> dict:
-        """rounds[*]["obligations"]: counts and every obligation with its status and its ends' bounds."""
+        """rounds[*]["obligations"]: counts and every leg with its status, its ends' energies and (optimistic)
+        bounds. A leg not searched is "open" if the gate lets it through (only when a budget ended the sampling),
+        else "above_cutoff" (connected: an end's energy above the cutoff), "no_connected_end" (connected: neither
+        end connected) or "above_bound" (optimistic)."""
         rows = []
         for ob in obligations.values():
-            bounds = [_bound_kcal(ob["a"]), _bound_kcal(ob["b"])]
+            a, b = ob["a"], ob["b"]
             status = ob["status"]
-            if status == "open" and not all(x is not None and x <= _cut_kcal() for x in bounds):
-                status = "above_bound"
-            rows.append({"a": ob["a"], "b": ob["b"], "from": ob["from"], "status": status, "round": ob["round"],
-                         "bound_kcal": [None if x is None else round(x, 3) for x in bounds],
+            if status == "open" and not _leg_ok(a, b):
+                if split_mode != "connected":
+                    status = "above_bound"
+                elif max(_rel_kcal(a), _rel_kcal(b)) > _cut_kcal():
+                    status = "above_cutoff"
+                else:
+                    status = "no_connected_end"
+            bounds = [_bound_kcal(a), _bound_kcal(b)] if split_mode == "optimistic" else None
+            rows.append({"a": a, "b": b, "from": ob["from"], "status": status, "round": ob["round"],
+                         "rel_kcal": [round(_rel_kcal(a), 3), round(_rel_kcal(b), 3)],
+                         **({"bound_kcal": [None if x is None else round(x, 3) for x in bounds]} if bounds else {}),
+                         **({"connected_end": [a in _connected(), b in _connected()]}
+                            if split_mode == "connected" else {}),
                          "pieces": len(ob["pieces"]), "piece_files": ob["pieces"],
                          **({"why": ob["why"]} if ob.get("why") else {})})
-        counts = {k: sum(1 for r in rows if r["status"] == k)
-                  for k in ("connected", "undecided", "open", "above_bound", "already_sampled")}
-        return {"opened": len(rows), "searched": counts["connected"] + counts["undecided"], **counts,
-                **split_tally, "species_from_splits": [k for k, sp in enumerate(result.species)
-                                                       if (getattr(sp, "found_by", None) or {}).get("source") == "split"],
-                "cutoff_kcal": access_cutoff_kcal, "list": rows}
+        kinds = ("connected", "undecided", "open", "above_bound", "above_cutoff", "no_connected_end",
+                 "already_sampled")
+        counts = {k: sum(1 for r in rows if r["status"] == k) for k in kinds}
+        out = {"mode": split_mode, "opened": len(rows), "searched": counts["connected"] + counts["undecided"],
+               **counts, **split_tally,
+               "species_from_splits": [k for k, sp in enumerate(result.species)
+                                       if (getattr(sp, "found_by", None) or {}).get("source") == "split"],
+               "cutoff_kcal": access_cutoff_kcal, "list": rows}
+        if split_mode == "connected":
+            out["connected_species"] = sorted(_connected())
+            out["front"] = {k: counts[k] for k in ("connected", "undecided", "open")}
+            out["front_undecided"] = [{"a": r["a"], "b": r["b"], "rel_kcal": r["rel_kcal"],
+                                       "smiles": [result.species[r["a"]].smiles, result.species[r["b"]].smiles]}
+                                      for r in rows if r["status"] == "undecided"]
+        return out
 
     def _refine_todo(kinetic) -> list:
         """(pair key, a, b) of every step the kinetics need sampled now (see `_refine_steps`)."""
         if refine is None or not (result.steps or proposed_pairs or obligations):
             return []
-        if split_mode == "reachable":
+        if split_mode != "populated":
             return _refine_todo_reachable(kinetic)
         from mepd.network_aware import accessibility
 
@@ -3230,9 +3298,9 @@ def expand_network(
         return todo
 
     def _refine_todo_reachable(kinetic) -> list:
-        """split_intermediates="reachable": every step open within the cutoff with both ends within the barrier
-        bound, populated or not, every open obligation with both ends within it, and (as by default) every
-        proposed pair of a populated species; lowest bound first, populated ends first at equal bound."""
+        """split_intermediates connected/optimistic: every step open within the cutoff that passes the leg gate
+        (`_leg_ok`), populated or not, every open leg that passes it, and (as by default) every proposed pair of a
+        populated species; lowest first (`_order_kcal`), populated ends first at equal height."""
         tau = float(kin["threshold"])
         hot = _populated_boxes(kinetic, tau) if molecular else \
             {0} | {k for k in range(min(len(kinetic.flux), len(result.species)))
@@ -3243,22 +3311,18 @@ def expand_network(
             if key in refined or key in keys:
                 continue
             open_ = _ts_gated(st)[0] if staged else (st.ts_energy - e0) * HARTREE_TO_KCAL_PER_MOL <= _cut_kcal()
-            if open_ and _within_bound(st.a) and _within_bound(st.b):
+            if open_ and _leg_ok(st.a, st.b):
                 todo.append((key, st.a, st.b))
                 keys.add(key)
         for key, ob in obligations.items():
-            if ob["status"] == "open" and key not in refined and key not in keys \
-                    and _within_bound(ob["a"]) and _within_bound(ob["b"]):
+            if ob["status"] == "open" and key not in refined and key not in keys and _leg_ok(ob["a"], ob["b"]):
                 todo.append((key, ob["a"], ob["b"]))
                 keys.add(key)
         for key in sorted(proposed_pairs - refined - keys, key=sorted):
             a, b = sorted(key)
             if a in hot or b in hot:
                 todo.append((key, a, b))
-        far = float("inf")
-        todo.sort(key=lambda t: (max(_bound_kcal(t[1]) if _bound_kcal(t[1]) is not None else far,
-                                     _bound_kcal(t[2]) if _bound_kcal(t[2]) is not None else far),
-                                 not (t[1] in hot or t[2] in hot)))
+        todo.sort(key=lambda t: (_order_kcal(t[1], t[2]), not (t[1] in hot or t[2] in hot)))
         return todo
 
     def _sampled(a: int, b: int) -> tuple:
@@ -3314,7 +3378,7 @@ def expand_network(
         direct channels replace the step's single TS; multistep routes and off-target exits join the network
         with whatever new species their IRCs end in; lower end conformers become the species' references.
         Returns the number of pairs sampled."""
-        if split_mode == "reachable":
+        if split_mode != "populated":
             return _refine_steps_reachable(kinetic)
         todo = _refine_todo(kinetic)
         if not todo:
@@ -3334,7 +3398,7 @@ def expand_network(
         return len(todo)
 
     def _refine_steps_reachable(kinetic) -> int:
-        """split_intermediates="reachable": `_refine_steps` until nothing within the barrier bound is left to
+        """split_intermediates connected/optimistic: `_refine_steps` until nothing the gate lets through is left to
         sample -- each round of sampling registers the pieces it left (`_register_pieces`), whose legs within
         the bound are sampled next. Ends early only on `time_budget_s` or a stop request (recorded)."""
         from mepd import search_control

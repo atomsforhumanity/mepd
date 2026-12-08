@@ -188,7 +188,7 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
     "end"}): the explorer searches each only once the kinetics put material at one of its ends (0: every
     piece past a mechanism's first split).
 
-    `keep_all_deferred` (--split-intermediates reachable): a step whose every path search split and was left at
+    `keep_all_deferred` (--split-intermediates connected/optimistic): a step whose every path search split and was left at
     the depth limit (channels finds no completed pair: ChannelSearchError) still hands back its pieces, with no
     channels, instead of None (by default the step keeps its single TS and those pieces are not seen)."""
     import copy
@@ -628,11 +628,13 @@ def expand(
     split_intermediates: str = typer.Option(
         "populated", "--split-intermediates",
         help="--steer access with --refine channels: where a channel search splits a path, 'populated' (default) "
-        "searches a piece only once the kinetics put material at one of its ends. 'reachable' minimizes every "
+        "searches a piece only once the kinetics put material at one of its ends. 'connected' minimizes every "
         "piece's ends into species at once and gives each leg (pair of neighbouring minima) its own channels call "
-        "once both ends lie within the barrier cutoff on the best route over the steps found and the legs not yet "
-        "searched (counted at their higher end); the same bound, not the population, decides which steps are "
-        "sampled. summary.json: rounds[*].obligations, species[*].found_by."),
+        "once one end is connected to the seed by verified steps with every TS under the cutoff and the other end "
+        "lies under it in energy; the same gate, not the population, decides which steps are sampled. "
+        "'optimistic' (for comparison; far more calls): a leg once both ends lie under the cutoff on the best "
+        "route over the steps found and the legs not yet searched, each counted at its higher end. "
+        "summary.json: rounds[*].obligations, species[*].found_by."),
     standard_state: str = typer.Option("1M", "--standard-state",
                                        help="With --kinetics-energy free: '1M' (solution) or '1atm' (gas)."),
     mirror_images: bool = typer.Option(
@@ -879,14 +881,14 @@ def expand(
     access_cutoff = resolve_cutoff(pmi)
     procedure = str(procedure).strip().lower() if isinstance(procedure, str) else "classic"
     split_mode = str(split_intermediates).strip().lower() if isinstance(split_intermediates, str) else "populated"
-    if split_mode not in ("populated", "reachable"):
-        raise typer.BadParameter("--split-intermediates must be populated or reachable.")
+    if split_mode not in ("populated", "connected", "optimistic"):
+        raise typer.BadParameter("--split-intermediates must be populated, connected or optimistic.")
     if procedure not in ("classic", "staged"):
         raise typer.BadParameter("--procedure must be classic or staged.")
     if steer == "auto":
         steer = "access" if access_cutoff is not None else ("flux" if rounds > 1 else "window")
-    if split_mode == "reachable" and (steer != "access" or str(refine_mode).lower() != "channels"):
-        typer.echo("WARNING: --split-intermediates reachable acts on the channel sampling of --steer access "
+    if split_mode != "populated" and (steer != "access" or str(refine_mode).lower() != "channels"):
+        typer.echo(f"WARNING: --split-intermediates {split_mode} acts on the channel sampling of --steer access "
                    "--refine channels; with these settings it changes nothing.")
     if steer == "access" and access_cutoff is None:
         raise typer.BadParameter("--steer access needs --cutoff-temperature or --barrier-cutoff.")
@@ -1039,7 +1041,7 @@ def expand(
                 refine=(_channels_refiner(run_inputs, output, workers,
                                           _parse_options(channels_option) if isinstance(channels_option, list) else {},
                                           int(channels_max_depth) if isinstance(channels_max_depth, int) else 0,
-                                          channels_prefetch is True, keep_all_deferred=split_mode == "reachable")
+                                          channels_prefetch is True, keep_all_deferred=split_mode != "populated")
                         if steer == "access" and str(refine_mode).lower() == "channels" else None),
                 kinetics={"temperature": temperature, "time_s": time_s, "threshold": flux_threshold,
                           "free_energy": str(kinetics_energy).lower() == "free" if isinstance(kinetics_energy, str)

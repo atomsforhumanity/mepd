@@ -1,4 +1,4 @@
-"""expand_network(split_intermediates="reachable"): the intermediates where a channel search split are species
+"""expand_network(split_intermediates="connected" / "optimistic"): the intermediates where a channel search split are species
 at once, and each leg (pair of neighbouring minima) gets its own channel sampling while the barrier bound
 reaches it. Stub engine, connector and refiner (no electronic structure)."""
 import pickle
@@ -68,7 +68,7 @@ def _is(n, ref):
     return _connectivity_matches(n, ref)
 
 
-def _run(refine, mode="reachable", **kw):
+def _run(refine, mode="optimistic", **kw):
     seed = kw.pop("seed", _node("CO"))
     return expand_network(seed, _GraphEngine(), rounds=1, steer="access", connect=_LowConnector(),
                           access_cutoff_kcal=CUT, max_products=2, refine=refine, kinetics={"threshold": 0.5},
@@ -105,7 +105,8 @@ def test_split_intermediates_register_at_once_and_each_leg_gets_its_own_sampling
 
 def test_default_leaves_an_unpopulated_intermediates_onward_leg_unsampled():
     """The same network at 5 K, where the kinetics leave the intermediate and the product empty: by default the
-    piece between them is iced and never sampled; with "reachable" it is, populated or not."""
+    piece between them is iced and never sampled; with "connected" it is once the first leg is verified, populated
+    or not."""
     inter = _node("[CH3].[OH]")
 
     def script(a, b):
@@ -126,11 +127,12 @@ def test_default_leaves_an_unpopulated_intermediates_onward_leg_unsampled():
     assert "obligations" not in res.rounds[0]
     assert all(getattr(s, "found_by", None) is None for s in res.species)
     seed = _node("CO")
-    reachable = _Refiner(script)
-    expand_network(seed, _GraphEngine(), rounds=1, steer="access", connect=_LowConnector(),
-                   access_cutoff_kcal=CUT, max_products=2, refine=reachable, kinetics=cold,
-                   split_intermediates="reachable")
-    assert onward(reachable) == 1
+    for mode in ("connected", "optimistic"):
+        seed = _node("CO")
+        gated = _Refiner(script)
+        expand_network(seed, _GraphEngine(), rounds=1, steer="access", connect=_LowConnector(),
+                       access_cutoff_kcal=CUT, max_products=2, refine=gated, kinetics=cold, split_intermediates=mode)
+        assert onward(gated) == 1, mode
 
 
 def test_a_leg_whose_far_end_lies_above_the_cutoff_is_registered_but_not_sampled():
@@ -208,7 +210,7 @@ def test_obligations_survive_a_resume(tmp_path):
         return 0.2, []
     res = _run(_Refiner(script), seed=seed, state_file=tmp_path / "state.pkl")
     state = pickle.load(open(tmp_path / "state.pkl", "rb"))
-    assert state["obligations"] and state["fingerprint"]["split_intermediates"] == "reachable"
+    assert state["obligations"] and state["fingerprint"]["split_intermediates"] == "optimistic"
     assert len(state["obligations"]) == res.rounds[0]["obligations"]["opened"]
 
 
@@ -221,7 +223,7 @@ def test_an_unknown_mode_is_refused():
 def test_a_step_whose_every_search_was_deferred_hands_its_pieces_back_only_when_asked(monkeypatch, tmp_path, keep):
     """mepd channels raises ChannelSearchError when every pair's search split and was deferred. By default the
     explorer's refiner then returns None (the step keeps its single TS, its pieces unseen); with
-    keep_all_deferred (--split-intermediates reachable) it returns the pieces."""
+    keep_all_deferred (--split-intermediates connected/optimistic) it returns the pieces."""
     import mepd
     from mepd.channel_search import ChannelSearchError
     from mepd.discovery.cli_expand import _channels_refiner
@@ -240,3 +242,85 @@ def test_a_step_whose_every_search_was_deferred_hands_its_pieces_back_only_when_
         assert out["direct"] == [] and len(out["deferred"]) == 1 and out["deferred"][0]["file"].endswith(".xyz")
     else:
         assert out is None
+
+
+# ---- split_intermediates="connected": a leg needs one end connected to the seed by verified steps under the cutoff
+
+def _chain_script(first_leg_kcal, together=False):
+    """seed -> product sampling splits at `inter`; inter's onward piece goes to `beyond` (handed back by the leg
+    seed -> inter, or with `together` by the seed's own sampling at once). The leg seed -> inter has a direct TS
+    `first_leg_kcal` over its higher end (None: no TS, the leg stays undecided)."""
+    seed, inter, beyond = _node("CO"), _node("[CH3].[OH]"), _node("[CH2]O.[H]")
+
+    def script(a, b):
+        if (_is(a, seed) and _is(b, inter)) or (_is(a, inter) and _is(b, seed)):
+            return first_leg_kcal, [] if together else [(inter, beyond)]
+        if _is(a, seed):
+            return 0.2, [(a, inter)] + ([(inter, beyond)] if together else [])
+        return 0.2, []
+    return seed, inter, beyond, script
+
+
+@pytest.mark.parametrize("first_leg_kcal", [None, 5.0])
+def test_connected_a_leg_behind_an_unverified_or_too_high_first_leg_is_not_searched(first_leg_kcal):
+    seed, inter, beyond, script = _chain_script(first_leg_kcal)
+    refine = _Refiner(script)
+    res = _run(refine, mode="connected", seed=seed)
+    ki, kb = _index(res, inter), _index(res, beyond)
+    ob = res.rounds[0]["obligations"]
+    assert ob["mode"] == "connected" and ki not in ob["connected_species"]
+    assert refine.asked_for(seed, inter) == 1 and refine.asked_for(inter, beyond) == 0
+    row = next(r for r in ob["list"] if {r["a"], r["b"]} == {ki, kb})
+    assert row["status"] == "no_connected_end" and row["connected_end"] == [False, False]
+    first = next(r for r in ob["list"] if {r["a"], r["b"]} == {0, ki})
+    assert first["status"] == ("undecided" if first_leg_kcal is None else "connected")
+    assert ob["front"]["open"] == 0
+    if first_leg_kcal is None:
+        assert any({x["a"], x["b"]} == {0, ki} for x in ob["front_undecided"])
+
+
+def test_connected_the_onward_leg_is_searched_once_the_first_verifies_under_the_cutoff():
+    seed, inter, beyond, script = _chain_script(0.2)
+    refine = _Refiner(script)
+    res = _run(refine, mode="connected", seed=seed)
+    ki, kb = _index(res, inter), _index(res, beyond)
+    ob = res.rounds[0]["obligations"]
+    assert ki in ob["connected_species"] and kb in ob["connected_species"]
+    assert refine.asked_for(inter, beyond) == 1
+    assert next(r for r in ob["list"] if {r["a"], r["b"]} == {ki, kb})["status"] == "connected"
+
+
+@pytest.mark.parametrize("mode,searched", [("optimistic", 1), ("connected", 0)])
+def test_a_chain_split_at_once_optimistic_searches_every_leg_connected_only_the_front(mode, searched):
+    seed, inter, beyond, script = _chain_script(None, together=True)
+    refine = _Refiner(script)
+    _run(refine, mode=mode, seed=seed)
+    assert refine.asked_for(inter, beyond) == searched
+
+
+def test_connected_a_leg_to_a_minimum_above_the_cutoff_is_listed_not_searched():
+    seed, high = _node("CO"), _node("[CH2].[OH].[H]")
+
+    def script(a, b):
+        if _is(a, seed) and not _is(b, high):
+            return 0.2, [(a, high)]
+        return 0.2, []
+    refine = _Refiner(script)
+    res = _run(refine, mode="connected", seed=seed)
+    k = _index(res, high)
+    row = next(r for r in res.rounds[0]["obligations"]["list"] if k in (r["a"], r["b"]))
+    assert row["status"] == "above_cutoff" and refine.asked_for(seed, high) == 0
+
+
+def test_connected_ends_when_legs_keep_coming_back():
+    seed, inter = _node("CO"), _node("[CH3].[OH]")
+
+    def script(a, b):
+        if _is(a, inter) or _is(b, inter):
+            return 0.2, [(inter, seed), (seed, inter), (a, b)]
+        return 0.2, [(a, inter), (inter, b)]
+    refine = _Refiner(script)
+    res = _run(refine, mode="connected", seed=seed)
+    labels = [label for _, _, label in refine.asked]
+    assert len(labels) == len(set(labels))                  # each pair sampled once
+    assert res.rounds[0]["obligations"]["front"]["open"] == 0
