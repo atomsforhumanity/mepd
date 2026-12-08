@@ -120,3 +120,29 @@ def test_geodesic_baseline_passes_the_check_on_hcn(pair, tmp_path):
     assert 45 < rows[0]["barrier_kcal"] < 57 and rows[0]["imaginary_cm"] < -500
     assert (tmp_path / "out" / "checked" / "ts_0.xyz").exists()
     assert json.loads((tmp_path / "out" / "check.json").read_text())["score"]["pass"] == 1
+
+
+def test_a_guess_that_leads_elsewhere_does_not_pass(pair, tmp_path):
+    try:
+        eng = mepd.engine("gxtb")
+        mepd.energies(pair[0], eng)
+    except Exception as exc:
+        pytest.skip(f"g-xTB not usable here: {exc}")
+    from mepd.generative import check_ts
+
+    resp = run("geodesic", pair_request(*pair), tmp_path / "out", engine=eng)   # the HCN -> HNC TS
+    rows = check_ts(pair_request(pair[1], pair[1]), resp, eng)                   # asked for HNC -> HNC
+    assert rows[0]["status"] == "other_ends" and "differs" in rows[0]["problem"]
+
+
+def test_a_response_made_by_hand_gets_the_same_guards(pair, tmp_path):
+    folder = tmp_path / "resp"
+    folder.mkdir()
+    doc = {"schema": "mepd.generate/1", "model": {}, "answers": [{"kind": "ts_guess", "file": "../a.xyz"}]}
+    (folder / "response.json").write_text(json.dumps(doc))
+    with pytest.raises(ValueError, match="outside the response folder"):
+        read_response(folder)
+    from mepd.generative import check_ts
+
+    with pytest.raises(ValueError, match="takes ts_guess"):
+        check_ts(pair_request(*pair), Response({}, [Answer("product", "")]), None)

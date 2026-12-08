@@ -36,6 +36,9 @@ def check_ts(request: Request, response: Response, engine, output: str | Path | 
     from mepd.structures import load, write_xyz
     from mepd.units import HARTREE_TO_KCAL
 
+    wrong = [a.kind for a in response.answers if a.kind != "ts_guess"]
+    if wrong:
+        raise ValueError(f"check_ts takes ts_guess answers (got {', '.join(sorted(set(wrong)))}).")
     pair = request.of_kind("pair")[0]
     start, end = request.piece(pair.data["start"]).node, request.piece(pair.data["end"]).node
     e0 = float(energies(start, engine)[0])

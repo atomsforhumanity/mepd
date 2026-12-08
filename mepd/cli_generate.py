@@ -143,7 +143,11 @@ def check_cmd(
     """Check a response made outside mepd against its request."""
     from mepd.generative import check_ts, read_request, read_response, score_table
 
-    req, resp = read_request(request), read_response(response)
+    try:
+        req, resp = read_request(request), read_response(response)
+    except (ValueError, FileNotFoundError) as exc:
+        typer.echo(str(exc), err=True)
+        raise typer.Exit(1)
     if req.task != "ts":
         typer.echo(f"Only task 'ts' has a check so far (this request asks for '{req.task}').", err=True)
         raise typer.Exit(1)

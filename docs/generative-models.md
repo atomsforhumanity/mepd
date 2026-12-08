@@ -3,7 +3,8 @@
 Status: draft for Jan. Built so far (branch `generative-interface`, `mepd/generative/`, `mepd generate`): the
 request and response folders, the model file, the command and import-path runners, and task `ts` with its check
 and the geodesic baseline. The endpoint runner, the other tasks' checks, `bench` and the web part are not built.
-SMILES in a request come from mepd's display-label perception and are None when it fails.
+A structure's `energy_kcal` and the request's `level` are not filled yet. Owed before any merge: manual page,
+llms.txt line.
 
 ## Goal
 

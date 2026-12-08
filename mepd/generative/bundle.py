@@ -95,10 +95,11 @@ class Response:
 
 
 def _smiles(node) -> str | None:
+    """The whole structure's SMILES by the perception mepd's results use (None when it fails; never a guess)."""
     try:
-        from mepd.structures import fragment_smiles
+        from mepd.web.chem import perceive_smiles
 
-        return fragment_smiles(node.structure)
+        return perceive_smiles(node.structure)
     except Exception:
         return None
 
@@ -180,5 +181,10 @@ def read_response(folder: str | Path) -> Response:
     for a in doc.get("answers") or []:
         if a.get("kind") not in ANSWER_KINDS:
             raise ValueError(f"{fp}: answer kind {a.get('kind')!r} (known: {', '.join(ANSWER_KINDS)})")
-        answers.append(Answer(a["kind"], a.get("file") or "", a.get("score"), a.get("info") or {}))
+        f = a.get("file") or ""
+        if f and not (folder / f).resolve().is_relative_to(folder.resolve()):
+            raise ValueError(f"{fp}: an answer names a file outside the response folder: {f}")
+        if f and not (folder / f).exists():
+            raise ValueError(f"{fp}: an answer names a file that is not there: {f}")
+        answers.append(Answer(a["kind"], f, a.get("score"), a.get("info") or {}))
     return Response(doc.get("model") or {}, answers, int(doc.get("seed", 0)), folder)
