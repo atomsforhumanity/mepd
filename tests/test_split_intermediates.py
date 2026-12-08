@@ -2,6 +2,7 @@
 at once, and each leg (pair of neighbouring minima) gets its own channel sampling while the barrier bound
 reaches it. Stub engine, connector and refiner (no electronic structure)."""
 import pickle
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -740,3 +741,58 @@ def test_a_leg_whose_retry_finds_the_step_is_connected(tmp_path):
 def test_an_unknown_channels_retry_is_refused():
     with pytest.raises(ValueError, match="channels_retry"):
         _run(_Refiner(lambda a, b: (0.2, [])), mode="connected", channels_retry="gsm")
+
+
+# ---- the retry's pools: the call's pre-merge pools, checked before the search
+
+def _retry_call_folder(tmp_path, drop_end=False):
+    import shutil
+
+    data = Path(__file__).parent / "data" / "split_retry"
+    conf = tmp_path / "call" / "conformers"
+    conf.mkdir(parents=True)
+    for f in data.iterdir():
+        if f.stem in ("start", "end", "start_pool", "end_pool"):
+            shutil.copy(f, conf / f.name)
+    if drop_end:                       # a call whose final end pool no longer matches what its pools give
+        lines = (conf / "end.xyz").read_text().splitlines()
+        n = int(lines[0])
+        (conf / "end.xyz").write_text("\n".join(lines[:2 * (n + 2)]) + "\n")
+    return tmp_path / "call", data
+
+
+@pytest.mark.parametrize("drop_end", [False, True])
+def test_the_retry_searches_from_the_pre_merge_pools_and_refuses_pools_that_differ(monkeypatch, tmp_path, drop_end):
+    import mepd
+    from mepd.discovery.cli_expand import _channels_refiner
+    from mepd.inputs import RunInputs
+
+    src, data = _retry_call_folder(tmp_path, drop_end)
+    a = mepd.load(data / "glycine.xyz")
+    b = mepd.load(data / "complex.xyz")
+    real, searched = mepd.channels, []
+
+    def channels(start, end, **kw):
+        if kw.get("pools_only"):
+            return real(start, end, **kw)
+        searched.append(kw)
+        raise RuntimeError("stub search")
+    monkeypatch.setattr(mepd, "channels", channels)
+    refine = _channels_refiner(RunInputs(), tmp_path / "out", 1, {}, retry_neb=True)
+    back = refine.retry([((a, b, "0_30"), {"folder": str(src),
+                                            "pairs": [{"start": 1, "end": 0, "mechanism": "m"}]})])[0]
+    if drop_end:
+        assert searched == [] and "differ" in back["error"]
+    else:
+        assert len(searched) == 1 and back is None                   # the stub search failed: no record
+        assert searched[0]["start_pool"].name == "start_pool.xyz" and searched[0]["end_pool"].name == "end_pool.xyz"
+
+
+def test_a_retry_only_adds_to_the_pair_it_never_replaces_the_calls_own_channels(tmp_path):
+    seed = _node("CO")
+    refine = _RetryRefiner(lambda a, b: (5.0, []), _call_folder(tmp_path, "call", 0.5), retry_direct=6.0)
+    res = expand_network(seed, _GraphEngine(), rounds=1, steer="access", connect=_LowConnector(),
+                         access_cutoff_kcal=CUT, max_products=2, refine=refine, kinetics={"threshold": 0.5},
+                         channels_retry="neb")
+    labels = {st.label for st in res.steps if {st.a, st.b} == {0, 1}}
+    assert "ch_0_1" in labels and "ch_0_1_retry_neb_0" in labels      # the call's 5.0 stays beside the retry's 6.0

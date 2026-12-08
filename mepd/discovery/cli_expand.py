@@ -438,10 +438,23 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
             folder.mkdir(parents=True, exist_ok=True)
             pairs_fp = folder / "retry_pairs.json"
             pairs_fp.write_text(_json.dumps(spec["pairs"], indent=1))
-            extra_opts = {"start_pool": src / "conformers" / "start.xyz", "end_pool": src / "conformers" / "end.xyz",
-                          "search_pairs": pairs_fp}
-            return _sample(a, b, f"{label}_retry_neb", folder, folder / "explorer_record.pkl",
-                           fingerprint(a, b) + "-retry-neb", job_each[0], extra_opts=extra_opts, neb=True)
+            pools = retry_pool_files(src)
+            # the pools alone first (seconds): they must come out as the call's, or the pair indices name others
+            check = folder / "pool_check"
+            try:
+                mepd.channels(a, b, output=check, profile=copy.deepcopy(run_inputs),
+                              **{"workers": 1, "explore_mechanisms": 2, "pairs_per_mechanism": 3, **options, **pools,
+                                 "pools_only": True})
+            except Exception as exc:
+                return {"error": f"retry pools could not be rebuilt ({type(exc).__name__}: {exc})"[:300]}
+            why = retry_pools_differ(src, check, spec["pairs"])
+            if why:
+                return {"error": why}
+            extra_opts = {**pools, "search_pairs": pairs_fp}
+            rec = _sample(a, b, f"{label}_retry_neb", folder, folder / "explorer_record.pkl",
+                          fingerprint(a, b) + "-retry-neb", job_each[0], extra_opts=extra_opts, neb=True)
+            why = retry_pools_differ(src, folder, spec["pairs"]) if rec else None
+            return {"error": why} if why else rec
 
         jobs = list(jobs)
         if not jobs:
@@ -482,6 +495,39 @@ def _deferred_pieces(folder: Path, charge: int = 0, multiplicity: int = 1, with_
             out.append({"start": StructureNode(structure=frames[0]), "end": StructureNode(structure=frames[-1]),
                         **({"file": str(fp)} if with_files else {})})
     return out   # branch processes per path search the channels background runs (see `run`)
+
+
+def retry_pool_files(src: Path) -> dict:
+    """A channels call's saved pools for a retry of some of its conformer pairs: each side's pool before the
+    mirror-image merge (conformers/<side>_pool.xyz), with which the merge comes out as the call's and so does the
+    numbering; the side's final pool (conformers/<side>.xyz) only where no pre-merge pool was written."""
+    out = {}
+    for side in ("start", "end"):
+        pre = Path(src) / "conformers" / f"{side}_pool.xyz"
+        out[f"{side}_pool"] = pre if pre.exists() else Path(src) / "conformers" / f"{side}.xyz"
+    return out
+
+
+def retry_pools_differ(src: Path, other: Path, pairs: list, tol_bohr: float = 1e-4) -> Optional[str]:
+    """Why the final pools of `other` (a retry or its pool check) are not the call's (`src`), or None: each side
+    must hold as many conformers and, at the indices `pairs` name, the same geometries (`tol_bohr`, largest
+    coordinate difference; files round-trip to ~1e-8)."""
+    import numpy as np
+
+    from mepd.qcdata_structure_helpers import read_multiple_structure_from_file
+
+    for side, key in (("start", "start"), ("end", "end")):
+        try:
+            a = read_multiple_structure_from_file(Path(src) / "conformers" / f"{side}.xyz")
+            b = read_multiple_structure_from_file(Path(other) / "conformers" / f"{side}.xyz")
+        except Exception as exc:
+            return f"retry pools differ from the call's ({side}: {type(exc).__name__})"
+        if len(a) != len(b):
+            return f"retry pools differ from the call's ({side}: {len(b)} conformers, the call had {len(a)})"
+        for i in sorted({int(p[key]) for p in pairs}):
+            if i >= len(a) or np.max(np.abs(np.asarray(a[i].geometry) - np.asarray(b[i].geometry))) > tol_bohr:
+                return f"retry pools differ from the call's ({side} conformer {i})"
+    return None
 
 
 def _alive(pid: int) -> bool:

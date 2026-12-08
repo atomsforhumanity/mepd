@@ -3833,7 +3833,9 @@ def expand_network(
         backs = refine.retry([(item, spec) for _, item, spec in jobs])
         took = _tm.monotonic() - t0
         for (i, _, spec), back in zip(jobs, backs):
-            res[i] = {"out": _whole_sampled(back, sampled[i][1]) if back else None, "spec": spec, "seconds": took}
+            err = back.get("error") if isinstance(back, dict) and set(back) == {"error"} else None
+            res[i] = {"out": _whole_sampled(back, sampled[i][1]) if back and not err else None, "spec": spec,
+                      "seconds": took, **({"error": err} if err else {})}
         _minimize_ends([n for r in res if r and r["out"] for n in r["out"].get("conformers", [])]
                        + [rec[k] for r in res if r and r["out"] for rec in r["out"].get("direct", []) + r["out"].get("other", [])
                           if "pair" not in rec for k in ("start", "end")])
@@ -3846,18 +3848,16 @@ def expand_network(
         info = {"pairs": retry["spec"]["pairs"], "saddles": retry["spec"]["saddles"],
                 "seconds": round(retry["seconds"], 1), "found": False, "direct_ts_kcal": []}
         if out:
-            _, kept = _supersede(key, out)
+            # a retry only adds: the call's own channels (and any earlier step) stay (no supersede)
             for rec in out.get("direct", []) + out.get("other", []):
                 _add_found(rec)
             info["direct_ts_kcal"] = [round((float(r["ts"].energy) - e0) * HARTREE_TO_KCAL_PER_MOL, 3)
                                       for r in out.get("direct", [])]
             info["found"] = any(_within_cutoff(a, b, x) for x in info["direct_ts_kcal"])
-            if keep_lower_ts:
-                info["kept_lower"] = [{"label": st.label, "ts_energy": st.ts_energy} for st in kept]
             info["after"] = [{"label": st.label, "ts_energy": st.ts_energy} for st in result.steps
                              if frozenset((st.a, st.b)) == key]
         else:
-            info["error"] = "retry failed"
+            info["error"] = retry.get("error") or "retry failed"
         entry = next((e for e in reversed(result.channels_log) if frozenset((e["a"], e["b"])) == key), None)
         if entry is not None:
             entry["retry"] = info
