@@ -171,7 +171,8 @@ def _horizontal(run_inputs, output: Path, workers: int, fast_ts_steps: int = 300
 
 
 def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max_depth: int = 0,
-                      prefetch_steps: bool = False, keep_all_deferred: bool = False, retry_neb: bool = False):
+                      prefetch_steps: bool = False, keep_all_deferred: bool = False, retry_neb: bool = False,
+                      call_seconds: bool = False):
     """`refine` for the explorer: `mepd channels` (conformers of both ends, `explore_mechanisms` atom
     mappings, a TS + IRC per distinct path) between the two species of each step. The steps' searches run
     at once, `workers` shared between them (one step's slowest path search would otherwise idle the rest).
@@ -319,7 +320,8 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
                 typer.echo(f"Channels of step {label}: no path search completed ({exc}); it keeps its single TS, "
                            f"and the {len(pieces)} piece(s) left at the depth limit go back to the explorer.")
                 rec = {"direct": [], "other": [], "conformers": [], "key": key, "deferred": pieces,
-                       "all_deferred": True, **({"folder": str(folder)} if retry_neb else {})}
+                       "all_deferred": True, **({"folder": str(folder)} if retry_neb else {}),
+                       **({"total_seconds": _call_seconds(folder)} if call_seconds else {})}
                 tmp = done_fp.with_name(done_fp.name + ".tmp")
                 folder.mkdir(parents=True, exist_ok=True)
                 tmp.write_bytes(pickle.dumps(rec))
@@ -330,7 +332,8 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
             return None
         rec = {"direct": [], "other": [], "conformers": [], "key": key, "deferred": _deferred_pieces(
             folder, int(a.structure.charge), int(a.structure.multiplicity), keep_all_deferred),
-            **({"folder": str(folder)} if retry_neb else {})}
+            **({"folder": str(folder)} if retry_neb else {}),
+            **({"total_seconds": _call_seconds(folder)} if call_seconds else {})}
         for kind, chans in (("direct", res.direct), ("other", res.multistep + res.offtarget)):
             for ch in chans:
                 for st in ch.steps:
@@ -495,6 +498,24 @@ def _deferred_pieces(folder: Path, charge: int = 0, multiplicity: int = 1, with_
             out.append({"start": StructureNode(structure=frames[0]), "end": StructureNode(structure=frames[-1]),
                         **({"file": str(fp)} if with_files else {})})
     return out   # branch processes per path search the channels background runs (see `run`)
+
+
+def _ladder_summary(result, ladder, temperature, time_s) -> dict:
+    """--close-rungs: closed_to_kcal (the highest rung the last refinement closed, None if none) and closed_bound
+    (network_aware.closure_bound at the kinetics' temperature and time)."""
+    from mepd.network_aware import closure_bound
+
+    c = (getattr(result, "ladder", None) or {}).get("closed_to_kcal")
+    return {"closed_to_kcal": c, "closed_bound": None if c is None else closure_bound(c, temperature, time_s),
+            "ladder_end": (getattr(result, "ladder", None) or {}).get("why")}
+
+
+def _call_seconds(folder: Path) -> Optional[float]:
+    """A channels call's own total_seconds (its stats.json), or None."""
+    try:
+        return float(json.loads((Path(folder) / "stats.json").read_text()).get("total_seconds"))
+    except (OSError, ValueError, TypeError):
+        return None
 
 
 def retry_pool_files(src: Path) -> dict:
@@ -752,6 +773,18 @@ def expand(
         False, "--channels-mirror-closed/--no-channels-mirror-closed",
         help="Pass --mirror-closed to every channel sampling (and its NEB retry): with both ends achiral, the pool "
         "not merged gets its missing mirror images before the other pool's twins are merged. Default off."),
+    close_rungs: Optional[str] = typer.Option(
+        None, "--close-rungs",
+        help="With --split-intermediates connected: a closure ladder, rising levels C1,C2,... in kcal/mol (the "
+        "cutoff's scale; the cutoff is always the last rung). The connected gate for legs and known steps applies at "
+        "the current rung; when a pass finds nothing to do there the rung is recorded closed (rounds[*].ladder: pass, "
+        "calls and call seconds so far, connected set, front still ahead) and the next rung starts. Every search is "
+        "kept, so the ladder only orders the work. summary.json: closed_to_kcal and closed_bound (what a route not "
+        "found yet can carry in --time at --temperature). A rung above the cutoff is refused: species above the "
+        "cutoff are never proposed, so it could never be closed."),
+    close_at: Optional[float] = typer.Option(
+        None, "--close-at",
+        help="With --close-rungs: end the refinement once this rung (one of the rungs or the cutoff) is closed."),
     keep_lower_ts: bool = typer.Option(
         False, "--keep-lower-ts/--no-keep-lower-ts",
         help="When a pair's channel sampling returns direct channels, keep an earlier verified step of the pair whose "
@@ -1034,6 +1067,22 @@ def expand(
     if explore_n > 0 and not (split_mode == "connected" and order_mode == "scout" and batch_n > 0):
         typer.echo("WARNING: --leg-explore acts only with --split-intermediates connected, --leg-order scout and "
                    "--leg-batch N > 0; it changes nothing here.")
+    ladder = None
+    rungs_raw = close_rungs if isinstance(close_rungs, str) and close_rungs.strip() else None
+    close_at_v = float(close_at) if isinstance(close_at, (int, float)) else None
+    if rungs_raw is not None:
+        from mepd.discovery.network_expansion import check_close_rungs
+
+        try:
+            ladder = check_close_rungs([float(x) for x in rungs_raw.split(",") if x.strip()],
+                                       access_cutoff if steer == "access" else None, split_mode)
+        except ValueError as exc:
+            raise typer.BadParameter(f"--close-rungs: {exc}")
+        if close_at_v is not None and not any(abs(close_at_v - r) <= 1e-6 for r in ladder):
+            raise typer.BadParameter(f"--close-at {close_at_v} is not one of the rungs {ladder} (the cutoff is the "
+                                     "last rung).")
+    elif close_at_v is not None:
+        raise typer.BadParameter("--close-at needs --close-rungs.")
     retry_mode = str(channels_retry).strip().lower() if isinstance(channels_retry, str) else "none"
     if retry_mode not in ("none", "neb"):
         raise typer.BadParameter("--channels-retry must be none or neb.")
@@ -1138,6 +1187,11 @@ def expand(
             elif event == "resumed_connect":
                 progress.console.print(f"Resuming the connect call it was cut off in: {payload['pairs']} pair(s) "
                                        f"left, {payload['finished']} finished.", highlight=False)
+            elif event == "ladder":
+                progress.console.print(f"Closed rung {payload['rung']:.2f} kcal/mol at pass {payload['pass_']}: "
+                                       f"{payload['calls']} channels calls, {payload['connected']} species connected, "
+                                       f"front ahead {payload['front_next']} (next rung) / {payload['front_cutoff']} "
+                                       "(cutoff).", highlight=False)
             elif event == "known":
                 progress.console.print(f"Known: {payload['message']}", highlight=False)
             elif event == "species_found":
@@ -1199,7 +1253,8 @@ def expand(
                                            **({"mirror_closed": True} if channels_mirror_closed is True else {})},
                                           int(channels_max_depth) if isinstance(channels_max_depth, int) else 0,
                                           channels_prefetch is True, keep_all_deferred=split_mode != "populated",
-                                          **({"retry_neb": True} if retry_mode == "neb" else {}))
+                                          **({"retry_neb": True} if retry_mode == "neb" else {}),
+                                          **({"call_seconds": True} if ladder else {}))
                         if steer == "access" and str(refine_mode).lower() == "channels" else None),
                 kinetics={"temperature": temperature, "time_s": time_s, "threshold": flux_threshold,
                           "free_energy": str(kinetics_energy).lower() == "free" if isinstance(kinetics_energy, str)
@@ -1218,6 +1273,7 @@ def expand(
                 **({"leg_explore": explore_n} if explore_n > 0 else {}),
                 **({"keep_lower_ts": True} if keep_lower else {}),
                 **({"channels_retry": retry_mode} if retry_mode != "none" else {}),
+                **({"close_rungs": ladder, "close_at": close_at_v} if ladder else {}),
                 validate_minima={"frequency_cutoff": validation["hessian_minimum_frequency_cutoff"],
                                  "rescue_displacement": validation["hessian_minima_rescue_displacement"]}
                 if validation else None,
@@ -1264,7 +1320,8 @@ def expand(
                         and batch_n > 0 else {}),
                      **({"keep_lower_ts": True} if keep_lower else {}),
                      **({"channels_retry": retry_mode} if retry_mode != "none" else {}),
-                     **({"channels_mirror_closed": True} if channels_mirror_closed is True else {})},
+                     **({"channels_mirror_closed": True} if channels_mirror_closed is True else {}),
+                     **({"close_rungs": ladder, "close_at": close_at_v} if ladder else {})},
         "seed_energy": float(result.species[0].node.energy) if result.species[0].node._cached_energy is not None else None,
         "species": [{"index": k, "smiles": s.smiles, "round": s.round, "energy": float(s.node.energy),
                      "rel_energy_kcal": s.rel_energy_kcal, "loosely_minimized": s.loose, "validation": s.validation, "file": str(species_files[k]),
@@ -1310,6 +1367,7 @@ def expand(
         "connections": [list(p) for p in pairs],
         # each step channel sampling ran on: its TSs before and after (how far a first TS overestimated)
         "channels_log": getattr(result, "channels_log", []),
+        **(_ladder_summary(result, ladder, temperature, time_s) if ladder else {}),
         "output_files": files,
     }
     # What the run recorded for the measuring instruments (docs/network-expansion.md, "What a run records")

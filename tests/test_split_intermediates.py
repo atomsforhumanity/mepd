@@ -796,3 +796,204 @@ def test_a_retry_only_adds_to_the_pair_it_never_replaces_the_calls_own_channels(
                          channels_retry="neb")
     labels = {st.label for st in res.steps if {st.a, st.b} == {0, 1}}
     assert "ch_0_1" in labels and "ch_0_1_retry_neb_0" in labels      # the call's 5.0 stays beside the retry's 6.0
+
+
+# --- the closure ladder (close_rungs / close_at) ---------------------------------------------------------------------
+
+def _ladder_chain():
+    """seed -> product sampling splits at `inter` (one bond lost, +0.63); the leg seed -> inter verifies with its TS
+    at 0.93, so inter is connected at 1.0 but not at 0.9, and its onward leg inter -> beyond passes the gate only at
+    the rung 1.0 (the cutoff). The known steps (TS +0.83) and the leg seed -> inter (top +0.63) pass at 0.9."""
+    return _chain_script(0.3)
+
+
+def test_check_close_rungs_appends_the_cutoff_and_refuses_what_cannot_be_closed():
+    from mepd.discovery.network_expansion import check_close_rungs
+
+    assert check_close_rungs([0.5, 0.9], CUT) == [0.5, 0.9, CUT]
+    assert check_close_rungs([0.5, CUT], CUT) == [0.5, CUT]
+    assert check_close_rungs([CUT], CUT) == [CUT]
+    with pytest.raises(ValueError, match="never proposed"):
+        check_close_rungs([0.5, 1.5], CUT)
+    with pytest.raises(ValueError, match="rise"):
+        check_close_rungs([0.9, 0.5], CUT)
+    with pytest.raises(ValueError, match="rise"):
+        check_close_rungs([0.5, 0.5], CUT)
+    with pytest.raises(ValueError, match="connected"):
+        check_close_rungs([0.5], CUT, "optimistic")
+    with pytest.raises(ValueError, match="cutoff"):
+        check_close_rungs([0.5], None)
+    seed, _, _, script = _ladder_chain()
+    with pytest.raises(ValueError, match="not one of the rungs"):
+        _run(_Refiner(script), mode="connected", seed=seed, close_rungs=[0.9], close_at=0.8)
+    with pytest.raises(ValueError, match="needs close_rungs"):
+        _run(_Refiner(script), mode="connected", seed=seed, close_at=0.9)
+    with pytest.raises(ValueError, match="connected"):
+        _run(_Refiner(script), mode="populated", seed=seed, close_rungs=[0.9])
+
+
+def test_a_low_rung_closes_before_the_leg_only_the_next_rung_lets_through_and_the_calls_nest():
+    seed, inter, beyond, script = _ladder_chain()
+    plain = _Refiner(script)
+    _run(plain, mode="connected", seed=seed)
+    refine = _Refiner(script)
+    events = []
+    res = _run(refine, mode="connected", seed=seed, close_rungs=[0.9],
+               on_event=lambda ev, p: events.append(p) if ev == "ladder" else None)
+    ki, kb = _index(res, inter), _index(res, beyond)
+    rec = res.rounds[0]
+    # the round's refinement, then the final one after the rounds (it restarts at the first rung, finds nothing new)
+    assert [(e["refinement"], e["rung"]) for e in rec["ladder"]] == [(1, 0.9), (1, CUT), (2, 0.9), (2, CUT)]
+    low, top, again_low, again_top = rec["ladder"]
+    assert again_low["calls"] == again_top["calls"] == top["calls"]
+    # at 0.9: the known steps and the leg seed -> inter searched; inter not connected, its onward leg ahead
+    assert ki not in low["connected"] and ki in top["connected"] and kb in top["connected"]
+    assert low["front_next_rung"] == 1 and low["front_cutoff"] == 1 and top["front_next_rung"] is None
+    assert top["front_cutoff"] == 0 and low["calls"] < top["calls"]
+    # the onward leg is searched only after the rung 0.9 closed
+    onward = next(k for k, (a, b, _) in enumerate(refine.asked)
+                  if (_is(a, inter) and _is(b, beyond)) or (_is(a, beyond) and _is(b, inter)))
+    assert onward >= low["calls"]
+    # the same searches as without the ladder (calls nest; the ladder only orders them)
+    def pairs(r):
+        return sorted(tuple(sorted(round(float(x.energy), 9) for x in (a, b))) for a, b, _ in r.asked)
+    assert len(refine.asked) == len(plain.asked) == top["calls"]
+    assert pairs(refine) == pairs(plain)
+    # every pass carries its rung; a closing pass is marked closed at that rung
+    passes = rec["obligation_passes"]
+    assert all("rung" in p for p in passes)
+    assert [p["rung"] for p in passes if p.get("closed")] == [0.9, CUT, 0.9, CUT]
+    assert [p["pass"] for p in passes if p.get("closed")] == [e["pass"] for e in rec["ladder"]]
+    assert [e["why"] for e in rec["ladder_end"]] == ["every rung closed"] * 2 and res.ladder["closed_to_kcal"] == CUT
+    assert [e["rung"] for e in events] == [0.9, CUT, 0.9, CUT]
+
+
+def test_at_an_early_stop_the_ledger_is_judged_at_the_cutoff_not_at_the_rung(monkeypatch):
+    from mepd import search_control
+
+    seed, inter, beyond, script = _ladder_chain()
+    closed = []
+    monkeypatch.setattr(search_control, "stop_requested", lambda: bool(closed))
+    refine = _Refiner(script)
+    res = _run(refine, mode="connected", seed=seed, close_rungs=[0.9],
+               on_event=lambda ev, p: closed.append(p["rung"]) if ev == "ladder" else None)
+    ki, kb = _index(res, inter), _index(res, beyond)
+    rec = res.rounds[0]
+    # the cutoff's rung is left open by the stop, in the round's refinement and in the final one
+    assert [(e["refinement"], e["rung"]) for e in rec["ladder"]] == [(1, 0.9), (2, 0.9)]
+    assert rec["obligations_stopped"] == "stop requested"
+    assert rec["ladder_end"] == [{"refinement": k, "closed_to_kcal": 0.9, "why": "stop requested", "open_rung": CUT}
+                                 for k in (1, 2)]
+    assert res.ladder["closed_to_kcal"] == 0.9
+    assert refine.asked_for(inter, beyond) == 0
+    ob = rec["obligations"]
+    assert ki in ob["connected_species"]                          # connected at the cutoff (not at 0.9)
+    row = next(r for r in ob["list"] if {r["a"], r["b"]} == {ki, kb})
+    assert row["status"] == "open" and ob["front"]["open"] == 1
+
+
+def test_close_at_ends_the_refinement_once_its_rung_is_closed():
+    seed, inter, beyond, script = _ladder_chain()
+    refine = _Refiner(script)
+    res = _run(refine, mode="connected", seed=seed, close_rungs=[0.5, 0.9], close_at=0.9)
+    rec = res.rounds[0]
+    assert [(e["refinement"], e["rung"]) for e in rec["ladder"]] == [(1, 0.5), (1, 0.9), (2, 0.5), (2, 0.9)]
+    assert rec["ladder"][0]["calls"] < rec["ladder"][1]["calls"]   # the leg seed -> inter waits for 0.9
+    assert [e["why"] for e in rec["ladder_end"]] == ["close_at 0.9 closed"] * 2
+    assert res.ladder["closed_to_kcal"] == 0.9
+    assert refine.asked_for(inter, beyond) == 0 and refine.asked_for(seed, inter) == 1
+    assert "obligations_stopped" not in rec
+
+
+def test_without_close_rungs_nothing_new_is_recorded():
+    seed, _, _, script = _ladder_chain()
+    res = _run(_Refiner(script), mode="connected", seed=seed)
+    rec = res.rounds[0]
+    assert not {"ladder", "ladder_end"} & set(rec) and "obligation_passes" not in rec
+    assert getattr(res, "ladder", None) is None
+
+
+def test_closure_bound_is_the_fraction_a_first_order_route_carries():
+    import math
+
+    from mepd.network_aware import closure_bound, eyring_cutoff_kcal
+
+    T, t = 523.15, 1000.0
+    assert closure_bound(eyring_cutoff_kcal(T, t), T, t) == pytest.approx(0.5)     # the half-life barrier
+    assert closure_bound(43.18, T, t) == pytest.approx(0.01, abs=1e-3)
+    assert closure_bound(80.0, T, t) < 1e-15 and closure_bound(0.0, T, t) == 1.0
+    assert 0 < closure_bound(45.0, T, t) < closure_bound(43.18, T, t)
+    assert not math.isnan(closure_bound(200.0, T, t))
+
+
+def _cli_ladder(tmp_path, monkeypatch, extra, ladder=None):
+    """`mepd discovery expand` on the stub engine with `extra` flags; expand_network runs for real without refine
+    (and reports `ladder` as its last refinement's when given). Returns (CliRunner result, expand kwargs)."""
+    from typer.testing import CliRunner
+
+    import mepd.cli_common as cli_common
+    import mepd.discovery.network_expansion as ne
+    from mepd.cli import app
+    from mepd.inputs import RunInputs
+
+    real, seen = ne.expand_network, {}
+
+    def expand(*a, **kw):
+        seen.update(kw)
+        res = real(*a, **{**kw, "connect": _LowConnector(), "verify": None, "refine": None})
+        if ladder is not None:
+            res.ladder = ladder
+        return res
+
+    def run_inputs(_path):
+        ri = RunInputs()
+        ri.engine = _GraphEngine()
+        return ri
+
+    monkeypatch.setattr(cli_common, "_open_run_inputs", run_inputs)
+    monkeypatch.setattr(ne, "expand_network", expand)
+    out = tmp_path / "out"
+    res = CliRunner().invoke(app, ["discovery", "expand", "C#N", "--allow-zwitterions", "--steer", "access",
+                                   "--barrier-cutoff", "30", "--temperature", "523.15", "--time", "1000",
+                                   "-o", str(out), *extra])
+    return res, seen, out
+
+
+@pytest.mark.parametrize("extra,msg", [
+    (["--close-rungs", "20,25"], "connected"),
+    (["--split-intermediates", "connected", "--close-rungs", "25,20"], "rise"),
+    (["--split-intermediates", "connected", "--close-rungs", "20,35"], "never proposed"),
+    (["--split-intermediates", "connected", "--close-rungs", "20,x"], "close-rungs"),
+    (["--split-intermediates", "connected", "--close-rungs", "20,25", "--close-at", "22"], "not one of the rungs"),
+    (["--split-intermediates", "connected", "--close-at", "20"], "needs --close-rungs"),
+])
+def test_the_cli_refuses_rungs_it_cannot_use(tmp_path, monkeypatch, extra, msg):
+    res, seen, _ = _cli_ladder(tmp_path, monkeypatch, extra)
+    assert res.exit_code != 0 and msg in res.output and not seen
+
+
+def test_the_cli_passes_the_rungs_and_the_summary_carries_the_closure(tmp_path, monkeypatch):
+    import json
+
+    from mepd.network_aware import closure_bound
+
+    res, seen, out = _cli_ladder(tmp_path, monkeypatch, ["--split-intermediates", "connected", "--close-rungs",
+                                                         "20,25", "--close-at", "25"],
+                                 ladder={"closed_to_kcal": 25.0, "why": "close_at 25.0 closed"})
+    assert res.exit_code == 0, res.output
+    assert seen["close_rungs"] == [20.0, 25.0, 30.0] and seen["close_at"] == 25.0
+    summary = json.loads((out / "summary.json").read_text())
+    assert summary["closed_to_kcal"] == 25.0 and summary["ladder_end"] == "close_at 25.0 closed"
+    assert summary["closed_bound"] == pytest.approx(closure_bound(25.0, 523.15, 1000.0))
+    assert summary["settings"]["close_rungs"] == [20.0, 25.0, 30.0] and summary["settings"]["close_at"] == 25.0
+
+
+def test_without_close_rungs_the_summary_has_no_closure_keys(tmp_path, monkeypatch):
+    import json
+
+    res, seen, out = _cli_ladder(tmp_path, monkeypatch, ["--split-intermediates", "connected"])
+    assert res.exit_code == 0, res.output
+    assert "close_rungs" not in seen and "close_at" not in seen
+    summary = json.loads((out / "summary.json").read_text())
+    assert not {"closed_to_kcal", "closed_bound", "ladder_end"} & set(summary)
+    assert not {"close_rungs", "close_at"} & set(summary["settings"])

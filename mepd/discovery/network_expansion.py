@@ -640,6 +640,29 @@ def piece_band_deltas(piece_file) -> Optional[tuple]:
     return ((top - float(energies[i])) * HARTREE_TO_KCAL_PER_MOL, (top - float(energies[j])) * HARTREE_TO_KCAL_PER_MOL)
 
 
+def check_close_rungs(rungs, cutoff_kcal, split_mode: str = "connected") -> list:
+    """The closure ladder's rungs (kcal/mol, the cutoff's scale) as used: rising, the cutoff appended when the list
+    ends below it. ValueError when they need --split-intermediates connected, do not rise, or one lies above the
+    cutoff (species above the cutoff are never proposed, so such a rung could never be closed)."""
+    if split_mode != "connected":
+        raise ValueError("close_rungs needs split_intermediates='connected' (the ladder steps that gate).")
+    if cutoff_kcal is None:
+        raise ValueError("close_rungs needs a barrier cutoff (the last rung).")
+    out = [float(r) for r in rungs]
+    if any(b <= a for a, b in zip(out, out[1:])):
+        raise ValueError(f"close_rungs must rise: {out}.")
+    cut = float(cutoff_kcal)
+    above = [r for r in out if r > cut + 1e-6]
+    if above:
+        raise ValueError(f"close_rungs {above} lie above the cutoff {cut:.4f} kcal/mol: species above the cutoff are "
+                         "never proposed, so such a rung could never be closed (the cutoff is the last rung).")
+    if not out or abs(out[-1] - cut) > 1e-6:
+        out.append(cut)
+    else:
+        out[-1] = cut
+    return out
+
+
 KEEP_LOWER_TS_KCAL = 0.1   # keep_lower_ts: an earlier verified TS this much lower than the lowest direct channel stays
 EXPLORE_SEED = 20261208   # leg_explore's draws: random.Random(EXPLORE_SEED * 100003 + pass number)
 
@@ -1452,6 +1475,7 @@ def expand_network(
     procedure: str = "classic", split_intermediates: str = "populated", leg_filter: str = "off",
     leg_order: str = "registered", leg_batch: int = 0, leg_explore: int = 0,
     keep_lower_ts: bool = False, channels_retry: str = "none",
+    close_rungs: Optional[Sequence[float]] = None, close_at: Optional[float] = None,
 ) -> ExpansionResult:
     """Breadth-first network expansion from `seed`. Each round proposes
     products of every species found in the previous round (within
@@ -1599,6 +1623,14 @@ def expand_network(
     route over that energy keeps its span within the cutoff, `_leg_ok`), else the energy above the seed; no cutoff:
     always. One retry per call; channels_log records it ("retry").
 
+    `close_rungs` (with split_intermediates="connected"): a closure ladder. The connected gate for legs and known
+    steps applies at rising levels c_1 < ... < c_K (the cutoff is always the last; `check_close_rungs`): when a
+    pass finds nothing to do at the current rung, the rung is recorded closed (rounds[*]["ladder"]) and the next
+    rung starts; every search is kept, so the ladder only orders the work. Proposals, kinetics, the species gate,
+    the ledger (always judged at the cutoff) and the proposed pairs of populated species are as without it. Each
+    refinement starts again at the first rung. `close_at` (a rung): refinement ends once that rung is closed.
+    `result.ladder` says how far the last refinement closed and why it ended.
+
     `split_intermediates` (steer="access" with `refine`): what happens to the intermediates where a path search
     split. "populated" (default): as above -- a piece left at a channel search's depth limit is searched only
     once the kinetics put material at one of its ends, and its far end becomes a species only then. Otherwise
@@ -1635,6 +1667,13 @@ def expand_network(
     if channels_retry not in ("none", "neb"):
         raise ValueError(f"channels_retry must be 'none' or 'neb', got {channels_retry!r}.")
     retry_neb = channels_retry == "neb" and getattr(refine, "retry", None) is not None
+    ladder = None
+    if close_rungs:
+        ladder = check_close_rungs(close_rungs, access_cutoff_kcal, split_mode)
+        if close_at is not None and not any(abs(float(close_at) - r) <= 1e-6 for r in ladder):
+            raise ValueError(f"close_at {close_at} is not one of the rungs {ladder} (the cutoff is the last rung).")
+    elif close_at is not None:
+        raise ValueError("close_at needs close_rungs.")
     if schedule not in ("rounds", "async"):
         raise ValueError(f"schedule must be 'rounds' or 'async', got {schedule!r}.")
     if schedule == "async":
@@ -1700,6 +1739,8 @@ def expand_network(
         fingerprint["leg_explore"] = explore_legs
     if fingerprint is not None and keep_lower_ts:
         fingerprint["keep_lower_ts"] = True
+    if fingerprint is not None and ladder:
+        fingerprint["close_rungs"] = list(ladder)
     if fingerprint is not None and retry_neb:
         fingerprint["channels_retry"] = channels_retry
     known_runs = list((known or {}).get("runs") or [])
@@ -2272,14 +2313,15 @@ def expand_network(
         higher still); connected: and the route continued over the higher end keeps its span within the cutoff.
         An end with no energy yet is not held against it."""
         ends = [(node, _end_species(node)) for node in (chain[0], chain[-1])]
-        if not any(idx is not None and _within_bound(idx) for _, idx in ends):
+        if not any(idx is not None and _within_bound(idx, _cut_kcal()) for _, idx in ends):
             return None
         if split_mode == "connected":
             rel = [((float(result.species[i].node.energy) if i is not None else getattr(n, "_cached_energy", None)))
                    for n, i in ends]
             rel = [None if x is None else (float(x) - e0) * HARTREE_TO_KCAL_PER_MOL for x in rel]
             if all(x is not None for x in rel) and not any(
-                    i is not None and i in _connected() and _via_ok(i, rel[1 - j], max(rel)) for j, (_, i) in enumerate(ends)):
+                    i is not None and i in _connected(_cut_kcal()) and _via_ok(i, rel[1 - j], max(rel), _cut_kcal())
+                    for j, (_, i) in enumerate(ends)):
                 return None
         for node, idx in ends:
             e = result.species[idx].node.energy if idx is not None else getattr(node, "_cached_energy", None)
@@ -3283,6 +3325,14 @@ def expand_network(
 
     conn_memo: dict = {}
 
+    gate_rung: list = [None]   # close_rungs: the rung the gate applies now (None: the cutoff)
+
+    def _gate_kcal(cut: Optional[float] = None) -> float:
+        """The gate's level: `cut` if given, else the current rung of the closure ladder, else the cutoff."""
+        if cut is not None:
+            return float(cut)
+        return float(gate_rung[0]) if gate_rung[0] is not None else _cut_kcal()
+
     def _conn_acc() -> dict:
         """split_intermediates="connected": {species: RouteState} of its best route from the seed over the verified
         steps only (files["verified"] True), by the explorer's own measure (`accessibility`, as `kinetic_reach`)."""
@@ -3294,41 +3344,46 @@ def expand_network(
         key = (tuple(energies), edges)
         if conn_memo.get("key") != key:
             acc = accessibility(edges, energies, e0)
-            conn_memo.update(key=key, acc=acc,
-                             set={k for k, rs in acc.items() if rs.span <= _cut_kcal()} | {0})
+            conn_memo.update(key=key, acc=acc, sets={})
         return conn_memo["acc"]
 
-    def _connected() -> set:
+    def _connected(cut: Optional[float] = None) -> set:
         """split_intermediates="connected": the species the seed reaches over verified steps with the largest
-        climb out of a preceding well (the route's span) within the cutoff -- the explorer's `kinetic_reach` on
-        verified steps."""
-        _conn_acc()
-        return conn_memo["set"]
+        climb out of a preceding well (the route's span) within the gate's level (`_gate_kcal`) -- the explorer's
+        `kinetic_reach` on verified steps."""
+        acc = _conn_acc()
+        c = _gate_kcal(cut)
+        got = conn_memo["sets"].get(c)
+        if got is None:
+            got = conn_memo["sets"][c] = {k for k, rs in acc.items() if rs.span <= c} | {0}
+        return got
 
-    def _via_ok(near: int, far_kcal: float, peak_kcal: float) -> bool:
+    def _via_ok(near: int, far_kcal: float, peak_kcal: float, cut: Optional[float] = None) -> bool:
         """split_intermediates="connected": the route to `near` (connected), continued over a barrier top at
-        `peak_kcal` to a minimum at `far_kcal` (kcal/mol above the seed), keeps its span within the cutoff."""
+        `peak_kcal` to a minimum at `far_kcal` (kcal/mol above the seed), keeps its span within the gate's level."""
         e_near = _rel_kcal(near)
         rs = _conn_acc()[int(near)].through(e_near).over(max(peak_kcal, e_near, far_kcal)).through(far_kcal)
-        return rs.span <= _cut_kcal()
+        return rs.span <= _gate_kcal(cut)
 
     def _rel_kcal(k: int) -> float:
         return (float(result.species[k].node.energy) - e0) * HARTREE_TO_KCAL_PER_MOL
 
-    def _within_bound(k: int) -> bool:
-        """connected: k is connected (`_connected`); optimistic: its bound lies within the cutoff."""
+    def _within_bound(k: int, cut: Optional[float] = None) -> bool:
+        """connected: k is connected (`_connected`, at `cut` or the gate's level); optimistic: its bound lies within
+        the cutoff."""
         if split_mode == "connected":
-            return int(k) in _connected()
+            return int(k) in _connected(cut)
         b = _bound_kcal(k)
         return b is not None and b <= _cut_kcal()
 
-    def _leg_ok(a: int, b: int, peak_kcal: Optional[float] = None) -> bool:
+    def _leg_ok(a: int, b: int, peak_kcal: Optional[float] = None, cut: Optional[float] = None) -> bool:
         """The gate for a leg (`peak_kcal` None: its optimistic top, the higher end) or a known step's channel
-        sampling (`peak_kcal`: its own TS, kcal/mol above the seed); see `split_intermediates`."""
+        sampling (`peak_kcal`: its own TS, kcal/mol above the seed); see `split_intermediates`. `cut`: the level
+        (default the gate's own: the current rung of the closure ladder, else the cutoff)."""
         if split_mode == "connected":
             top = max(_rel_kcal(a), _rel_kcal(b)) if peak_kcal is None else peak_kcal
-            return (_within_bound(a) and _via_ok(a, _rel_kcal(b), top)) or \
-                (_within_bound(b) and _via_ok(b, _rel_kcal(a), top))
+            return (_within_bound(a, cut) and _via_ok(a, _rel_kcal(b), top, cut)) or \
+                (_within_bound(b, cut) and _via_ok(b, _rel_kcal(a), top, cut))
         return _within_bound(a) and _within_bound(b)
 
     def _leg_est(ob: dict, near: int) -> Optional[float]:
@@ -3336,24 +3391,24 @@ def expand_network(
         d = (ob.get("delta") or {}).get(int(near))
         return None if d is None else _rel_kcal(near) + d
 
-    def _leg_pass(ob: dict) -> tuple:
+    def _leg_pass(ob: dict, cut: Optional[float] = None) -> tuple:
         """(passes the connected gate at its higher end, passes it at max(estimate, higher end))."""
         a, b = ob["a"], ob["b"]
-        gate = _leg_ok(a, b)
+        gate = _leg_ok(a, b, cut=cut)
         if not band_filter or not gate:
             return gate, gate
         hi = max(_rel_kcal(a), _rel_kcal(b))
         for near, far in ((a, b), (b, a)):
-            if not _within_bound(near):
+            if not _within_bound(near, cut):
                 continue
             e = _leg_est(ob, near)
-            if _via_ok(near, _rel_kcal(far), hi if e is None else max(e, hi)):
+            if _via_ok(near, _rel_kcal(far), hi if e is None else max(e, hi), cut):
                 return gate, True
         return gate, False
 
-    def _leg_est_kcal(ob: dict) -> Optional[float]:
+    def _leg_est_kcal(ob: dict, cut: Optional[float] = None) -> Optional[float]:
         """The lowest estimate over the leg's connected ends (over both ends when none is connected)."""
-        ends = [k for k in (ob["a"], ob["b"]) if _within_bound(k)] or [ob["a"], ob["b"]]
+        ends = [k for k in (ob["a"], ob["b"]) if _within_bound(k, cut)] or [ob["a"], ob["b"]]
         vals = [e for e in (_leg_est(ob, k) for k in ends) if e is not None]
         return min(vals) if vals else None
 
@@ -3450,17 +3505,19 @@ def expand_network(
         """rounds[*]["obligations"]: counts and every leg with its status, its ends' energies and (optimistic)
         bounds. A leg not searched is "open" if the gate lets it through (only when a budget ended the sampling),
         else "above_cutoff" (connected: an end's energy above the cutoff), "no_connected_end" (connected: neither
-        end connected) or "above_bound" (optimistic)."""
+        end connected) or "above_bound" (optimistic). Always judged at the cutoff (a closure ladder's current rung
+        does not enter), so ledgers stay comparable."""
+        C = _cut_kcal()
         rows = []
         for ob in obligations.values():
             a, b = ob["a"], ob["b"]
             status = ob["status"]
-            if status == "open" and band_filter and _leg_ok(a, b) and not _leg_pass(ob)[1]:
+            if status == "open" and band_filter and _leg_ok(a, b, cut=C) and not _leg_pass(ob, cut=C)[1]:
                 status = "above_estimate"
-            elif status == "open" and not _leg_ok(a, b):
+            elif status == "open" and not _leg_ok(a, b, cut=C):
                 if split_mode != "connected":
                     status = "above_bound"
-                elif _within_bound(a) or _within_bound(b) or max(_rel_kcal(a), _rel_kcal(b)) > _cut_kcal():
+                elif _within_bound(a, C) or _within_bound(b, C) or max(_rel_kcal(a), _rel_kcal(b)) > _cut_kcal():
                     status = "above_cutoff"      # a connected end, but the route through the leg climbs too high
                 else:
                     status = "no_connected_end"
@@ -3468,10 +3525,10 @@ def expand_network(
             rows.append({"a": a, "b": b, "from": ob["from"], "status": status, "round": ob["round"],
                          "rel_kcal": [round(_rel_kcal(a), 3), round(_rel_kcal(b), 3)],
                          **({"bound_kcal": [None if x is None else round(x, 3) for x in bounds]} if bounds else {}),
-                         **({"connected_end": [a in _connected(), b in _connected()]}
+                         **({"connected_end": [a in _connected(C), b in _connected(C)]}
                             if split_mode == "connected" else {}),
                          "pieces": len(ob["pieces"]), "piece_files": ob["pieces"],
-                         **({"est_kcal": None if _leg_est_kcal(ob) is None else round(_leg_est_kcal(ob), 3)}
+                         **({"est_kcal": None if _leg_est_kcal(ob, C) is None else round(_leg_est_kcal(ob, C), 3)}
                             if band_filter else {}),
                          **({"scout_kcal": None if ob.get("scout_kcal") is None else round(ob["scout_kcal"], 3),
                              "scout_pieces": ob.get("scout_pieces", 0),
@@ -3490,7 +3547,7 @@ def expand_network(
                **({"leg_batch": batch_legs} if batch_legs else {}),
                **({"leg_explore": explore_legs} if explore_legs else {})}
         if split_mode == "connected":
-            out["connected_species"] = sorted(_connected())
+            out["connected_species"] = sorted(_connected(C))
             out["front"] = {k: counts[k] for k in ("connected", "undecided", "open")}
             out["front_undecided"] = [{"a": r["a"], "b": r["b"], "rel_kcal": r["rel_kcal"],
                                        "smiles": [result.species[r["a"]].smiles, result.species[r["b"]].smiles]}
@@ -3673,17 +3730,56 @@ def expand_network(
         from mepd import search_control
 
         total, rec = 0, result.rounds[-1]
+        k_rung = 0
+        if ladder:
+            ladder_state["refinement"] += 1
+            gate_rung[0] = ladder[0]
+        try:
+            return _refine_loop(kinetic, search_control, total, rec, k_rung)
+        finally:
+            gate_rung[0] = None
+
+    # close_rungs: channels calls (and --channels-retry calls) and their own total_seconds, summed over the run
+    ladder_state: dict = {"refinement": 0, "calls": 0, "call_seconds": 0.0, "retries": 0, "retry_seconds": 0.0}
+
+    def _ladder_close(rec, k_rung: int) -> dict:
+        """close_rungs: record rung k_rung closed (rounds[*]["ladder"]) and say so."""
+        from mepd.network_aware import log_event
+
+        c = ladder[k_rung]
+        nxt = ladder[k_rung + 1] if k_rung + 1 < len(ladder) else None
+        open_legs = [ob for ob in obligations.values() if ob["status"] == "open"]
+        entry = {"round": rnd, "refinement": ladder_state["refinement"], "rung": c,
+                 "pass": len(rec.get("obligation_passes", [])), "t": _now(),
+                 "calls": ladder_state["calls"], "call_seconds": round(ladder_state["call_seconds"], 1),
+                 "retries": ladder_state["retries"], "retry_seconds": round(ladder_state["retry_seconds"], 1),
+                 "connected": sorted(_connected(c)),
+                 "species": len(result.species),
+                 "verified_steps": sum(1 for st in result.steps if (st.files or {}).get("verified") is True
+                                       and st.files.get("ts_kind") != "path_peak"),
+                 "legs": len(obligations),
+                 "front_next_rung": None if nxt is None else sum(1 for ob in open_legs if _leg_pass(ob, cut=nxt)[1]),
+                 "front_cutoff": sum(1 for ob in open_legs if _leg_pass(ob, cut=_cut_kcal())[1])}
+        rec.setdefault("ladder", []).append(entry)
+        log_event({"event": "ladder_closed", **{k: v for k, v in entry.items() if k != "connected"},
+                   "connected_n": len(entry["connected"])})
+        _emit(on_event, "ladder", rung=c, pass_=entry["pass"], calls=entry["calls"],
+              connected=len(entry["connected"]), front_next=entry["front_next_rung"], front_cutoff=entry["front_cutoff"])
+        return entry
+
+    def _refine_loop(kinetic, search_control, total, rec, k_rung) -> int:
         while True:
             todo = _refine_todo(kinetic)
             why = ("time budget" if time_budget_s and _t_mod.monotonic() - split_t0 > float(time_budget_s)
                    else "stop requested" if search_control.stop_requested() else None) if todo else None
-            if (scout_order or batch_legs) and not band_filter:   # this pass: the legs it searches, in order, and those left
+            if (scout_order or batch_legs or ladder) and not band_filter:   # this pass: legs searched, in order, and those left
                 rec.setdefault("obligation_passes", []).append({
                     "pass": len(rec.get("obligation_passes", [])) + 1, "t": _now(), "calls": 0 if why else len(todo),
                     "legs_searched": [] if why else list(leg_sel.get("searched", [])),
                     "gate_passing_legs": leg_sel.get("gate_passing", 0),
                     "gate_passing_waiting": leg_sel.get("gate_passing", 0) if why else leg_sel.get("waiting", 0),
                     "legs": len(obligations), "species": len(result.species), "scout_seconds": round(scout_time[0], 2),
+                    **({"rung": ladder[k_rung]} if ladder else {}),
                     **({"stopped": why} if why else {"closed": True} if not todo else {})})
                 leg_sel.clear()
             if band_filter:   # the front as this pass sees it: unsearched legs through the gate / also through the estimate
@@ -3695,11 +3791,29 @@ def expand_network(
                     "legs": len(obligations), "species": len(result.species),
                     **({"stopped": why} if why else {"closed": True} if not todo else {})})
             if not todo:
+                if ladder:
+                    _ladder_close(rec, k_rung)
+                    at_target = close_at is not None and abs(float(close_at) - ladder[k_rung]) <= 1e-6
+                    if at_target or k_rung + 1 >= len(ladder):
+                        rec.setdefault("ladder_end", []).append(
+                            {"refinement": ladder_state["refinement"], "closed_to_kcal": ladder[k_rung],
+                             "why": f"close_at {ladder[k_rung]} closed" if at_target else "every rung closed"})
+                        result.ladder = {"closed_to_kcal": ladder[k_rung], "why": rec["ladder_end"][-1]["why"]}
+                        break
+                    k_rung += 1
+                    gate_rung[0] = ladder[k_rung]
+                    continue
                 break
             if why:
                 rec["obligations_stopped"] = why
                 _emit(on_event, "warning", message=f"split intermediates: {why}; {len(todo)} pair(s) within the "
                                                    "barrier bound left unsampled (listed in obligations)")
+                if ladder:
+                    closed = [e["rung"] for e in rec.get("ladder", []) if e["refinement"] == ladder_state["refinement"]]
+                    rec.setdefault("ladder_end", []).append(
+                        {"refinement": ladder_state["refinement"], "closed_to_kcal": max(closed) if closed else None,
+                         "why": why, "open_rung": ladder[k_rung]})
+                    result.ladder = {"closed_to_kcal": max(closed) if closed else None, "why": why}
                 break
             _emit(on_event, "refining", round=rnd, total=len(todo))
             sampled = [_sampled(a, b) for _, a, b in todo]
@@ -3708,6 +3822,12 @@ def expand_network(
                            + [r[k] for out in outs if out for r in out.get("direct", []) + out.get("other", [])
                               if "pair" not in r for k in ("start", "end")])
             retries = _retry_calls(todo, outs, sampled)
+            if ladder:
+                ladder_state["calls"] += len(todo)
+                ladder_state["call_seconds"] += sum(float((out or {}).get("total_seconds") or 0.0) for out in outs)
+                ladder_state["retries"] += sum(1 for rt in retries if rt is not None)
+                ladder_state["retry_seconds"] += sum(float((rt.get("out") or {}).get("total_seconds") or 0.0)
+                                                     for rt in retries if rt is not None)
             for (key, a, b), out, rt in zip(todo, outs, retries):
                 n_log = len(result.channels_log)
                 _channels_done(key, a, b, out)
@@ -3776,7 +3896,7 @@ def expand_network(
         if access_cutoff_kcal is None:
             return True
         if split_mode == "connected":
-            return _leg_ok(a, b, kcal)
+            return _leg_ok(a, b, kcal, cut=_cut_kcal())
         return kcal <= float(access_cutoff_kcal)
 
     def _retry_spec(a: int, b: int, out, cut) -> Optional[dict]:
