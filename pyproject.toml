@@ -28,98 +28,87 @@ dependencies = [
     "tomli>=2.2.1",
     "tomli-w>=1.2.0",
     "typer>=0.17.4",
+    # Everything below is the default install's working set: `pip install mepd`
+    # runs the quickstarts, `mepd web` and the g-xTB level with nothing else.
+    # The ML potentials (`ml`, ~3 GB with PyTorch) and QM/MM (`qmmm`) are add-ons.
+    # mepd web: the browser app (FastAPI; its JS libraries are vendored).
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
+    "markdown>=3.5",          # the manual (docs/manual), served at /manual
+    "rich>=13.0.0",
+    # g-xTB and GFN2-xTB through ASE, with Sella and qcopt for TS searches and IRCs.
+    # axtb (g-xTB in process) has wheels for Linux x86_64 only; elsewhere mepd
+    # downloads the official g-xTB program on first use (mepd/programs.py).
+    "ase>=3.26.0",
+    "sella>=2.3.4",
+    "tblite>=0.4",
+    "qcopt>=0.2.0,<0.3; python_version >= '3.11'",
+    "axtb>=0.1.0,<0.2; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    # Atom mapping (SLAPMapper; Koda, ChemRxiv 2025,
+    # https://chemrxiv.org/doi/10.26434/chemrxiv-2025-hthwn). Not on PyPI yet.
+    "slapmapper @ git+https://github.com/shin1koda/slap-mapper",
+    # `mepd retro` with templates (rdchiral) ranked by AiZynthFinder's ONNX policy.
+    "onnxruntime>=1.20",
+    "rdchiral>=1.1",
 ]
 
 [project.optional-dependencies]
+# Add-ons. A plain install already holds the web app, g-xTB/GFN2-xTB, atom
+# mapping, discovery and template retrosynthesis.
+#
+# Machine-learned potentials (engine_name="mlip"; `mepd models` lists them) and
+# ReactionT5 retrosynthesis. PyTorch with CUDA on Linux: about 3 GB.
+# AIMNet2, ANI, Orb and MACE weights download without any account; the
+# FAIR-Chem models (UMA, eSEN) are gated on Hugging Face: request access on
+# the model page, then `hf auth login`.
+ml = [
+    "mepd[mlip,retro-ml]",
+]
+# QM/MM with an AMBER environment (`[qmmm] mm = "amber"`: a prmtop, or a PDB
+# of standard residues) through OpenMM, and reactions in a protein
+# (mepd.qmmm_protein: Vina docking, PDBFixer). The default GFN-FF environment
+# needs only the xtb program. Vina builds from source on most platforms. See docs/qmmm.md.
+qmmm = [
+    "openmm>=8.1",
+    "vina>=1.2.5",
+    "pdbfixer>=1.9",
+]
+# Everything: the default install plus every add-on.
+all = [
+    "mepd[ml,qmmm,viz]",
+]
+# Notebooks: plots and 3D views in IPython/Jupyter.
 viz = [
     "matplotlib>=3.9.1",
     "ipython>=8.37.0",
     "qcdata[view]>=0.19.0",
 ]
-discovery = [
-    "rich>=13.0.0",
-    "axtb>=0.1.0,<0.2",      # the proposal MD (reactor, collide): GFN2-xTB / g-xTB in process
-]
-# `mepd web`: browser UI (FastAPI server; Preact, Cytoscape and 3Dmol are
-# vendored under mepd/web/static/vendor, so no JS build step or internet).
-# Everything the web app's features use comes with it, so a first install
-# just works: `pip install "mepd[web] @ git+..."` or, in a checkout, a plain
-# `uv sync` (the `app` group below makes it the default).
-web = [
-    "mepd[server,viz,discovery,ase,gxtb,aam,mlip,retro,retro-ml,qmmm]",
-]
-# The web server alone (an Orb or MACE environment, which cannot hold `mlip`).
-server = [
-    "fastapi>=0.115",
-    "uvicorn>=0.30",
-    "python-multipart>=0.0.9",
-    "markdown>=3.5",          # the manual (docs/manual), served at /manual
-]
-# ASEEngine (engine_name="ase") and its SELLA-based TS-opt/IRC support. Not
-# needed for the qc*/chemcloud-backed engines, which are the main workhorse.
-# tblite: GFN2-xTB as an ASE calculator, from PyPI wheels -- the level a new
-# workspace uses when the g-xTB program is not installed.
-ase = [
-    "ase>=3.26.0",
-    "sella>=2.3.4",
-    "tblite>=0.4",
-    "qcopt>=0.2.0,<0.3; python_version >= '3.11'",   # minimizer/ts_optimizer = "qcopt" (qc* needs 3.11)
-]
-# GXTBCalculator (engine_name="gxtb") wraps g-xTB as an ase.Calculator --
-# a temporary workaround until qccompute supports g-xTB natively. TS-opt/IRC
-# through gxtb additionally goes through ASEEngine/Sella, so this pulls in
-# the same packages as the `ase` extra.
-gxtb = [
-    "ase>=3.26.0",
-    "sella>=2.3.4",
-    "qcopt>=0.2.0,<0.3; python_version >= '3.11'",
-    "axtb>=0.1.0,<0.2",      # backend = "axtb"
-]
-# mepd.atom_mapping: SLAPMapper-based atom-to-atom mapping (WL-like iterative
-# label refinement + sequential linear assignment problems), used to sanity-
-# check --start/--end atom correspondence in `mepd run` and to build a
-# consistently-indexed structure pair when --start/--end are given as SMILES.
-# Implements Koda, "General and scalable atom-to-atom mapping via
-# Weisfeiler-Lehman-like approximate graph matching" (ChemRxiv, 2025,
-# https://chemrxiv.org/doi/10.26434/chemrxiv-2025-hthwn). Not on PyPI yet --
-# installed directly from its GitHub repo.
-aam = [
-    "slapmapper @ git+https://github.com/shin1koda/slap-mapper",
-]
-# Machine-learned potentials (engine_name="mlip"; `mepd models` lists them).
-# AIMNet2, ANI, Orb and MACE weights download without any account; the
-# FAIR-Chem models (UMA, eSEN) are gated on Hugging Face: request access on
-# the model page, then `hf auth login`. All pull in PyTorch.
 mlip = [
     "fairchem-core>=2.23.0; python_version >= '3.11'",
     "aimnet[ase]>=0.2.0; python_version >= '3.11'",
     "torchani>=2.9.0",
+]
+# `mepd retro --method reactiont5`: local ReactionT5 models.
+retro-ml = [
+    "transformers>=4.46",
+    "torch>=2.4",
 ]
 # Orb and MACE cannot share an environment with fairchem-core (orb-models
 # pins nvalchemi-toolkit-ops<0.4, fairchem needs >=0.4.1; mace-torch pins
 # e3nn 0.4, fairchem needs 0.6), so they are not extras (an extra that can't
 # be installed with the others breaks `uv sync --all-extras`): install one
 # into an environment of its own, see docs/mlip.md.
-# `mepd retro`: template retrosynthesis (rdchiral) ranked by AiZynthFinder's
-# public ONNX policy (run here; AiZynthFinder itself is optional, in its own
-# env via `mepd retro setup --aizynthfinder`). See docs/retrosynthesis.md.
-retro = [
-    "onnxruntime>=1.20",
-    "rdchiral>=1.1",
-]
-# QM/MM with an AMBER environment (`[qmmm] mm = "amber"`: a prmtop, or a PDB
-# of standard residues) through OpenMM. The default GFN-FF environment needs
-# only the xtb program. See docs/qmmm.md.
-qmmm = [
-    "openmm>=8.1",
-    # Reactions in a protein (mepd.qmmm_protein): docking sites and protein preparation.
-    "vina>=1.2.5",
-    "pdbfixer>=1.9",
-]
-# `mepd retro --method reactiont5`: local ReactionT5 models (also needs torch).
-retro-ml = [
-    "transformers>=4.46",
-]
+#
+# Earlier names, kept so existing install commands still work. `web` is
+# everything, as before; the rest are now part of the default install.
+web = ["mepd[all]"]
+server = []
+discovery = []
+ase = []
+gxtb = []
+aam = []
+retro = []
 
 [project.scripts]
 mepd = "mepd.cli:app"
@@ -129,9 +118,10 @@ dev = [
     "pytest>=8.0.0",
     "pytest-xdist>=3.6",
 ]
-# The full app, installed by a plain `uv sync` / `uv run` (default-groups),
-# so neither ever strips the extras the web app needs.
-app = ["mepd[web]"]
+# A clone's plain `uv sync` / `uv run` installs everything (default-groups), so
+# neither strips an add-on a developer or the Docker image uses. A user's
+# `pip install mepd` gets the default install only.
+app = ["mepd[all]"]
 
 [build-system]
 requires = ["hatchling"]

@@ -108,6 +108,15 @@ class _MepdApp(typer.Typer):
             typer.echo(f"Error: {exc}", err=True)
             code = 2
             raise SystemExit(2)
+        except ImportError as exc:      # an add-on the default install leaves out: say which
+            from mepd.addons import missing_addon
+
+            line = missing_addon(exc)
+            if line is None:
+                raise
+            typer.echo(f"Error: {line}", err=True)
+            code = 2
+            raise SystemExit(2)
         except SystemExit as exc:
             code = exc.code if isinstance(exc.code, int) else (0 if exc.code is None else 1)
             raise

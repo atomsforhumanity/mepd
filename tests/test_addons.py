@@ -1,0 +1,74 @@
+"""A feature whose add-on is not installed says which add-on to install, in one line."""
+import pytest
+
+from mepd import cli
+from mepd.addons import ADDONS, addon_for_module, missing_addon
+
+
+def _missing(name):
+    return ModuleNotFoundError(f"No module named '{name}'", name=name)
+
+
+@pytest.mark.parametrize("module, addon", [
+    ("torch", "ml"), ("torch.nn", "ml"), ("fairchem.core", "ml"), ("transformers", "ml"),
+    ("openmm", "qmmm"), ("openmm.app", "qmmm"), ("vina", "qmmm"), ("pdbfixer", "qmmm"),
+    ("IPython", "viz"), ("numpy", None), ("orb_models", None), (None, None),
+])
+def test_addon_for_module(module, addon):
+    assert addon_for_module(module) == addon
+
+
+def test_missing_module_names_the_addon_and_the_command():
+    line = missing_addon(_missing("openmm"))
+    assert line is not None and "qmmm add-on" in line and 'pip install "mepd[qmmm]"' in line
+
+
+def test_hint_raised_from_the_missing_module_is_followed():
+    # engines/mlip.py and engines/qmmm.py re-raise with their own hint, `from` the original.
+    try:
+        try:
+            raise _missing("torch")
+        except ImportError as exc:
+            raise ImportError("MLIP model 'uma-s-1' needs a package that is not installed") from exc
+    except ImportError as exc:
+        line = missing_addon(exc)
+    assert line is not None and 'mepd[ml]' in line
+
+
+def test_other_import_errors_are_left_alone():
+    assert missing_addon(_missing("orb_models")) is None      # Orb lives in its own environment
+    assert missing_addon(ImportError("cannot import name 'x' from 'mepd.foo'")) is None
+
+
+def test_every_addon_is_an_extra():
+    import tomllib
+    from pathlib import Path
+
+    extras = tomllib.loads((Path(__file__).parents[1] / "pyproject.toml").read_text())["project"]["optional-dependencies"]
+    assert set(ADDONS) <= set(extras)
+
+
+def test_cli_prints_one_line_and_exits_2(monkeypatch, capsys):
+    @cli.app.command("_addon_probe", hidden=True)
+    def _probe():
+        raise _missing("vina")
+
+    try:
+        with pytest.raises(SystemExit) as stop:
+            cli.app(args=["_addon_probe"])
+    finally:
+        cli.app.registered_commands = [c for c in cli.app.registered_commands if c.name != "_addon_probe"]
+    assert stop.value.code == 2
+    err = capsys.readouterr().err.strip().splitlines()
+    assert len(err) == 1 and err[0].startswith("Error: This needs the qmmm add-on")
+
+
+def test_protein_workflow_check_names_the_qmmm_addon(monkeypatch):
+    import importlib.util
+
+    from mepd import qmmm_protein
+
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a, **k: None)
+    with pytest.raises(ImportError) as err:
+        qmmm_protein._need("pdbfixer")
+    assert "mepd[qmmm]" in missing_addon(err.value)

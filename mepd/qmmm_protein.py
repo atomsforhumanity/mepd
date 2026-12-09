@@ -61,7 +61,7 @@ def _need(*mods):
 
     for m in mods:
         if importlib.util.find_spec(m) is None:
-            raise ImportError(f"the protein workflow needs {m}: {INSTALL}")
+            raise ModuleNotFoundError(f"the protein workflow needs {m}: {INSTALL}", name=m)
 
 
 # ---------------------------------------------------------------- prepare
