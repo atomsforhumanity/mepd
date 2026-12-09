@@ -66,6 +66,18 @@ def _graphless_copy(node, coords_bohr):
     return out
 
 
+LIVE_HISTORY_MAX = 120   # live strings one GSM run keeps; past it every other older one goes
+
+
+def _keep_live(history: list, chain) -> None:
+    """Append a live string to a GSM run's display history, keeping at most LIVE_HISTORY_MAX: a long optimization
+    sends one every few seconds for as long as it runs (a 70-node string for 10 minutes grew mepd by ~40 MB/min).
+    Thinning halves the older strings, so the history still spans the whole run and ends with the newest."""
+    history.append(chain)
+    if len(history) > LIVE_HISTORY_MAX:
+        history[:] = history[::2][:-1] + [history[-1]]
+
+
 def _with_graphs(chain, reactant):
     """`chain` with every node rebuilt from `reactant` (graphs included), keeping
     energies and gradients: for a live string that will be analyzed as a path."""
@@ -1053,7 +1065,7 @@ class GSM(PathMinimizer):
                     live_path, reactant, product, e_reactant, chain_parameters
                 )
                 if live_chain is not None:
-                    history.append(live_chain)   # display only
+                    _keep_live(history, live_chain)   # display only
                     self._print_live_chain(live_chain, nnodes_target, seeded)
             if (allow_early_stop and not iteration_state.get("unsupported")
                     and any("opt_iter:" in c for c in stdout_chunks)
@@ -1116,7 +1128,7 @@ class GSM(PathMinimizer):
                     live_path, reactant, product, e_reactant, chain_parameters
                 )
                 if live_chain is not None:
-                    history.append(live_chain)
+                    _keep_live(history, live_chain)
                     self._print_live_chain(live_chain, nnodes_target, seeded)
 
             if not early_stopped and (proc.returncode != 0 or not (workdir / "stringfile.xyz0000").exists()):

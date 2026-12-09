@@ -310,3 +310,13 @@ def test_a_top_crossed_between_windows_ends_the_string():
     assert calls == [0, 4, 8] and s.record["stop"] == "past the top" and s.record["converged"] is False
     e = [float(n.energy) for n in s.optimized.nodes]
     assert max(e) == pytest.approx(-0.992) and e[-1] == pytest.approx(-1.02)
+
+
+def test_gsm_live_history_stays_bounded_and_keeps_the_newest():
+    from mepd.pathminimizers.gsm import LIVE_HISTORY_MAX, _keep_live
+
+    h = []
+    for i in range(10000):
+        _keep_live(h, i)
+        assert len(h) <= LIVE_HISTORY_MAX and h[-1] == i
+    assert h == sorted(h) and h[0] < 200      # still spans the run from its start
