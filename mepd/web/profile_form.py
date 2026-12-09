@@ -228,7 +228,9 @@ HELP = {
     "skip_identical_graphs": "Skip path searches between structures with the same bond graph.",
     "disregard_stereochem": "Ignore stereochemistry when comparing structures.",
     "disable_molecular_graphs": "Don't build bond graphs (no graph-based checks).",
-    "nnodes": "Nodes along the string. Ignored when seeded from the initial path (the string then has 'Images' nodes).",
+    "nnodes": "Nodes along the string. Ignored when seeded from the initial path (the string then has 'Images' nodes). "
+              "Single-ended GSM: the most nodes one string may grow; past 50 it grows in molecularGSM runs of 50 "
+              "nodes each, so memory stays bounded however large this is.",
     "seed_with_geodesic_interpolation": "Start GSM from the initial path (built with the chosen Initial path method) "
                                         "instead of growing the string from the ends.",
     "max_opt_iters": "GSM optimization cycles.",

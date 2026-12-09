@@ -1038,7 +1038,8 @@ class SegsmParams(Params):
                                    "SSM_DQMAX, internal coordinates; empty: 0.8, the smallest step a quarter of it). "
                                    "Smaller: closer nodes, more of them (raise Nodes per string with it).",
                                    cli="--ssm-dqmax", gt=0, group="Strings")
-    nnodes: int = P(30, "Nodes per string", "Most nodes one string may grow.", cli="--nnodes", ge=5,
+    nnodes: int = P(30, "Nodes per string", "Most nodes one string may grow. Past 50 it grows in runs of 50 nodes, "
+                    "each from the last one's tip, so memory stays bounded however large this is.", cli="--nnodes", ge=5,
                     group="Strings", advanced=True)
     max_opt_iters: int = P(500, "Iterations per string", "molecularGSM's iteration limit for one string.",
                            cli="--max-opt-iters", ge=10, group="Strings", advanced=True)

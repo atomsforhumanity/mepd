@@ -33,7 +33,10 @@ def segsm(
     max_continuations: int = typer.Option(4, "--max-continuations", help="Most new intermediates one run goes on from."),
     max_returns: int = typer.Option(2, "--max-returns", help="Most strings a run may drive again after one comes back "
                                     "to its start's molecule."),
-    nnodes: int = typer.Option(30, "--nnodes", help="Most nodes one single-ended string may grow."),
+    nnodes: int = typer.Option(
+        30, "--nnodes", help="Most nodes one single-ended string may grow. Past 50 a string grows in molecularGSM runs "
+        "of 50 nodes each, every run from the last one's tip, so memory stays bounded however large this is; "
+        "with a small --ssm-dqmax a string can take thousands."),
     ssm_dqmax: Optional[float] = typer.Option(
         None, "--ssm-dqmax", help="How far each new node goes from the last (molecularGSM's SSM_DQMAX, internal "
         "coordinates; the smallest step is a quarter of it). Default: the profile's [path_min_inputs] ssm_dqmax, "

@@ -154,3 +154,159 @@ def test_live_walk_records_path_length_and_how_far_a_split_point_relaxed():
     w.split("new", 2, -0.985, "split")
     w.begin(1, {"break": [], "add": [[0, 1]]}, node([[0, 0, 0], [3.0, 0, 0]]), "split point")
     assert w.data["strings"][0]["split"]["relax"] == pytest.approx(1.0 / 2 ** 0.5, abs=1e-3)
+
+
+# ------------------------------------------------------------------ long strings: windows of molecularGSM runs
+
+def _hh(z, e):
+    from qcdata import Structure
+
+    from mepd.nodes.node import StructureNode
+
+    n = StructureNode(structure=Structure(symbols=["H", "H"], geometry=[[0.0, 0.0, 0.0], [0.0, 0.0, float(z)]]))
+    n._cached_energy = float(e)
+    return n
+
+
+def test_thin_keeps_ends_peak_minima_and_spreads_the_rest_by_length():
+    from mepd.pathminimizers.segsm import _thin
+
+    nodes = [_hh(1.4 + 0.01 * i, -1.0 + 0.0005 * (i if i < 300 else 600 - i)) for i in range(500)]
+    nodes[100]._cached_energy = nodes[99].energy - 0.001      # a local minimum
+    arcs = [0.01 * i for i in range(500)]
+    kept, kept_arcs = _thin(nodes, arcs, 60)
+    idx = [nodes.index(n) for n in kept]
+    assert len(kept) <= 60 + 6 and idx[0] == 0 and idx[-1] == 499
+    assert {298, 299, 300, 301, 302} <= set(idx) and 100 in idx
+    assert kept_arcs == [arcs[i] for i in idx] and kept_arcs == sorted(kept_arcs)
+    assert _thin(nodes[:10], arcs[:10], 60) == (nodes[:10], arcs[:10])
+
+
+def test_extend_measures_path_length_over_every_node():
+    from mepd.pathminimizers.segsm import _extend
+
+    kept, arcs = [_hh(1.4, -1.0)], [0.0]
+    _extend(kept, arcs, [_hh(1.4 + 0.1 * k, -1.0) for k in range(1, 4)])
+    # the bond stretches 0.1 bohr a step; superposed, each atom moves half of it: |d| = 0.1 * 0.529 / sqrt(2)
+    step = 0.1 * 0.529177210903 / 2 ** 0.5
+    assert arcs == pytest.approx([0.0, step, 2 * step, 3 * step], abs=1e-6)
+
+
+class _FakeRuns:
+    """Stands in for SEGSM._run: a string rising 1 mHa per node; full windows until the barrier, then done."""
+
+    def __init__(self, top_at: int, over_the_hill_full: bool = False):
+        self.top_at, self.calls, self.over = top_at, [], over_the_hill_full
+
+    def __call__(self, seg, start, p, window=False):
+        from mepd.chain import Chain
+
+        n0 = int(round((float(start.structure.geometry[1][2]) - 1.4) / 0.01))
+        self.calls.append((n0, p.nnodes, round(p.product_limit, 3)))
+        span = list(range(n0, n0 + p.nnodes - 1))
+        done = n0 + p.nnodes - 1 > self.top_at + 2
+        if done and self.over and p.nnodes < 8:           # crossed the top with no room: the caller runs it again
+            nodes = [_hh(1.4 + 0.01 * i, -1.0 + 0.001 * i) for i in span[: self.top_at - n0 + 1]]
+            return {"status": "full", "chain": Chain.model_validate({"nodes": nodes}),
+                    "rec": {"grad_calls": 10, "n_nodes": len(nodes), "over_the_hill": True}}
+        energies = [(-1.0 + 0.001 * i) if i <= self.top_at else (-1.0 + 0.001 * (2 * self.top_at - i)) for i in span]
+        nodes = [_hh(1.4 + 0.01 * i, e) for i, e in zip(span, energies)]
+        return {"status": "done" if done else "full", "chain": Chain.model_validate({"nodes": nodes}),
+                "rec": {"grad_calls": 10, "n_nodes": len(nodes), "stop": "XTS" if done else "unknown",
+                        "converged": done, "exit": 0 if done else 1}}
+
+
+def _segsm(nnodes, window, fake):
+    from types import SimpleNamespace
+
+    from mepd.chain import Chain
+    from mepd.pathminimizers.segsm import SEGSM
+
+    a = _hh(1.4, -1.0)
+    s = SEGSM(initial_chain=Chain.model_validate({"nodes": [a, a]}), engine=None,
+              parameters=SimpleNamespace(nnodes=nnodes, window_nodes=window, product_limit=100.0),
+              drive={"break": [[0, 1]], "add": []})
+    s._run = lambda start, p, window=False: fake(s, start, p, window)
+    return s
+
+
+def test_a_long_string_grows_in_windows_from_each_tip_and_keeps_its_peak():
+    fake = _FakeRuns(top_at=23)
+    s = _segsm(10000004, 6, fake)
+    s.optimize_chain()
+    starts = [c[0] for c in fake.calls]
+    # a 6-node window grows 4 nodes past its start; each window starts at the last one's tip
+    assert starts == [0, 4, 8, 12, 16, 20, 24] and all(c[1] == 6 for c in fake.calls)
+    assert fake.calls[1][2] == pytest.approx(100.0 - 4 * 0.001 * 627.509474, abs=1e-3)   # energy allowance left
+    e = [float(n.energy) for n in s.optimized.nodes]
+    assert max(e) == pytest.approx(-1.0 + 0.023) and s.record["stop"] == "XTS" and s.record["windowed"]
+    assert s.record["n_nodes"] == len(e) and len(s.record["windows"]) == 7 and s.record["grad_calls"] == 70
+
+
+def test_a_window_past_its_top_without_room_is_run_again_with_more_nodes():
+    fake = _FakeRuns(top_at=8, over_the_hill_full=True)
+    s = _segsm(200, 6, fake)
+    s.optimize_chain()
+    assert fake.calls[2][:2] == (8, 6) and fake.calls[3][:2] == (8, 11)   # same start, 5 more nodes
+    assert len(fake.calls) == 4 and s.record["stop"] == "XTS"
+    assert max(float(n.energy) for n in s.optimized.nodes) == pytest.approx(-1.0 + 0.008)
+
+
+def test_short_strings_take_one_run_as_before():
+    fake = _FakeRuns(top_at=3)
+    s = _segsm(30, None, fake)          # 30 <= 50 nodes: one molecularGSM run, no windows
+    s.optimize_chain()
+    assert len(fake.calls) == 1 and fake.calls[0][1] == 30 and not s.record.get("windowed")
+
+
+def test_double_ended_fallback_never_gets_the_long_string_budget():
+    from types import SimpleNamespace
+
+    from mepd.chain import Chain
+    from mepd.pathminimizers import gsm as gsm_mod
+    from mepd.pathminimizers.segsm import WINDOW_NODES, SEGSMPath
+
+    seen = {}
+
+    class FakeGSM:
+        def __init__(self, initial_chain, engine, parameters, gi_inputs=None):
+            seen["nnodes"] = parameters.nnodes
+            self.optimized = initial_chain
+            self.chain_trajectory = [initial_chain]
+
+        def optimize_chain(self):
+            return None
+
+    a = _hh(1.4, -1.0)
+    path = SEGSMPath(initial_chain=Chain.model_validate({"nodes": [a, a]}), engine=None,
+                     parameters=SimpleNamespace(nnodes=10000004))
+    real = gsm_mod.GSM
+    gsm_mod.GSM = FakeGSM
+    try:
+        path._double_ended()
+    finally:
+        gsm_mod.GSM = real
+    assert seen["nnodes"] == WINDOW_NODES
+
+
+def test_a_top_crossed_between_windows_ends_the_string():
+    """A window that starts at the top and falls from there: molecularGSM keeps driving (it saw no hill), mepd stops."""
+    from mepd.chain import Chain
+
+    calls = []
+
+    def runs(seg, start, p, window=False):
+        n0 = int(round((float(start.structure.geometry[1][2]) - 1.4) / 0.01))
+        calls.append(n0)
+        span = range(n0, n0 + p.nnodes - 1)
+        # up 1 mHa per node to node 8, then 20 mHa down at once, then flat: never "over the hill" for molecularGSM
+        nodes = [_hh(1.4 + 0.01 * i, -1.0 + 0.001 * i if i <= 8 else -1.02) for i in span]
+        return {"status": "full", "chain": Chain.model_validate({"nodes": nodes}),
+                "rec": {"grad_calls": 10, "n_nodes": len(nodes), "over_the_hill": False}}
+
+    s = _segsm(10000004, 6, None)
+    s._run = lambda start, p, window=False: runs(s, start, p, window)
+    s.optimize_chain()
+    assert calls == [0, 4, 8] and s.record["stop"] == "past the top" and s.record["converged"] is False
+    e = [float(n.energy) for n in s.optimized.nodes]
+    assert max(e) == pytest.approx(-0.992) and e[-1] == pytest.approx(-1.02)

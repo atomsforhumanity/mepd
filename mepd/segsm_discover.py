@@ -110,6 +110,7 @@ class LiveWalk:
     when it was minimized). Display only; no-op without a live viewer (MEPD_DRIVE_CHAIN_DIR)."""
 
     KEEP_FRAMES = 4      # strings whose geometries are kept (older ones keep energies and distances only)
+    KEEP_DETAIL = 24     # strings whose driven-bond lengths and growth are kept (older ones: energies and arc only)
 
     def __init__(self, stream: str, *, tag: str, direction: str, mechanism: int, symbols: list, e_ref: Optional[float],
                  start_label: str, target_label: str):
@@ -137,6 +138,9 @@ class LiveWalk:
             st["frames"] = None
             for g in st.get("growth") or []:
                 g.pop("arc", None)
+        for st in strings[:-self.KEEP_DETAIL]:     # a long run: its old strings keep their energies and lengths only
+            st.pop("dist", None)
+            st.pop("growth", None)
         write_live_state(self.stream, "segsm", self.data)
 
     @staticmethod
@@ -186,11 +190,15 @@ class LiveWalk:
         st["dist"] = self._dists(st["drive"], frames)
         self._write()
 
-    def string_done(self, energies_hartree: list, nodes, gsm_stop: Optional[str], growth: Optional[list] = None) -> None:
+    def string_done(self, energies_hartree: list, nodes, gsm_stop: Optional[str], growth: Optional[list] = None,
+                    arc: Optional[list] = None) -> None:
+        """`arc`: each node's path length when the string was thinned (a windowed string keeps a sample of its nodes;
+        the lengths come from all of them), else measured from `nodes`."""
         b = 0.529177210903
         st = self.data["strings"][-1]
         frames = [[round(float(c) * b, 4) for r in n.structure.geometry for c in r] for n in nodes]
-        st.update(energies=[self._kcal(e) for e in energies_hartree], frames=frames, arc=self._arc(frames),
+        arc = list(arc) if arc is not None and len(arc) == len(frames) else self._arc(frames)
+        st.update(energies=[self._kcal(e) for e in energies_hartree], frames=frames, arc=arc,
                   dist=self._dists(st["drive"], frames), gsm=gsm_stop)
         if growth:
             st["growth"] = [{"e": [self._kcal(x) for x in g["energies"]], "tip": g["tip"],
@@ -304,7 +312,8 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
         string = s.optimized
         e = [float(n.energy) for n in string.nodes]
         if live is not None:
-            live.string_done(e, string.nodes, s.record.get("stop"), s.record.pop("growth", None))
+            live.string_done(e, string.nodes, s.record.get("stop"), s.record.pop("growth", None),
+                             arc=s.record.get("arc"))
         rec["ssm"] = dict(s.record)
         grad_calls += int(s.record.get("grad_calls") or 0)
         rec["string"] = {"energies": e}
