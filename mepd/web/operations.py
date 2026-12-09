@@ -324,6 +324,11 @@ class ChannelsParams(Params):
     max_pairs: int = P(0, "Max pairs", "0 = no cap.", cli="--max-pairs", group="Pairs", advanced=True, ge=0, requires="search=all")
     atom_mapping: bool = P(True, "Atom mapping per pair", cli="--atom-mapping", kind="toggle",
                            group="Pairs", advanced=True, requires="search=all")
+    atom_mapper: Literal["slap", "mappa"] = P(
+        "slap", "Atom mapper", "Which mapper proposes the mechanisms: SLAPMapper's fewest-edit mappings, or MAPPA's "
+        "(its mappings up to 2 bond changes above its fewest). MAPPA needs the optional mappa package on the server.",
+        cli="--atom-mapping-mapper", group="Pairs", requires="atom_mapping;search=all",
+        labels={"slap": "SLAPMapper", "mappa": "MAPPA"})
     atom_mapping_metric: AtomMappingMetric = P(
         "snap-gi-xtb", "Mapping metric", _MAPPING_METRIC_HELP,
         cli="--atom-mapping-metric", group="Pairs", advanced=True,
