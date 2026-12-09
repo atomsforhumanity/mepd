@@ -1124,19 +1124,20 @@ class ChannelsOptions:
 
     def validate(self) -> None:
         """Raise InputsError (saying what to change) for settings that cannot work."""
-        if self.method not in ("conformers", "minmax"):
-            raise InputsError(f"Unknown --method '{self.method}'. Known: 'conformers', 'minmax'.")
-        if self.method == "minmax":
+        # 'minmax' (the search GSES replaced, with the profile's own path method) is still read, for earlier runs.
+        if self.method not in ("conformers", "gses", "minmax"):
+            raise InputsError(f"Unknown --method '{self.method}'. Known: 'conformers', 'gses'.")
+        if self.method in ("minmax", "gses"):
             if not self.atom_mapping:
-                raise InputsError("--method minmax builds a partner per atom-mapping mechanism: it needs "
+                raise InputsError(f"--method {self.method} builds a partner per atom-mapping mechanism: it needs "
                                   "--atom-mapping.")
             if self.minmax_explore < 0:
                 raise InputsError("--minmax-explore must be 0 or more.")
             if self.built_pairs is not None or self.search_built:
-                raise InputsError("--built-pairs/--search-built are not used by --method minmax.")
-        elif self.minmax_root_as_given or self.minmax_rounds or self.minmax_completion != "linear":
+                raise InputsError(f"--built-pairs/--search-built are not used by --method {self.method}.")
+        elif self.minmax_root_as_given or self.minmax_rounds or self.minmax_completion != "linear":  # noqa: SIM102
             raise InputsError("--minmax-root-as-given, --minmax-rounds and --minmax-completion are for --method "
-                              "minmax.")
+                              "gses.")
         if self.minmax_completion not in ("linear", "all-to-all"):
             raise InputsError("--minmax-completion is linear or all-to-all.")
         if self.minmax_rounds < 0 or self.minmax_patience < 1:
@@ -1398,7 +1399,7 @@ def run_channels(
     # can otherwise dominate the energy delta the veto decision is based on.
     # With an endpoint built from the other (--pair-from), the mapping is
     # chosen per conformer by the built pairs (_built_pairs_by_mechanism).
-    if region is None and method != "minmax" and not (atom_mapping and pair_from != "both"):
+    if region is None and method not in ("minmax", "gses") and not (atom_mapping and pair_from != "both"):
         realigned_end_structure = _check_endpoint_atom_mapping(
             start_node.structure, end_node.structure, atom_mapping, run_inputs,
             debug_dump=debug_dump, output=output,
@@ -1458,10 +1459,13 @@ def run_channels(
         stats["total_seconds"] = round(time.perf_counter() - run_started, 3)
         (output / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
 
-    if method == "minmax":
-        # One search per elementary step, on the best-scoring built pair (mepd.minmax).
+    if method in ("minmax", "gses"):
+        # One search per elementary step, on the best-scoring built pair (mepd.minmax). GSES (greedy single-ended
+        # search): the same loop with single-ended GSM, split first, as the path search.
+        if method == "gses":
+            _use_segsm(run_inputs)
         if region is not None:
-            raise InputsError("--method minmax builds molecules; it does not run on QM/MM systems.")
+            raise InputsError(f"--method {method} builds molecules; it does not run on QM/MM systems.")
         from mepd.minmax import run_minmax
 
         run_inputs.atom_mapping_inputs.metric = "snap-gi-xtb"      # pairs ranked by their GI + xtb peak
@@ -2120,3 +2124,21 @@ def channels(start, end, *, output, profile=None, engine=None, **options) -> Cha
     opts = ChannelsOptions(**options)
     run_channels(start, end, run_inputs, opts, Path(output))
     return read_channels(output, charge=int(start.structure.charge), multiplicity=int(start.structure.multiplicity))
+
+
+def _use_segsm(run_inputs) -> None:
+    """GSES: the profile's path search becomes single-ended GSM (path_min_method SE-GSM), with SE-GSM's own
+    [path_min_inputs] defaults; settings of the profile that SE-GSM also reads, and those the command line sets,
+    are kept."""
+    from types import SimpleNamespace
+
+    from mepd.inputs import RunInputs
+
+    old = vars(run_inputs.path_min_inputs) if run_inputs.path_min_inputs is not None else {}
+    new = dict(vars(RunInputs(path_min_method="SE-GSM").path_min_inputs))
+    keep = {k for k in old if k in new and str(run_inputs.path_min_method).upper().replace("_", "-") in ("SE-GSM", "SEGSM")}
+    keep |= {k for k in old if k.startswith(("validate_minima", "hessian_", "recursive_", "max_path_searches"))}
+    keep |= {k for k in old if k not in new}       # whatever else the run set (search budgets, stop files)
+    new.update({k: old[k] for k in keep})
+    run_inputs.path_min_method = "SE-GSM"
+    run_inputs.path_min_inputs = SimpleNamespace(**new)

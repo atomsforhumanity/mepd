@@ -161,15 +161,16 @@ def test_the_web_minmax_method_runs_channels_with_method_minmax():
 
     op = OPERATIONS["channels"]
     labels = [m["label"] for m in op.methods]
-    assert "MINMAX" in labels
-    assert next(m for m in op.methods if m["label"] == "MINMAX")["fixed"] == {"search": "minmax"}
-    flags = generic_flags(ChannelsParams(search="minmax"))
+    assert "GSES" in labels and "MINMAX" not in labels          # MINMAX is no longer offered
+    assert next(m for m in op.methods if m["label"] == "GSES")["fixed"] == {"search": "gses"}
+    flags = generic_flags(ChannelsParams(search="gses"))
     assert "--minmax-explore" in flags and flags[flags.index("--minmax-explore") + 1] == "5"
     for gone in ("--pair-from", "--pairs-per-mechanism", "--atom-mapping-metric", "--explore-mechanisms",
                  "--max-pairs", "--relax-mechanisms"):
         assert gone not in flags
     assert "--minmax-explore" not in generic_flags(ChannelsParams())
     assert is_minmax({"argv": ["channels", "--method", "minmax"]}) and not is_minmax({"argv": ["channels"]})
+    assert is_minmax({"argv": ["channels", "--method", "gses"]})
 
 
 def test_root_as_given_is_minmax_only_and_recorded():
@@ -185,3 +186,18 @@ def test_root_as_given_is_minmax_only_and_recorded():
     opts = ChannelsOptions(method="minmax", atom_mapping=True, minmax_root_as_given=True)
     opts.validate()
     assert opts.minmax_root_as_given
+
+
+def test_gses_runs_the_loop_with_single_ended_gsm_whatever_the_profile_says():
+    """--method gses: the MINMAX loop with path_min_method SE-GSM and SE-GSM's defaults; settings the command line
+    put on path_min_inputs (Hessian validation) stay."""
+    from mepd.channel_search import ChannelsOptions, _use_segsm
+    from mepd.inputs import RunInputs
+
+    ChannelsOptions(method="gses").validate()
+    ri = RunInputs(path_min_method="FSM-TS")
+    ri.path_min_inputs.validate_minima_with_hessian = True
+    _use_segsm(ri)
+    assert ri.path_min_method == "SE-GSM"
+    assert ri.path_min_inputs.nnodes == 30 and ri.path_min_inputs.remap is False
+    assert ri.path_min_inputs.validate_minima_with_hessian is True

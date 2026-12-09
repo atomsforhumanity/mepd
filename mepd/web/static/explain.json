@@ -417,8 +417,8 @@
     "where": "Pairs from (advanced)"
    },
    {
-    "option": "One search per step, on the best-scoring built pair",
-    "where": "MINMAX, the method switch on this card (--method minmax)"
+    "option": "One single-ended search per step, on the best-scoring built pair",
+    "where": "GSES, the method switch on this card (--method gses)"
    }
   ],
   "caveats": [
@@ -436,23 +436,24 @@
   "refs": "Reaction channels"
  },
  "method.channels:1": {
-  "title": "MINMAX (experimental)",
-  "does": "One path search per elementary step, on the most promising guess: the built reactant/product pair whose geodesic interpolation has the lowest GFN2-xTB peak (the minimum over pairs of the maximum along the path).",
+  "title": "GSES, greedy single-ended search (experimental)",
+  "does": "One single-ended GSM search per elementary step, on the most promising guess: the built reactant/product pair whose geodesic interpolation has the lowest GFN2-xTB peak. A string that stops at a new minimum splits the path, and each piece is chosen and searched the same way.",
   "how": [
    "Samples and minimizes conformers of both ends, as Reaction channels does (RDKit or CREST; snap-RMSD dedup, mirror images merged).",
-   "Lists the candidate mechanisms by atom mapping: SLAPMapper's minimal-edit ones plus up to Explore mechanisms explored ones.",
+   "Lists the candidate mechanisms by atom mapping (the Atom mapper: SLAPMapper or MAPPA) plus up to Explore mechanisms explored ones.",
    "For every reactant conformer builds the product once per mechanism, and for every product conformer the reactant (each atom where it is, the new bonds pulled to length, minimized; dropped if bonds or stereochemistry change): (N + M) × mechanisms pairs.",
-   "Scores every pair by the GFN2-xTB energy of the highest point of its geodesic interpolation and runs one path search on the lowest.",
-   "When that path splits (MSMEP), each piece's two minima go through the same steps again before the piece is searched; a pool already sampled for the same species (same atom numbering) is reused.",
+   "Scores every pair by the GFN2-xTB energy of the highest point of its geodesic interpolation and searches the lowest with single-ended GSM (path method SE-GSM, whatever the profile says): one string from the start along the bond changes to the end.",
+   "Where the string stops, its end (or its first intermediate minimum) is minimized. If that is the end's molecule, the step is checked as FSM-TS checks one (TS from the highest image, pseudo-IRC both ways); else the path splits there, and each piece's two minima go through the same sampling, building, scoring and search before the piece is searched.",
    "TS optimization + IRC for every leaf and the channel classification, as for Reaction channels. minmax.json and minmax/n<k>/ hold what each node sampled, built, scored and chose.",
-   "Rounds after the search (Rounds after MINMAX, default 4; --minmax-rounds): every TS found, off-target ones included, joins one network between the species at its IRC ends, and the best route is the one whose highest TS is lowest. Each round first completes the network as Network completion does: one MINMAX search between two species found that were never searched as a pair, each paired with the reactant and with the product (linear, the default; --minmax-completion all-to-all pairs any two). A split route leaves such pairs: when A to B splits at C and A to C again at D, only C to B was searched to the product, never D to B; an off-target TS's far end was never searched onward. Only pairs a lower route could go through are searched, lowest bound first; else a round searches from the next pair down the ranked list of a choice above the route's highest step. Rounds stop early once no such pair is left and two re-choices in a row found nothing lower. A lower route joins the result as one more channel; the MINMAX rounds table says what each round searched."
+   "Rounds after the search (Rounds after GSES, --minmax-rounds): every TS found joins one network between the species at its IRC ends; each round searches one more pair a lower route could go through (as Network completion does), or the next pair down a ranked choice above the route's highest step, and stops early once nothing lower turns up. The Rounds table says what each round searched."
   ],
-  "default": "5 explored mechanisms per pair of minima; the profile's path method; MSMEP's own split depth and cycle limits.",
+  "default": "5 explored mechanisms per pair of minima; path method SE-GSM (remap off: the mapping's bond changes as built); MSMEP's own split depth and cycle limits.",
   "caveats": [
    "One route, not every channel: it follows the best-scoring guess at each step.",
    "The GI + xtb peak is a cheap proxy: a pair whose interpolation is high can still hold the lower TS.",
-   "Sample more paths on a MINMAX run runs more rounds (mepd minmax-more), in the run's own folder.",
-   "Species in the rounds' network are molecular graphs without atom labels or stereochemistry."
+   "A string driven along several bond changes at once can pass one barrier that is not one step; the step check splits it.",
+   "Sample more paths on a GSES run runs more rounds, in the run's own folder.",
+   "MINMAX, the same loop with the profile's own path method, is no longer offered; earlier MINMAX runs still open."
   ],
   "code": [
    "mepd/minmax.py:run_minmax",
@@ -462,7 +463,7 @@
    "mepd/built_pair_mapping.py:_path_score",
    "mepd/minmax_rounds.py:run_rounds"
   ],
-  "cli": "mepd channels --start a.xyz --end b.xyz --method minmax --minmax-rounds 4 --minmax-completion linear -i profile.toml",
+  "cli": "mepd channels --start a.xyz --end b.xyz --method gses --minmax-rounds 4 -i profile.toml",
   "refs": "Reaction channels"
  },
  "param.channels.backend": {

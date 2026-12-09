@@ -79,11 +79,13 @@ def channels(
     method: str = typer.Option(
         "conformers", "--method",
         help="How the search is seeded. 'conformers' (default): sample both endpoints' conformers (see --backend) "
-        "and search pairs of them per mechanism. 'minmax': one path search per elementary step -- every "
-        "conformer of either end builds its partner once per mechanism (atom mapping, plus --minmax-explore "
-        "explored mechanisms), all those pairs are scored by the GFN2-xTB peak of their geodesic interpolation, "
-        "and only the lowest is searched; a split path's pieces are each re-sampled, rebuilt and rescored the "
-        "same way before they are searched. Then TS optimization, IRC and classification as usual.",
+        "and search pairs of them per mechanism. 'gses' (greedy single-ended search; experimental): one path "
+        "search per elementary step -- every conformer of either end builds its partner once per mechanism (atom "
+        "mapping, plus --minmax-explore explored mechanisms), all those pairs are scored by the GFN2-xTB peak of "
+        "their geodesic interpolation, and only the lowest is searched, with single-ended GSM split first "
+        "(path_min_method SE-GSM, whatever the profile says); a split path's pieces are each re-sampled, rebuilt "
+        "and rescored the same way before they are searched. Then TS optimization, IRC and classification as "
+        "usual.",
     ),
     inputs: Optional[Path] = typer.Option(
         None, "--inputs", "-i", exists=True,
@@ -456,12 +458,12 @@ def channels(
     ),
     minmax_explore: int = typer.Option(
         5, "--minmax-explore",
-        help="--method minmax: mechanisms explored beyond SLAPMapper's for every pair of minima (as "
+        help="--method gses: mechanisms explored beyond SLAPMapper's for every pair of minima (as "
         "--explore-mechanisms; 0 = SLAPMapper's only).",
     ),
     minmax_rounds: int = typer.Option(
         0, "--minmax-rounds",
-        help="--method minmax: up to this many rounds after the search, each one more MINMAX search looking for a "
+        help="--method gses: up to this many rounds after the search, each one more MINMAX search looking for a "
         "route whose highest TS is lower: between two species found that were never searched as a pair and could "
         "make a lower route (see --minmax-completion), else from the next-ranked built pair at a decision above "
         "the best route's highest step. A lower route is written as one more (alternate) channel. 0 = none. "
@@ -469,18 +471,18 @@ def channels(
     ),
     minmax_completion: str = typer.Option(
         "linear", "--minmax-completion",
-        help="--method minmax with --minmax-rounds: which pairs of species found the rounds complete, as "
+        help="--method gses with --minmax-rounds: which pairs of species found the rounds complete, as "
         "`mepd run --network-completion-mode`: linear = each with the reactant and with the product; all-to-all = "
         "any two. Only pairs through which a route could be lower than the best are searched.",
     ),
     minmax_patience: int = typer.Option(
         2, "--minmax-patience",
-        help="--method minmax with --minmax-rounds: stop early once no pair is left to complete and this many "
+        help="--method gses with --minmax-rounds: stop early once no pair is left to complete and this many "
         "re-choices in a row found nothing lower.",
     ),
     minmax_root_as_given: bool = typer.Option(
         False, "--minmax-root-as-given",
-        help="--method minmax: search --start/--end exactly as given at the root (no conformers sampled or "
+        help="--method gses: search --start/--end exactly as given at the root (no conformers sampled or "
         "built pair chosen there; split pieces still choose). For re-searching one MINMAX decision with another "
         "of its ranked built pairs.",
     ),
@@ -551,7 +553,7 @@ def channels(
     except ChannelSearchError as exc:
         typer.echo(str(exc))
         raise typer.Exit(code=1)
-    if options.method == "minmax" and options.minmax_rounds > 0 and not options.conformers_only:
+    if options.method in ("minmax", "gses") and options.minmax_rounds > 0 and not options.conformers_only:
         import sys
 
         from mepd import search_control

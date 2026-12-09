@@ -242,7 +242,7 @@ export function WelcomeView() {
         </form>
         <div class="land-alt">
           <button class="btn land-go-alt" type="button" onClick=${() => openChannelsSetup(rx.trim())}
-            title="Reactants and products row by row, the spin, the level of theory and the method (sampling or MINMAX) before the search starts">Reaction channels<${Arrow} /></button>
+            title="Reactants and products row by row, the spin, the level of theory and the method (sampling or GSES) before the search starts">Reaction channels<${Arrow} /></button>
           <span class="small muted">method, level of theory, conformers</span>
         </div>
       <//>

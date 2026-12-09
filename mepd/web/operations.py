@@ -203,25 +203,27 @@ class TsParams(Params):
 
 
 class ChannelsParams(Params):
-    # Set by the method switch ("MINMAX" sets "minmax"): how the paths are sampled.
-    search: Literal["all", "minmax"] = P(
-        "all", "Search", "all: search conformer pairs of every mechanism. minmax: one path search per elementary "
-        "step, on the built pair with the lowest GI + xtb peak (--method minmax).", kind="custom")
+    # Set by the method switch ("GSES" sets "gses"): how the paths are sampled. "minmax" (no longer offered) is
+    # still read, for earlier jobs.
+    search: Literal["all", "gses", "minmax"] = P(
+        "all", "Search", "all: search conformer pairs of every mechanism. gses: greedy single-ended search, one "
+        "single-ended GSM search per elementary step on the built pair with the lowest GI + xtb peak, re-chosen "
+        "for every piece a split makes (--method gses).", kind="custom")
     minmax_explore: int = P(
-        5, "Explore mechanisms", "MINMAX: mechanisms explored beyond SLAPMapper's minimal-edit ones for every pair "
+        5, "Explore mechanisms", "GSES: mechanisms explored beyond SLAPMapper's minimal-edit ones for every pair "
         "of minima (relays and exchanges through other molecules; 0 = SLAPMapper's only). Each adds a built pair "
-        "per conformer to score.", cli="--minmax-explore", group="Pairs", ge=0, requires="search=minmax")
+        "per conformer to score.", cli="--minmax-explore", group="Pairs", ge=0, requires="search=gses|minmax")
     minmax_rounds: int = P(
-        4, "Rounds after MINMAX", "MINMAX: up to this many more searches for a route whose highest TS is lower: "
+        4, "Rounds after GSES", "GSES: up to this many more searches for a route whose highest TS is lower: "
         "between two species found that were never searched as a pair, when a route through them could be lower "
         "(an intermediate never searched straight to the product, an off-target TS's far end), else from the "
         "next pair down the ranked list of a choice above the route's highest step. Stops early once no pair is "
         "left and two of those re-choices in a row found nothing lower. 0 = none; Sample more paths adds more.",
-        cli="--minmax-rounds", group="Pairs", ge=0, requires="search=minmax")
+        cli="--minmax-rounds", group="Pairs", ge=0, requires="search=gses|minmax")
     minmax_completion: Literal["linear", "all-to-all"] = P(
-        "linear", "Pairs the rounds complete", "MINMAX rounds: linear pairs every species found with the reactant "
+        "linear", "Pairs the rounds complete", "GSES rounds: linear pairs every species found with the reactant "
         "and with the product, as Network completion does; all-to-all pairs any two (more searches).",
-        cli="--minmax-completion", group="Pairs", advanced=True, requires="search=minmax")
+        cli="--minmax-completion", group="Pairs", advanced=True, requires="search=gses|minmax")
     backend: Literal["rdkit", "crest"] = P("rdkit", "Conformer backend",
                                            "Where the reactant/product conformer pools come from.",
                                            cli="--backend", group="Conformers", advanced=True)
@@ -231,11 +233,11 @@ class ChannelsParams(Params):
     max_path_searches: int = P(
         0, "Path searches at most", "No new pair starts and nothing splits further after this many path searches "
         "(each pair's first search and every piece a split adds); TS, IRC and channels then run on what was found. "
-        "Searches already queued still run, so the count can end a little above. MINMAX: per search, the first "
+        "Searches already queued still run, so the count can end a little above. GSES: per search, the first "
         "and each round. 0 = no cap.", cli="--max-path-searches", group="Path searches", advanced=True, ge=0)
     search_budget_min: Optional[float] = P(
         None, "Time for path searches (min)", "No new path search starts after this many minutes from the start; "
-        "TS, IRC and channels then run on what was found, so a slow reaction still gives its channels. MINMAX: "
+        "TS, IRC and channels then run on what was found, so a slow reaction still gives its channels. GSES: "
         "per search, the first and each round. Empty: no limit.", kind="custom", group="Path searches",
         advanced=True, gt=0)
     # Set by the guided setup (#/channels/new), never form fields: run on the conformer pools of an earlier
@@ -1144,17 +1146,17 @@ def _reusable_pool(ctx: JobContext, p: ChannelsParams, rec: dict) -> Optional[tu
 
 
 def is_minmax(job: dict) -> bool:
-    """A channels job run with --method minmax (the MINMAX button)."""
+    """A channels job run with --method gses (or, earlier, minmax): one search per step, rounds to follow."""
     argv = list(job.get("argv") or [])
-    return any(a == "--method" and b == "minmax" for a, b in zip(argv, argv[1:]))
+    return any(a == "--method" and b in ("minmax", "gses") for a, b in zip(argv, argv[1:]))
 
 
 def _build_channels(ctx: JobContext, p: ChannelsParams) -> list[str]:
     argv = ["channels", *ctx.endpoint_flags(p.endpoints), *ctx.common_flags(), *generic_flags(p)]
     if p.search_budget_min:
         argv += ["--search-budget", f"{p.search_budget_min * 60:g}"]
-    if p.search == "minmax":
-        argv += ["--method", "minmax"]
+    if p.search in ("minmax", "gses"):
+        argv += ["--method", p.search]
     elif p.pools_from:
         src = (ctx.jobs or {}).get(p.pools_from)
         if not src or src.get("op") != "channels" or src.get("status") != "done":
@@ -1205,8 +1207,8 @@ def _build_channels(ctx: JobContext, p: ChannelsParams) -> list[str]:
                 raise WorkspaceError("built pairs are named built_<rank>")
             argv += ["--search-built", ",".join(labels)]
     if p.search_pairs:
-        if p.search == "minmax":
-            raise WorkspaceError("chosen paths are for Sample conformers and mappings, not MINMAX")
+        if p.search in ("minmax", "gses"):
+            raise WorkspaceError("chosen paths are for Sample conformers and mappings, not GSES")
         fp = ctx.job_dir / "inputs" / "search_pairs.json"
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(json.dumps([{"start": int(e["start"]), "end": int(e["end"]), "mechanism": str(e["mechanism"])}
@@ -1221,7 +1223,7 @@ class ChannelsMoreParams(Params):
                                  "kept and skipped.", kind="custom", ge=0)
     path_searches: Optional[int] = P(
         None, "Built path searches", "Runs with built endpoints: the new cap on path searches, so the next built "
-        "pairs down the ranked list are searched (empty: 3 more). MINMAX runs: how many more rounds (empty: 3).",
+        "pairs down the ranked list are searched (empty: 3 more). GSES runs: how many more rounds (empty: 3).",
         kind="custom", ge=1)
     search_built: Optional[str] = P(
         None, "Built pairs to search", "Runs with built endpoints: search exactly these entries of the ranked list "
@@ -2484,12 +2486,13 @@ OPERATIONS: dict[str, Operation] = {op.key: op for op in [
             "summary": "Reaction channels: sample both ends' conformers and the atom mappings, search every "
                        "distinct mechanism, and sort the TSs into direct, multi-step and off-target channels. "
                        "Slower; finds the lowest channel rather than the nearest one."}, {
-            "label": "MINMAX", "rank": 2, "fixed": {"search": "minmax"},
-            "short": "One search per step, on the best-scored pair. Experimental",
-            "summary": "One path search per elementary step: every conformer of either end builds its partner "
-                       "once per mechanism, all those pairs are scored by the xtb peak of their interpolation, and "
-                       "only the lowest is searched. A path that splits has each piece re-sampled, rebuilt and "
-                       "rescored the same way. Then TS, IRC and channels as for Reaction channels. Experimental."})),
+            "label": "GSES", "rank": 2, "fixed": {"search": "gses"},
+            "short": "Greedy single-ended search: one string per step, on the best-scored pair. Experimental",
+            "summary": "Greedy single-ended search: every conformer of either end builds its partner once per "
+                       "mechanism, all those pairs are scored by the xtb peak of their interpolation, and the lowest "
+                       "is searched with single-ended GSM, split first. Where the string stops at a new minimum the "
+                       "path splits, and each piece is re-sampled, rebuilt, rescored and searched the same way. Then "
+                       "TS, IRC and channels as for Reaction channels. Experimental."})),
     Operation(
         "segsm", "Single-ended GSM", "Single-ended growing strings driven by the atom mapping's bond changes, split "
         "first: every intermediate a string stops at is re-mapped and grown from, and each step found joins "

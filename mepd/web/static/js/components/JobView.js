@@ -717,10 +717,10 @@ function MinmaxRounds({ rows }) {
   const what = (r) => r.move === 'pair' ? `${r.species} → ${r.to}${r.via ? ` (${r.via})` : ''}`
     : r.move === 'lead' ? `from ${r.species} to the product${r.via ? ` (${r.via})` : ''}`
     : r.move === 're-choose' ? `${r.alternative} at ${r.decision}${r.score_above_chosen_kcal != null ? ` (scored ${r.score_above_chosen_kcal >= 0 ? '+' : ''}${r.score_above_chosen_kcal.toFixed(1)})` : ''}`
-    : r.move === 'MINMAX' ? 'the MINMAX search' : (r.move || '');
+    : r.move === 'MINMAX' ? 'the first search' : (r.move || '');
   return html`
     <section class="minmax-rounds">
-      <h3 class="section-title">MINMAX rounds</h3>
+      <h3 class="section-title">Rounds</h3>
       <table class="small">
         <thead><tr><th>Round</th><th>Searched</th><th title="The lowest TS that round found (kcal/mol)">Lowest new TS</th><th title="The best route's highest TS after the round (kcal/mol)">Best route</th></tr></thead>
         <tbody>${rows.map((r) => html`<tr class=${r.improved ? 'improved' : ''}>
@@ -744,14 +744,14 @@ function ChannelsFollowUps({ job, built = null }) {
     .sort((a, b) => b.created - a.created), [runsKey]);
   const op = operations.find((o) => o.key === 'channels-more' && o.available);
   if (!op || job.status !== 'done' || job.op !== 'channels') return null;
-  if (job.params?.search === 'minmax') {
+  if (job.params?.search === 'minmax' || job.params?.search === 'gses') {
     const only = new Set(['path_searches', 'workers']);
     const props = Object.fromEntries(Object.entries(op.schema.properties).filter(([k]) => only.has(k)));
-    props.path_searches = { ...props.path_searches, title: 'Rounds', description: 'How many more MINMAX rounds (each one more search).' };
+    props.path_searches = { ...props.path_searches, title: 'Rounds', description: 'How many more rounds (each one more search).' };
     return html`
       <section class="followups">
         <h3 class="section-title">Next steps</h3>
-        <${FollowUpCard} op=${{ ...op, schema: { ...op.schema, properties: props }, summary: 'More rounds: MINMAX again from any species reached below the best route, else from the next pair down a ranked choice above its highest step.' }}
+        <${FollowUpCard} op=${{ ...op, schema: { ...op.schema, properties: props }, summary: 'More rounds: the same search again from any species reached below the best route, else from the next pair down a ranked choice above its highest step.' }}
           job=${job} runs=${runs.filter((r) => r.op === op.key)} initial=${{ path_searches: 3 }}
           note="A lower route found by a round joins this page as one more channel." />
       </section>`;

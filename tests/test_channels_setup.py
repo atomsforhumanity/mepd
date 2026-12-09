@@ -52,7 +52,7 @@ def _find_channels(c, reaction, mult, params, dry_run=True):
 
 def test_both_methods_run_at_the_pages_charge_spin_and_settings(client):
     op = _channels(client)
-    assert [m["label"] for m in op["methods"]] == ["Sample conformers and mappings", "MINMAX"]
+    assert [m["label"] for m in op["methods"]] == ["Sample conformers and mappings", "GSES"]
     assert all(m["short"] for m in op["methods"])                  # the cards' one line
 
     # SN2 with its counts written out (the page joins a row of 2 into two molecules): charge from the SMILES.
@@ -61,8 +61,8 @@ def test_both_methods_run_at_the_pages_charge_spin_and_settings(client):
     assert "--method" not in a and a[a.index("--pairs-per-mechanism") + 1] == "3"
 
     a = _find_channels(client, "[Cl-].CBr>>ClC.[Br-]", 1,
-                       _page_params(op, "MINMAX", {"minmax_rounds": 2, "minmax_completion": "all-to-all"}))
-    assert a[a.index("--method") + 1] == "minmax"
+                       _page_params(op, "GSES", {"minmax_rounds": 2, "minmax_completion": "all-to-all"}))
+    assert a[a.index("--method") + 1] == "gses"
     assert a[a.index("--minmax-rounds") + 1] == "2" and a[a.index("--minmax-completion") + 1] == "all-to-all"
 
     # A triplet (O2 written O=O counts as one): the spin the page shows reaches the command.
@@ -90,13 +90,13 @@ def test_the_demo_takes_the_pages_defaults_for_either_method(tmp_path):
         c.cookies.set("mepd_visitor", r.cookies.get("mepd_visitor"))
         op = _channels(c)
         assert op["schema"]["properties"]["workers"]["default"] == 2       # the served form starts at the cap
-        for label in ("Sample conformers and mappings", "MINMAX"):
+        for label in ("Sample conformers and mappings", "GSES"):
             a = _find_channels(c, "[Cl-].CBr>>ClC.[Br-]", 1, _page_params(op, label))
             assert a[a.index("--workers") + 1] == "2"
         added = c.post("/api/structures", json={"text": "[Cl-].CBr>>ClC.[Br-]", "optimize": False}).json()
         edge = next(x["edge"] for x in added if x.get("edge"))
         r = c.post("/api/jobs", json={"op": "channels", "edges": [edge], "dry_run": True,
-                                      "params": _page_params(op, "MINMAX", {"workers": 8})})
+                                      "params": _page_params(op, "GSES", {"workers": 8})})
         assert r.status_code == 400 and "demo limit of 2" in r.json()["detail"]
 
 
@@ -108,8 +108,8 @@ def test_the_path_search_cap_and_time_reach_the_command(client):
     assert a[a.index("--max-path-searches") + 1] == "12" and a[a.index("--search-budget") + 1] == "1200"
     a = _find_channels(client, "[Cl-].CBr>>ClC.[Br-]", 1, _page_params(op, "Sample conformers and mappings"))
     assert a[a.index("--max-path-searches") + 1] == "0" and "--search-budget" not in a      # defaults: no cap, no limit
-    a = _find_channels(client, "[Cl-].CBr>>ClC.[Br-]", 1, _page_params(op, "MINMAX", {"max_path_searches": 5}))
-    assert a[a.index("--max-path-searches") + 1] == "5" and a[a.index("--method") + 1] == "minmax"
+    a = _find_channels(client, "[Cl-].CBr>>ClC.[Br-]", 1, _page_params(op, "GSES", {"max_path_searches": 5}))
+    assert a[a.index("--max-path-searches") + 1] == "5" and a[a.index("--method") + 1] == "gses"
 
 
 def test_minmax_rounds_keep_the_cap_and_time_for_each_rounds_search():
