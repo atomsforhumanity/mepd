@@ -392,6 +392,31 @@ function Walk({ run, strings, s, live, onPick }) {
 
 // ---------------------------------------------------------------- the panel
 
+// What a replay shows of one string: its growth only, one frame per node added (molecularGSM's later requests
+// re-optimize every node in turn, and playing them made the newest-node mark jump back and forth), then one eased
+// settle from the grown string into the final one.
+const SETTLE_FRAMES = 8;
+function replayFrames(st) {
+  const g = st?.growth || [];
+  const out = [];
+  let n = 0;
+  for (const snap of g) {
+    if ((snap.e || []).length > n) { n = snap.e.length; out.push({ ...snap, tip: n - 1 }); }
+  }
+  const fin = st?.energies || [];
+  const last = out[out.length - 1];
+  if (last && fin.length === last.e.length && fin.every((v) => v != null) && last.e.every((v) => v != null)) {
+    const arcF = st.arc && st.arc.length === fin.length ? st.arc : null;
+    for (let k = 1; k <= SETTLE_FRAMES; k += 1) {
+      const t = k / SETTLE_FRAMES, w = t * t * (3 - 2 * t);      // smoothstep
+      out.push({ e: last.e.map((v, i) => v + (fin[i] - v) * w),
+        arc: last.arc && arcF ? last.arc.map((v, i) => v + (arcF[i] - v) * w) : (arcF || last.arc),
+        tip: fin.length - 1, settling: true });
+    }
+  }
+  return out;
+}
+
 export function SegsmLive({ job, progress }) {
   const runs = useMemo(() => runsOf(progress), [progress]);
   const [chosen, setChosen] = useState(null);
@@ -412,7 +437,7 @@ export function SegsmLive({ job, progress }) {
     if (pick || replay || !run || stillPreferred()) return;
     for (let k = 0; k <= last; k += 1) {
       const key = `${run.id}/${k}`;
-      if (strings[k]?.growth?.length > 1 && !played.current.has(key)) {
+      if (replayFrames(strings[k]).length > 1 && !played.current.has(key)) {
         played.current.add(key);
         setReplay({ s: k, k: 0 });
         return;
@@ -421,12 +446,13 @@ export function SegsmLive({ job, progress }) {
   }, [run?.id, last, strings[last]?.growth?.length, pick, replay]);
   useEffect(() => {
     if (!replay) return undefined;
-    const g = strings[replay.s]?.growth || [];
+    const g = replayFrames(strings[replay.s]);
     const t = setTimeout(() => setReplay((r) => (r && r.k + 1 < g.length ? { ...r, k: r.k + 1 } : null)),
       replay.k + 1 < g.length ? STEP_MS : HOLD_MS);
     return () => clearTimeout(t);
   }, [replay]);
-  const snap = replay ? strings[replay.s]?.growth?.[replay.k] : null;
+  const rframes = useMemo(() => (replay ? replayFrames(strings[replay.s]) : []), [strings, replay?.s]);
+  const snap = replay ? rframes[replay.k] || null : null;
   const shownStrings = useMemo(() => (snap
     ? strings.slice(0, replay.s + 1).map((x, i) => (i === replay.s ? { ...x, energies: snap.e, arcShown: snap.arc || null, split: null } : x))
     : strings), [strings, snap, replay?.s]);
@@ -446,7 +472,7 @@ export function SegsmLive({ job, progress }) {
   const growing = live && !snap && !strings[last]?.split;
   const tip = snap ? { s, n: snap.tip } : growing ? { s: last, n: (strings[last]?.energies || []).length - 1 } : null;
   const reached = !!run.reached || strings[last]?.split?.label === 'B';
-  const headline = snap ? `Replaying string ${s + 1}`
+  const headline = snap ? (snap.settling ? `String ${s + 1} relaxing` : `String ${s + 1} growing`)
     : live ? (growing ? `String ${last + 1} growing` : `String ${last + 1} splitting`)
       : reached ? `Reached ${run.target_label}` : 'Stopped short';
   const startReplay = () => { setPick(null); played.current = new Set(strings.map((_, k) => `${run.id}/${k}`)); setReplay({ s: 0, k: 0 }); };
@@ -471,7 +497,7 @@ export function SegsmLive({ job, progress }) {
           <div class="segsm-bar">
             ${snap
               ? html`<button type="button" class="segsm-key" onClick=${() => setReplay(null)} title="Stop the replay">■ Stop</button>`
-              : html`<button type="button" class="segsm-key" onClick=${startReplay} disabled=${!strings.some((x) => x.growth?.length > 1)} title="Replay how each string grew">▶ Replay</button>`}
+              : html`<button type="button" class="segsm-key" onClick=${startReplay} disabled=${!strings.some((x) => replayFrames(x).length > 1)} title="Replay how each string grew">▶ Replay</button>`}
             ${!snap && pick && html`<button type="button" class="segsm-key" onClick=${() => setPick(null)} title="Jump to the newest node">Newest</button>`}
             <span class="segsm-now">
               <span class=${`segsm-now-s ${snap || growing ? 'live' : ''}`} title="string">${s + 1}</span>
