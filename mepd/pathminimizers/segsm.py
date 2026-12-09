@@ -30,6 +30,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mepd.pathminimizers.gsm import GSM, _inpfileq_text
+from mepd.pathminimizers.pathminimizer import PathMinimizer
 
 MAX_DRIVE = 10      # molecularGSM's ISOMERS reader holds 10 lines of each kind (maxab); an 11th writes past the array
 
@@ -221,13 +222,54 @@ _DONE: dict = {}
 
 
 def _key(a, b) -> tuple:
+    """A pair by its two ends' energies (Hartree, 1e-7): MSMEP may hand the same minima over rotated (aligned
+    for the interpolation), so coordinates do not identify them."""
+    return (len(a.structure.symbols), round(float(a._cached_energy), 7), round(float(b._cached_energy), 7))
+
+
+def _onto(nodes, ref):
+    """`nodes` moved rigidly so that the first lies on `ref` (Kabsch): a stored string in a new frame."""
     import numpy as np
 
-    return (tuple(np.round(np.asarray(a.coords, float).ravel(), 6)), tuple(np.round(np.asarray(b.coords, float).ravel(), 6)))
+    p = np.asarray(nodes[0].coords, float)
+    q = np.asarray(ref.coords, float)
+    pc, qc = p.mean(0), q.mean(0)
+    h = (p - pc).T @ (q - qc)
+    u, _, vt = np.linalg.svd(h)
+    d = np.sign(np.linalg.det(vt.T @ u.T))
+    r = vt.T @ np.diag([1.0, 1.0, d]) @ u.T
+    out = []
+    for n in nodes:
+        x = (np.asarray(n.coords, float) - pc) @ r.T + qc
+        m = n.update_coords(x)
+        m._cached_energy = getattr(n, "_cached_energy", None)
+        out.append(m)
+    return out
+
+
+_WALKS: dict = {}     # live view: one walk per path search being reported (mepd.progress's live stream)
+
+
+def _walk(start):
+    """The live walk of the path search this process reports now (None without a live viewer). Every SE-GSM piece
+    of that search adds its strings to it, in the order MSMEP searches them."""
+    from mepd import progress
+    from mepd.segsm_discover import LiveWalk
+
+    if not progress.live_viewer_attached():
+        return None
+    name = str(getattr(progress, "_live_stream", None) or "main")
+    w = _WALKS.get(name)
+    if w is None:
+        e0 = getattr(start, "_cached_energy", None)
+        w = _WALKS[name] = LiveWalk(f"segsm_{name}", tag=name, direction="forward", mechanism=0,
+                                    symbols=list(start.structure.symbols), e_ref=e0, start_label="start",
+                                    target_label="end")
+    return w
 
 
 @dataclass
-class SEGSMPath:
+class SEGSMPath(PathMinimizer):
     """`path_min_method = "SE-GSM"`: one single-ended string from the pair's start along the bond changes to its end
     (BREAK/ADD from the two ends' bond graphs in their given atom order; with `remap`, the fewest-edit atom mapping
     from the start to the end is chosen first). Where the string stops, its first intermediate minimum of another molecule, else its last node, is
@@ -279,7 +321,7 @@ class SEGSMPath:
             self._energy(n)
         done = _DONE.pop(_key(start, end), None)
         if done is not None:            # the first piece of a split this method made: its string, one step
-            chain = self._chain([start, *done[1:-1], end])
+            chain = self._chain([start, *_onto(done, start)[1:-1], end])
             self.optimized, self.chain_trajectory, self.search_converged = chain, [chain], True
             self.segsm_record = {"reused": True}
             return ElemStepResults(is_elem_step=True, is_concave=None, splitting_criterion=None,
@@ -308,19 +350,29 @@ class SEGSMPath:
 
         ssm = {k: v for k, v in vars(p).items()} if hasattr(p, "__dict__") else dict(p)
         ssm.setdefault("nnodes", 30)
+        walk = _walk(start)
         node, returns = start, 0
         while True:
+            drive_now = drive_toward(bonds(node.structure), bonds(target.structure))
             s = SEGSM(initial_chain=self._chain([node, node]), engine=self.engine, parameters=SimpleNamespace(**ssm),
-                      drive=drive_toward(bonds(node.structure), bonds(target.structure)))
+                      drive=drive_now)
+            if walk is not None:
+                self._energy(node)
+                walk.begin(len(walk.data["strings"]), drive_now, node, "returned" if returns else "piece")
+                s.on_live, s.keep_growth = walk.grow, True
             try:
                 s.optimize_chain()
             except SSMFailed as exc:
                 self.grad_calls_made += int(exc.record.get("grad_calls") or 0)
                 self.segsm_record["failed"] = str(exc)
+                if walk is not None:
+                    walk.failed(f"no string ({exc}): double-ended GSM")
                 return self._double_ended()
             self.grad_calls_made += s.grad_calls_made
             string = list(s.optimized.nodes)
             e = [float(n.energy) for n in string]
+            if walk is not None:
+                walk.string_done(e, string, s.record.get("stop"), s.record.pop("growth", None))
             k = first_interior_minimum(e, float(getattr(p, "split_drop_kcal", 0.5)))
             y, cut = None, len(string) - 1
             if k is not None:
@@ -330,6 +382,16 @@ class SEGSMPath:
             if y is None:
                 y = minimize(string[-1], self.engine, check_frequencies=False)
             self._energy(y)
+            if walk is not None:
+                lab = "A" if same_molecule(y, node) else "B" if same_molecule(y, end) else "new"
+                smi = ""
+                try:
+                    from mepd.web.chem import perceive_smiles
+
+                    smi = perceive_smiles(y.structure) or ""
+                except Exception:  # noqa: BLE001
+                    pass
+                walk.split(lab, cut, y._cached_energy, {"A": "returned", "B": "reached the end"}.get(lab, "split"), smi)
             if same_molecule(y, node) and returns < int(getattr(p, "max_returns", 2)):
                 node, returns = y, returns + 1        # came back: drive again from where it stopped
                 continue
@@ -347,6 +409,8 @@ class SEGSMPath:
             # The string stopped at a molecule this branch has already split at: no progress single-ended. The
             # pair is searched double-ended instead (a loop of splits otherwise, until MSMEP's cycle guard).
             self.segsm_record["outcome"] = "repeats a species of this branch"
+            if walk is not None:
+                walk.failed("split point already on this branch: double-ended GSM")
             return self._double_ended()
         _DONE[_key(start, y)] = path                 # MSMEP searches (start, y) next: this string
         chain = self._chain([*path, end])
@@ -368,5 +432,3 @@ class SEGSMPath:
         self.segsm_record["double_ended"] = True
         return res
 
-    def write_to_disk(self, fp, write_history=True, write_qcio: bool = False):
-        self.chain_trajectory[-1].write_to_disk(fp, write_qcio=write_qcio)

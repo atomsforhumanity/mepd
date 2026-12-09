@@ -203,7 +203,7 @@ export function SegsmLive({ job, progress }) {
     return () => clearTimeout(t);
   }, [replay]);
   if (!run) return null;
-  const live = !run.finished && run.status !== 'done';
+  const live = running && !run.finished && run.status !== 'done';   // a path method's walk has no end of its own: the job's
   const snap = replay ? strings[replay.s]?.growth?.[replay.k] : null;
   const shownStrings = snap ? strings.slice(0, replay.s + 1).map((x, i) => (i === replay.s ? { ...x, energies: snap.e, split: null } : x)) : strings;
   const s = snap ? replay.s : pick ? Math.min(pick.s, last) : last;
