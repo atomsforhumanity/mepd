@@ -3,6 +3,7 @@
 // and a table of them. Clicking a channel shows it in the viewer below.
 import { html, useState } from '../lib.js';
 import { fmtKcal } from '../util.js';
+import { api, attempt, refreshState } from '../api.js';
 
 // Signed, as on an energy diagram (+16.6, −30.7).
 const sk = (x) => (x == null ? '–' : `${x > 0.05 ? '+' : ''}${x.toFixed(1)}`.replace('-', '−'));
@@ -110,12 +111,19 @@ function ChainDiagram({ chain, mids, current, onPick, top }) {
   </svg>`;
 }
 
-function RouteView({ result, current, onPick }) {
+function RouteView({ result, current, onPick, jobId }) {
   const routes = result.routes;
   const [pickRoute, setPickRoute] = useState(0);
   const route = routes[Math.min(pickRoute, routes.length - 1)];
   const { chain, mids } = chainOf(route);
   const nots = route.verified === false;
+  const stitched = !!route.stitched;          // no verified route: the best one through every path search
+  const [added, setAdded] = useState(false);
+  const addUnverified = () => attempt(async () => {
+    await api.post(`/api/jobs/${jobId}/import-entries`, { entries: route.unverified_entries || [] });
+    await refreshState();
+    setAdded(true);
+  });
   const overall = Math.max(...chain.map((s) => s.ts_kcal ?? -Infinity));
   const worst = chain.reduce((a, b) => ((b.ts_kcal ?? -Infinity) > (a.ts_kcal ?? -Infinity) ? b : a));
   const pick = (id) => {
@@ -126,20 +134,25 @@ function RouteView({ result, current, onPick }) {
   const nMid = mids.filter((m) => m.name.startsWith('intermediate')).length;
   return html`<section class="paths-overview">
     <div class="po-stats">
-      ${nots ? html`<div title="The path splits into steps, but no TS there has an IRC joining the species on either side"><span>Transition state</span><b>None found</b></div>`
+      ${stitched ? html`<div title="The highest point of the best route through all the path searches; steps marked unverified have no checked TS yet"><span>Highest point</span><b>${fmtKcal(overall)} kcal/mol</b></div>`
+        : nots ? html`<div title="The path splits into steps, but no TS there has an IRC joining the species on either side"><span>Transition state</span><b>None found</b></div>`
         : html`<div title="The highest TS on the route, from the start: the route is as hard as its hardest step"><span>Overall barrier</span><b>${fmtKcal(overall)} kcal/mol</b></div>`}
-      <div title=${nots ? 'Pieces the path split into' : 'Each step is its own TS, with an IRC joining the species on either side'}><span>Steps</span><b>${chain.length}</b></div>
+      <div title=${nots ? 'Pieces the path split into' : stitched ? 'Steps of the stitched route' : 'Each step is its own TS, with an IRC joining the species on either side'}><span>Steps</span><b>${chain.length}</b></div>
+      ${stitched && html`<div title="Steps with no TS whose IRC joins their two species"><span>Unverified</span><b>${route.n_unverified}</b></div>`}
       <div><span>Reaction energy</span><b>${sk(end)} kcal/mol</b></div>
     </div>
     ${routes.length > 1 && html`<div class="segmented po-routes" role="tablist">${routes.map((r, i) => html`<button role="tab"
       class=${i === pickRoute ? 'on' : ''} onClick=${() => setPickRoute(i)} title=${r.label}>Route ${i + 1}${r.barrier_kcal != null ? ` · ${fmtKcal(r.barrier_kcal)}` : ''}</button>`)}</div>`}
     <div class="po-card"><${ChainDiagram} chain=${chain} mids=${mids} current=${current} onPick=${pick} top=${nots ? 'top' : 'TS'} /></div>
+    ${stitched && html`<p class="small">No verified route yet: this one is stitched from all the path searches.
+      ${route.n_unverified ? html` <button type="button" class="btn" disabled=${added || !jobId} onClick=${addUnverified}
+        title="Each unverified step's two species go into Explore with a reaction between them; select those and run Transition state">${added ? 'Added to Explore' : `Add the ${route.n_unverified} unverified step${route.n_unverified > 1 ? 's' : ''} to Explore`}</button>` : ''}</p>`}
     <p class="small muted">${nots ? 'Not verified: the path split into these pieces, but no TS was confirmed. '
       : nMid ? `No single step joins start and end: the reaction goes through ${nMid} intermediate${nMid > 1 ? 's' : ''}. ` : ''}Electronic energies, kcal/mol from the lowest reactant geometry found. Click a step to see it in 3D.</p>
     <table class="po-table">
       <thead><tr><th>Step</th><th>From → to</th><th class="num" title="TS minus the species the step starts from">ΔE‡</th><th class="num" title="TS, from the start">TS</th><th class="num" title="What the step gives, minus what it starts from">ΔE</th></tr></thead>
       <tbody>${chain.map((s, i) => html`<tr class=${s.id === current ? 'on' : ''} onClick=${() => pick(s.id)}>
-        <td>${i + 1}${s === worst && chain.length > 1 && !nots ? html` <span class="small muted">hardest</span>` : ''}</td>
+        <td>${i + 1}${s === worst && chain.length > 1 && !nots ? html` <span class="small muted">hardest</span>` : ''}${s.verified === false ? html` <span class="small" style="color:var(--warn)" title="No checked TS joins these two species yet">unverified</span>` : ''}</td>
         <td><span title=${s.fromSmiles}>${s.fromName}</span> → <span title=${s.toSmiles}>${s.toName}</span></td>
         <td class="num">${s.step != null ? fmtKcal(s.step) : '–'}</td><td class="num">${sk(s.ts_kcal)}</td>
         <td class="num">${s.hi != null && s.lo != null ? sk(s.hi - s.lo) : '–'}</td></tr>`)}</tbody>
@@ -147,12 +160,12 @@ function RouteView({ result, current, onPick }) {
   </section>`;
 }
 
-export function PathsOverview({ result, current, onPick }) {
+export function PathsOverview({ result, current, onPick, jobId = null }) {
   const paths = overviewPaths(result);
   // No direct channel, and a route of several steps: draw the route.
   const direct = paths.length && !(result.n_steps > 1) && result.barrier_verified !== false;
   if (result.routes?.length && !direct && result.routes[0].steps?.length > 1) {
-    return html`<${RouteView} result=${result} current=${current} onPick=${onPick} />`;
+    return html`<${RouteView} result=${result} current=${current} onPick=${onPick} jobId=${jobId} />`;
   }
   if (!paths.length) return null;
   const best = paths.reduce((a, b) => ((b.barrier ?? Infinity) < (a.barrier ?? Infinity) ? b : a));

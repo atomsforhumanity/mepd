@@ -640,6 +640,104 @@ def collect_tsopt(out: Path, charge: int, multiplicity: int) -> dict:
     return result
 
 
+def _stitched_route(out: Path, ref_start, ref_end, floor: Optional[float], verified_steps: list) -> Optional[dict]:
+    """With no verified route: the best route through every path search of the run (network.json, the pooled
+    tree leaves), the one whose highest point is lowest. Each step says whether a TS with an IRC joining the same
+    two species exists among the run's checked TSs (`verified_steps`: (start node, end node) of each IRC).
+    Returns {"entries", "chain", "barrier_kcal", "n_unverified"} or None."""
+    import heapq
+
+    import numpy as np
+    from qcdata import Structure
+
+    from mepd.nodes.node import StructureNode
+
+    net = _read_json(out / "network.json")
+    if not net or ref_start is None or ref_end is None or floor is None:
+        return None
+    g = net.get("graph") or {}
+    nodes, links = g.get("nodes") or [], g.get("links") or []
+
+    def node_of(d):
+        st = d.get("structure") or {}
+        n = StructureNode(structure=Structure(symbols=st["symbols"], geometry=np.asarray(st["geometry"], float),
+                                              charge=st.get("charge", 0), multiplicity=st.get("multiplicity", 1)))
+        n._cached_energy = d.get("_cached_energy")
+        return n
+
+    species = {}
+    for nd in nodes:
+        try:
+            species[nd["id"]] = node_of(nd["td"])
+        except Exception:  # noqa: BLE001
+            continue
+    root = next((i for i, n in species.items() if _same_connectivity(n, ref_start)), None)
+    target = next((i for i, n in species.items() if _same_connectivity(n, ref_end)), None)
+    if root is None or target is None or root == target:
+        return None
+    steps = {}
+    for lk in links:
+        a, b = lk.get("source"), lk.get("target")
+        chain = (lk.get("list_of_nebs") or [None])[0]
+        if a not in species or b not in species or not chain:
+            continue
+        try:
+            path = [node_of(d) for d in chain.get("nodes") or []]
+        except Exception:  # noqa: BLE001
+            continue
+        es = [_node_energy(n) for n in path]
+        if len(path) < 2 or any(e is None for e in es):
+            continue
+        top = (max(es) - floor) * HARTREE_TO_KCAL
+        if (a, b) not in steps or top < steps[(a, b)][0]:
+            steps[(a, b)] = (top, path)
+    # the route whose highest point is lowest (bottleneck shortest path), then fewest steps
+    best = {root: (-1e9, 0)}
+    prev = {}
+    heap = [(-1e9, 0, root)]
+    while heap:
+        h, k, u = heapq.heappop(heap)
+        if (h, k) > best.get(u, (1e18, 0)):
+            continue
+        for (a, b), (top, _) in steps.items():
+            if a != u:
+                continue
+            cand = (max(h, top), k + 1)
+            if cand < best.get(b, (1e18, 0)):
+                best[b], prev[b] = cand, a
+                heapq.heappush(heap, (cand[0], cand[1], b))
+    if target not in best:
+        return None
+    order = [target]
+    while order[-1] != root:
+        order.append(prev[order[-1]])
+    order.reverse()
+
+    def verified(x, y) -> bool:
+        for p, q in verified_steps:
+            if (_same_connectivity(p, x) and _same_connectivity(q, y)) or (_same_connectivity(p, y)
+                                                                           and _same_connectivity(q, x)):
+                return True
+        return False
+
+    entries, flags = [], []
+    for k, (a, b) in enumerate(zip(order, order[1:])):
+        top, path = steps[(a, b)]
+        ok = verified(species[a], species[b])
+        flags.append(ok)
+        e = _entry(f"stitch_{k}", f"Stitched step {k + 1}", path, floor,
+                   note=("a checked TS joins these two species" if ok else
+                         "not verified: no checked TS joins these two species yet"))
+        e["verified"] = ok
+        entries.append(e)
+    chain = _route_chain([(e["id"], e["label"], steps[(a, b)][1]) for e, (a, b) in zip(entries, zip(order, order[1:]))],
+                         ref_start, ref_end, floor)
+    for c, ok in zip(chain, flags):
+        c["verified"] = ok
+    return {"entries": entries, "chain": chain, "n_unverified": flags.count(False),
+            "barrier_kcal": _clean(best[target][0])}
+
+
 def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Optional[float] = None,
                      _extra: Optional[dict] = None) -> dict:
     """`floor_hint`, `_extra`: as for collect_ts."""
@@ -785,6 +883,20 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
                               barrier=barrier, note=f"{tag}" + (f" · {_irc_note(irc)}" if irc is not None else "")))
         groups.append(_group("All TS searches", "ts", raw))
 
+    # No verified route: the best one through every path search, its steps marked verified or not.
+    stitched = None
+    if not channels and not alternates:
+        checked = [(i["irc"].nodes[0], i["irc"].nodes[-1]) for i in loaded if i.get("irc") is not None and len(i["irc"]) > 1]
+        try:
+            stitched = _stitched_route(out, ref_start, ref_end, floor, checked)
+        except Exception:  # noqa: BLE001   (a page without it, never a broken page)
+            stitched = None
+        if stitched is not None and stitched["chain"]:
+            groups.insert(0, _group("Stitched route (from path searches; unverified steps marked)", "path",
+                                    stitched["entries"]))
+        else:
+            stitched = None
+
     mechanisms = _read_json(out / "pair_mechanisms.json") or []
     best = _min(i["barrier"] for i in channels)
     if channels:
@@ -792,6 +904,9 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             + (f" · lowest ΔE‡ {best:.1f} kcal/mol" if best is not None else "")
     elif alternates:
         headline = f"No direct channel · {len(alternates)} multi-step route(s)"
+    elif stitched is not None:
+        headline = (f"No verified route · stitched from the path searches: {stitched['barrier_kcal']:.1f} kcal/mol, "
+                    f"{stitched['n_unverified']} of {len(stitched['chain'])} step(s) unverified")
     elif offtarget:
         headline = f"No route to the product · {len(offtarget)} off-target exit(s)"
     elif (out / "network.json").exists():
@@ -843,6 +958,12 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             chains.append({"label": alt["title"], "verified": True, "barrier_kcal": top, "steps": chain})
     if chains:
         result["routes"] = sorted(chains, key=lambda r: (r["barrier_kcal"] is None, r["barrier_kcal"] or 0))
+    if stitched is not None:
+        result["routes"] = [{"label": "Stitched from all path searches", "verified": None, "stitched": True,
+                             "barrier_kcal": stitched["barrier_kcal"], "n_unverified": stitched["n_unverified"],
+                             "unverified_entries": [e["id"] for e in stitched["entries"] if not e["verified"]],
+                             "steps": stitched["chain"]}]
+        result["n_steps"] = len(stitched["chain"])        # the overview draws it as one route, not as channels
     # Distinct TSs by what they do: on a route to the product (a direct channel or a step of a multi-step
     # route; a TS shared by routes counted once) or leading elsewhere, out of how many converged TS searches.
     step_ts = {round(e, 6) for a in alternates for s in a["steps"] if (e := _node_energy(s["ts"])) is not None}
@@ -2144,7 +2265,7 @@ def _log_warnings(log: Path, limit: int = 8) -> list[str]:
 
 
 # Bump when collectors change what they return, so cached results are rebuilt.
-RESULT_VERSION = 42   # 42: SE-GSM (segsm) results; 41: a --conformer-changes run keeps its steps apart (conformer_changes); 40: channel, off-target and alternate titles count from 1; 39: channels' entries list their distinct TS conformers (ts_conformers); 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
+RESULT_VERSION = 43   # 43: channels: a stitched route from the path searches when none is verified; 42: SE-GSM (segsm) results; 41: a --conformer-changes run keeps its steps apart (conformer_changes); 40: channel, off-target and alternate titles count from 1; 39: channels' entries list their distinct TS conformers (ts_conformers); 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
 
 
 def collect_cached(job: dict, job_dir: Path) -> dict:
