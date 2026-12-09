@@ -28,6 +28,19 @@ def addon_for_module(module: Optional[str]) -> Optional[str]:
     return None
 
 
+def installed(module: str) -> bool:
+    """Whether `module` can be imported, without importing it (one already imported counts)."""
+    import importlib.util
+    import sys
+
+    if module in sys.modules:
+        return True
+    try:
+        return importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        return True     # importable enough to have been looked at: let the import itself decide
+
+
 def install_hint(addon: str) -> str:
     return f'pip install "mepd[{addon}]"  (in a clone of the repository: uv sync)'
 

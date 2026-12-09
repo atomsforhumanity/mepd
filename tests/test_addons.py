@@ -92,3 +92,23 @@ def test_ml_model_hints_name_the_ml_addon():
     for name, spec in MODELS.items():
         if spec.family in ("aimnet2", "ani", "fairchem"):
             assert 'mepd[ml]' in spec.install, name
+
+
+@pytest.mark.parametrize("make", [
+    lambda: __import__("mepd.engines.mlip", fromlist=["MLIPEngine"]).MLIPEngine(model="aimnet2"),
+    lambda: __import__("mepd.engines.mlip", fromlist=["MLIPEngine"]).MLIPEngine(model="ani-2x"),
+    lambda: __import__("mepd.engines.fairchem", fromlist=["FAIRChemEngine"]).FAIRChemEngine(),
+])
+def test_ml_engines_without_the_addon_fail_when_made(monkeypatch, make):
+    import importlib.util
+
+    import sys
+
+    real = importlib.util.find_spec
+    gone = {"aimnet", "torchani", "fairchem", "torch"}
+    for name in gone:
+        monkeypatch.delitem(sys.modules, name, raising=False)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a, **k: None if name in gone else real(name, *a, **k))
+    with pytest.raises(ModuleNotFoundError) as err:
+        make()
+    assert "mepd[ml]" in missing_addon(err.value)

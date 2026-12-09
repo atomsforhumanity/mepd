@@ -118,6 +118,10 @@ class FAIRChemEngine(ASEEngine):
         transition_state_optimizer: str = "SELLA",
         ase_optimizer=None,
     ):
+        from mepd.addons import installed
+
+        if not installed("fairchem"):    # the `ml` add-on (mepd.addons): fail here, not mid-search
+            raise ModuleNotFoundError("engine_name='fairchem' needs fairchem-core: pip install 'mepd[ml]'", name="fairchem")
         self.model = model
         self.task = task
         self.device = device

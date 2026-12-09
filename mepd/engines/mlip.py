@@ -222,6 +222,20 @@ def _import_attr(path: str):
     return getattr(importlib.import_module(module_name), attr)
 
 
+# The families the `ml` add-on installs, and the module each one imports.
+_ML_ADDON_PACKAGES = {"aimnet2": "aimnet", "ani": "torchani", "fairchem": "fairchem"}
+
+
+def _require_ml_addon(family: str, model: str | None) -> None:
+    """Fail when the engine is made, not deep inside a search, if the `ml` add-on is
+    missing: every command then ends with the one-line add-on message (mepd.addons)."""
+    from mepd.addons import installed
+
+    package = _ML_ADDON_PACKAGES.get(family)
+    if package and not installed(package):
+        raise ModuleNotFoundError(f"MLIP model {model!r} needs {package}: {_ML_INSTALL}", name=package)
+
+
 class MLIPEngine(ASEEngine):
     """A machine-learned potential run through ASE (see the module docstring
     for how to choose one)."""
@@ -251,6 +265,7 @@ class MLIPEngine(ASEEngine):
                 raise ValueError(unknown_model_message(model))
             if family not in FAMILIES and family != "fairchem":
                 raise ValueError(f"Unknown model family {family!r}; known: {', '.join([*FAMILIES, 'fairchem'])}.")
+            _require_ml_addon(family, model)
         self.model = model
         self.device = device
         self.checkpoint = checkpoint
