@@ -1034,6 +1034,10 @@ class SegsmParams(Params):
                                cli="--max-continuations", ge=0, group="Strings", advanced=True)
     max_returns: int = P(2, "Retries after a return", "Most times a run drives again after a string comes back to "
                          "its start's molecule.", cli="--max-returns", ge=0, group="Strings", advanced=True)
+    ssm_dqmax: Optional[float] = P(None, "Step per node", "How far each new node goes from the last (molecularGSM's "
+                                   "SSM_DQMAX, internal coordinates; empty: 0.8, the smallest step a quarter of it). "
+                                   "Smaller: closer nodes, more of them (raise Nodes per string with it).",
+                                   cli="--ssm-dqmax", gt=0, group="Strings")
     nnodes: int = P(30, "Nodes per string", "Most nodes one string may grow.", cli="--nnodes", ge=5,
                     group="Strings", advanced=True)
     max_opt_iters: int = P(500, "Iterations per string", "molecularGSM's iteration limit for one string.",

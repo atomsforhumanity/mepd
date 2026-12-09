@@ -162,7 +162,8 @@ KEY_PATH_FIELDS = {
     "MLPGI": ["mlp_model", "mlp_device", "mlp_checkpoint", "fire_stage1_iter", "fire_stage2_iter", "climb",
               "refinement_step_interval"],
     "NEB-DLF": ["nstep", "min_nebk", "max_nebk", "min_image", "new_minimizer"],
-    "SE-GSM": ["remap", "nnodes", "max_opt_iters", "split_drop_kcal", "max_returns", "explore_mechanisms", "executable"],
+    "SE-GSM": ["ssm_dqmax", "nnodes", "remap", "max_opt_iters", "split_drop_kcal", "max_returns", "explore_mechanisms",
+               "executable"],
 }
 # Types of settings whose mepd default is None (so the default says nothing).
 TYPE_HINTS = {"min_image": "int", "max_nebk": "float", "timeout": "float", "min_timestep": "float",
@@ -313,6 +314,9 @@ HELP = {
     "veto_margin": "A remapping must beat 'don't reindex' by more than this.",
     "remap": "Single-ended GSM: choose the fewest-edit atom mapping from each piece's start to its end before driving "
              "the string. Off: the bond changes between the two structures as given, in their atom order.",
+    "ssm_dqmax": "Growing string step: how far each new node goes from the last (molecularGSM's SSM_DQMAX, its "
+                 "internal coordinates; the smallest step is a quarter of it). Smaller: closer nodes, more of them "
+                 "(raise nnodes with it).",
     "split_drop_kcal": "Single-ended GSM: a minimum along the string, at least this far (kcal/mol) below the images on "
                        "both sides, is where the path splits.",
     "max_returns": "Single-ended GSM: strings driven again when one ends back in its start's molecule.",

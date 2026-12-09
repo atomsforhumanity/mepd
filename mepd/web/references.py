@@ -398,6 +398,8 @@ FURTHER_READING = {
     "job:channels-more": _CHANNELS,
     "job:nanoreactor-more": _NANOREACTOR,
     "job:ts": _PATHS,
+    # Single-ended GSM driven by bond changes (Zimmerman's SE-GSM), on mepd's path search
+    "job:segsm": {"refs": "Path search", "dois": ["10.1002/jcc.23271", _MSMEP]},
     "job:network-splits": _PATHS,
     "job:conformers": {"refs": "Conformers", "dois": ["10.1021/acs.jcim.5b00654", "10.1039/C9CP06869D"]},
     "job:complex": {"refs": "Complexes", "dois": ["10.1002/anie.202214477"]},

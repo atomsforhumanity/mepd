@@ -149,24 +149,14 @@ function Molecule({ symbols, frame, drive, runId }) {
     m.setStyle({}, { stick: { radius: 0.12 }, sphere: { scale: 0.24 } });
     const at = (i) => ({ x: frame[3 * i], y: frame[3 * i + 1], z: frame[3 * i + 2] });
     const brk = cssVar('--danger', '#b23b3b'), frm = cssVar('--accent', '#3868b8');
-    const bg = cssVar('--viewer-bg', '#fff');
-    const marked = new Set();
     for (const [kind, color] of [['break', brk], ['add', frm]]) {
       for (const [i, j] of drive?.[kind] || []) {
         const a = at(i), b = at(j);
         v.addCylinder({ start: a, end: b, radius: kind === 'break' ? 0.075 : 0.06, color, dashed: kind === 'add',
           dashLength: 0.18, gapLength: 0.14, fromCap: 1, toCap: 1 });
-        const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
-        v.addLabel(d.toFixed(2), { position: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, z: (a.z + b.z) / 2 },
-          fontSize: 12, fontColor: color, backgroundColor: bg, backgroundOpacity: 0.85, borderThickness: 0, inFront: true,
-          alignment: 'center' });
-        marked.add(i); marked.add(j);
       }
     }
-    for (const i of marked) {
-      v.addLabel(atomName(symbols, i), { position: at(i), fontSize: 10, fontColor: cssVar('--muted', '#5e6d78'),
-        backgroundOpacity: 0, inFront: true, alignment: 'bottomLeft', screenOffset: { x: 7, y: -7 } });
-    }
+    // No text on the molecule (Jan: the distance and atom labels were noise): the colored bonds say what is driven.
     if (fitted.current !== runId) { v.zoomTo(); v.zoom(1.1); fitted.current = runId; }   // once per string
     v.render();
   }, [symbols, frame, drive, runId]);
@@ -506,7 +496,6 @@ export function SegsmLive({ job, progress }) {
               ${xAt != null && html`<span class="muted" title="path length from the start of the walk">${xAt.toFixed(2)} Å</span>`}
             </span>
           </div>
-          <${Gauges} symbols=${sym} st=${st} n=${n} />
         </div>
         <div class="segsm-right">
           <${WalkProfile} run=${run} strings=${shownStrings} sel=${snap ? null : { s, n }} tip=${tip} growing=${live}

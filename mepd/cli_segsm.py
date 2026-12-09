@@ -34,6 +34,10 @@ def segsm(
     max_returns: int = typer.Option(2, "--max-returns", help="Most strings a run may drive again after one comes back "
                                     "to its start's molecule."),
     nnodes: int = typer.Option(30, "--nnodes", help="Most nodes one single-ended string may grow."),
+    ssm_dqmax: Optional[float] = typer.Option(
+        None, "--ssm-dqmax", help="How far each new node goes from the last (molecularGSM's SSM_DQMAX, internal "
+        "coordinates; the smallest step is a quarter of it). Default: the profile's [path_min_inputs] ssm_dqmax, "
+        "else molecularGSM's 0.8. Smaller: closer nodes, more of them (raise --nnodes with it)."),
     max_opt_iters: int = typer.Option(500, "--max-opt-iters", help="molecularGSM's iteration limit per string."),
     minimize_ends: bool = typer.Option(True, "--minimize-ends/--no-minimize-ends",
                                        help="Minimize the two ends at the --inputs level first."),
@@ -81,9 +85,14 @@ def segsm(
     ssm = {"nnodes": nnodes, "max_opt_iters": max_opt_iters, "node_threads": 1, "timeout_s": 3600,
            "executable": gsm.get("executable") or os.environ.get("GSM_EXECUTABLE") or "gsm",
            "workdir_root": str(output / "work"), "keep_workdirs": False}
+    pmi = vars(ri.path_min_inputs) if hasattr(ri.path_min_inputs, "__dict__") else {}
     for k in ("conv_tol", "ssm_dqmax", "product_limit", "step_opt_iters", "final_opt"):
         if k in gsm:
             ssm[k] = gsm[k]
+        elif ri.path_min_method in ("GSM", "SE-GSM") and k in pmi:
+            ssm[k] = pmi[k]
+    if ssm_dqmax is not None:
+        ssm["ssm_dqmax"] = float(ssm_dqmax)
     summary = scan(a, b, ri, output=output, inputs_path=inputs.resolve() if inputs else None, pools=pools,
                    directions=directions, remap=remap, ssm=ssm, workers=workers,
                    max_continuations=max_continuations, max_returns=max_returns, max_mechanisms=max_mechanisms,
