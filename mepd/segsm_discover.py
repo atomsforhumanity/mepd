@@ -62,10 +62,18 @@ def mechanisms(start_structure, end_structure, run_inputs) -> list[dict]:
     if atom_map is None:
         return []
     ec = _EditCount(start_structure, end_structure)
+    a_bonds, b_bonds = bonds(start_structure), bonds(end_structure)
+
+    def edits(order):
+        # The bond changes in the start's numbering (some mepd versions' _EditCount has no same_mechanism)
+        mapped = {tuple(sorted((order.index(i), order.index(j)))) for i, j in b_bonds}
+        return frozenset(a_bonds - mapped), frozenset(mapped - a_bonds)
+
     out: list[dict] = []
     for m in _candidate_atom_maps(start_structure, end_structure, atom_map, run_inputs):
         order = tuple(int(v) for v in m.as_order())
-        if any(ec.same_mechanism(e["order"], order) for e in out):
+        same = getattr(ec, "same_mechanism", None)
+        if any((same(e["order"], order) if same else edits(list(e["order"])) == edits(list(order))) for e in out):
             continue
         out.append({"map": m, "order": order, "edits": int(ec.cost(order))})
     out.sort(key=lambda e: e["edits"])

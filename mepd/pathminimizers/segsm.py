@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -321,6 +322,7 @@ class SEGSMPath(PathMinimizer):
     engine: object
     parameters: object
     gi_inputs: object = None
+    optimizer: object = None      # for the step check's NEB fallback (FSM-TS's)
 
     search_converged = None
 
@@ -434,10 +436,15 @@ class SEGSMPath(PathMinimizer):
             break
         path = [start, *string[1:cut], y] if node is start else [start, *string[:cut], y]
         if same_molecule(y, end) or same_molecule(y, start):
-            # One step: to the end's molecule (or back to the start's after the retries: a path with no split)
+            # One string from the start to the end's molecule (or back to the start's after the retries). A string
+            # driven along several bond changes at once can pass one barrier that is not one step (the Dakin's
+            # concerted string): with do_elem_step_checks, FSM-TS's check decides (TS from the highest image,
+            # pseudo-IRC both ways: one step, a split at the new minima, or its GSM/NEB fallback).
             chain = self._chain([*path[:-1], end])
             self.optimized, self.chain_trajectory, self.search_converged = chain, [chain], bool(s.search_converged)
             self.segsm_record["outcome"] = "end" if same_molecule(y, end) else "returned"
+            if bool(getattr(p, "do_elem_step_checks", True)) and len(chain) > 2:
+                return self._step_check(chain, walk)
             return ElemStepResults(is_elem_step=True, is_concave=None, splitting_criterion=None,
                                    minimization_results=None, number_grad_calls=0)
         seen = [n for pair in (getattr(self.initial_chain, "_split_ancestors", None) or []) for n in pair]
@@ -455,6 +462,30 @@ class SEGSMPath(PathMinimizer):
         self.segsm_record["outcome"] = "split"
         return ElemStepResults(is_elem_step=False, is_concave=None, splitting_criterion="minima",
                                minimization_results=[y], number_grad_calls=0)
+
+    def _step_check(self, chain, walk=None):
+        """FSM-TS's TS + pseudo-IRC check on this string (mepd.pathminimizers.fsm_ts.FSMTS._ts_and_pseudo_irc)."""
+        from mepd.pathminimizers.fsm_ts import FSMTS, fsm_ts_defaults
+
+        params = SimpleNamespace(**{**fsm_ts_defaults(), **{k: v for k, v in vars(self.parameters).items()
+                                                            if k in fsm_ts_defaults() or k.startswith("hessian")}})
+        if getattr(self.initial_chain, "_split_ancestors", None):
+            chain._split_ancestors = list(self.initial_chain._split_ancestors)
+        check = FSMTS(initial_chain=chain, engine=self.engine, optimizer=self.optimizer, parameters=params,
+                      gi_inputs=self.gi_inputs)
+        check.chain_trajectory = [chain]
+        check.optimized = chain
+        res = check._ts_and_pseudo_irc(chain)
+        self.grad_calls_made += check.grad_calls_made
+        self.chain_trajectory = list(check.chain_trajectory) or [chain]
+        self.optimized = check.optimized or chain
+        self.ts_node, self.pseudo_irc = check.ts_node, check.pseudo_irc
+        self.segsm_record["step_check"] = {"verdict": (check.pseudo_irc or {}).get("verdict"),
+                                           "fallback": check.fallback_reason}
+        if walk is not None and walk.data["strings"]:
+            v = (check.pseudo_irc or {}).get("verdict")
+            walk.data["strings"][-1]["check"] = v or ("fallback: " + str(check.fallback_reason or "?"))
+        return res
 
     def _double_ended(self):
         from mepd.pathminimizers.gsm import GSM

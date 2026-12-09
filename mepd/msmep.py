@@ -1480,6 +1480,7 @@ class MSMEP:
                 engine=self.inputs.engine,
                 parameters=self.inputs.path_min_inputs,
                 gi_inputs=self.inputs.gi_inputs,
+                optimizer=self._build_neb_optimizer(),
             )
         elif path_method == "GSM":
             from mepd.pathminimizers.gsm import GSM
