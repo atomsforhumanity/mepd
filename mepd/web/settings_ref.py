@@ -158,7 +158,7 @@ def _form_rows(op) -> list[str]:
         if name in fixed or where == "Hidden":
             continue
         if extra.get("advanced") and where.lower() != "advanced":
-            where = f"{where}, advanced" if where else "Advanced"
+            where = f"More settings › {where}" if where else "More settings"   # the form's fold
         flag = extra.get("cli")
         help_ = _cell(finfo.description or "") + _requires(extra.get("requires"))
         if flag:

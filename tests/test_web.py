@@ -2067,3 +2067,27 @@ def test_network_expansion_of_several_molecules_grows_one_network_from_their_com
     # The Hessian methods still sample each structure alone.
     per = client.post("/api/jobs", json={**body, "op": "hessian-sample", "dry_run": True}).json()
     assert [j["targets"]["structures"] for j in per] == [[w["id"]], [f["id"]]]
+
+
+def test_channels_form_offers_mappa_only_where_it_imports(monkeypatch):
+    """The Atom mapper's MAPPA choice is greyed out, saying why, when the server cannot import mappa, and a job
+    asking for it is refused at submission; the Workbench card shows only what decides a run up front."""
+    from mepd.web import operations
+    from mepd.web.operations import OPERATIONS
+    from mepd.web.workspace import WorkspaceError
+
+    op = OPERATIONS["channels"]
+    monkeypatch.setattr(operations, "_module_problem", lambda module, how: f"needs the {module} package")
+    prop = op.describe()["schema"]["properties"]["atom_mapper"]
+    assert prop["default"] == "slap" and prop["unavailable_options"] == {"mappa": "needs the mappa package"}
+    with pytest.raises(WorkspaceError, match="mappa"):
+        op.parse_params({"atom_mapper": "mappa"})
+    assert op.parse_params({}).atom_mapper == "slap"
+    monkeypatch.setattr(operations, "_module_problem", lambda module, how: "")
+    assert "unavailable_options" not in op.describe()["schema"]["properties"]["atom_mapper"]
+    assert op.parse_params({"atom_mapper": "mappa"}).atom_mapper == "mappa"
+    props = op.describe()["schema"]["properties"]
+    up_front = {k for k, p in props.items() if p.get("group") != "Hidden" and not p.get("advanced")}
+    assert {"n_conformers", "pairs_per_mechanism", "atom_mapper", "explore_mechanisms"} <= up_front
+    assert not up_front & {"backend", "workers", "max_path_searches", "direct_only", "conformers_only",
+                           "conformer_selection", "reuse_conformers", "validate_minima_with_hessian"}

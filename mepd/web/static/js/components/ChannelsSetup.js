@@ -1063,6 +1063,12 @@ export function ChannelsSetup() {
   const pairCount = kept('R') * kept('P');
   const vv = { ...values, search: 'all', pair_from: 'both', atom_mapping: true };      // as the runs take them
   const fieldsOf = (keys) => keys.filter((k) => op?.schema?.properties?.[k] && requirementMet(vv, op.schema.properties[k].requires)).map(field);
+  // each step shows what decides a run; everything else waits in one "More settings" fold, which counts what was changed
+  const offDefault = (keys) => keys.filter((k) => { const p = op?.schema?.properties?.[k]; return p && k in values && JSON.stringify(values[k]) !== JSON.stringify(p.default ?? null); }).length;
+  const moreSettings = (keys, { extra = null, changedExtra = 0, open = false } = {}) => {
+    const n = offDefault(keys) + changedExtra;
+    return html`<details class="chg-more" open=${open}><summary>More settings${n ? html` <span class="badge">${n} changed</span>` : ''}</summary>${extra}${fieldsOf(keys)}</details>`;
+  };
   const metricProp = op?.schema?.properties?.atom_mapping_metric;
   const metricNow = values.atom_mapping_metric ?? metricProp?.default ?? 'snap-gi-xtb';
   const metricUsed = recB?.params?.atom_mapping_metric ?? metricNow;
@@ -1072,7 +1078,10 @@ export function ChannelsSetup() {
   const scoreOf = (s0, p0, m) => pairsA.find((x) => x[0] === s0 && x[1] === p0 && x[2] === m)?.[3];
   // a comparison made with other settings than the form now shows: compare again before going on
   const modeUsed = recB?.params?.pair_from && recB.params.pair_from !== 'both' ? 'built' : 'all';
-  const stale = !!cmp && (metricNow !== metricUsed || (values.explore_mechanisms ?? 0) !== (recB?.params?.explore_mechanisms ?? 0)
+  const mapperProp = op?.schema?.properties?.atom_mapper;
+  const mapperNow = values.atom_mapper ?? mapperProp?.default ?? 'slap';
+  const mapperUsed = recB?.params?.atom_mapper ?? mapperProp?.default ?? 'slap';
+  const stale = !!cmp && (metricNow !== metricUsed || mapperNow !== mapperUsed || (values.explore_mechanisms ?? 0) !== (recB?.params?.explore_mechanisms ?? 0)
     || pairMode !== modeUsed
     // built pairs come from the conformers kept when they were built: leaving out others means building again
     || (!!cmp.built && JSON.stringify(cmp.pool_keep || null) !== JSON.stringify(keepNow())));
@@ -1144,7 +1153,7 @@ export function ChannelsSetup() {
       ${(oneMol && !useFiles) || useFiles ? html`<label class="chg-cc"><input type="checkbox" checked=${ccOn}
         onChange=${(e) => { setCcOn(e.target.checked); setTouched(true); }} />Conformer changes${help('conformer-changes', 'Conformer changes')}</label>` : ''}
       ${!useFiles && oneMol && !ccOn && html`<p class="chg-warn">Both sides are the same molecule: turn on Conformer changes to search between its conformers.</p>`}
-      <details class="chg-more"><summary>More</summary>
+      <details class="chg-more"><summary>More settings</summary>
         <label class="field"><span class="field-label">Spin</span>
           ${!useFiles && html`<select value=${spinMode} onChange=${(e) => { setSpinMode(e.target.value); setTouched(true); if (e.target.value === 'other') setOtherMult(mult); }}>
             <option value="species">From the reactants: ${spinName(fromSpecies)}</option>
@@ -1166,9 +1175,9 @@ export function ChannelsSetup() {
     panel = html`
       <h2>Find each end's conformers${help('conformers', 'How conformers are found')}</h2>
       <section class="chg-sec"><h3>How they are found</h3>
-        ${fieldsOf(['backend', 'n_conformers', 'conformer_selection', values.backend === 'crest' ? 'crest_ewin' : 'rdkit_ewin'])}
+        ${fieldsOf(['n_conformers'])}
         <${ProfilePicker} value=${profile} onChange=${setProfile} />
-        <details class="chg-more"><summary>All conformer settings</summary>${fieldsOf(['n_embed', 'rmsd_cutoff', 'random_seed', 'crest_method', 'crest_timeout', 'workers'])}</details>
+        ${moreSettings(['backend', 'conformer_selection', values.backend === 'crest' ? 'crest_ewin' : 'rdkit_ewin', 'n_embed', 'rmsd_cutoff', 'random_seed', 'crest_method', 'crest_timeout', 'workers'])}
       </section>
       ${A?.stage === 'failed' && html`<p class="chg-warn">That search stopped before its conformers were ready.</p>`}
       ${A?.stage === 'missing' && html`<p class="chg-warn">That search is not in this session. Find conformers starts a new one.</p>`}
@@ -1197,20 +1206,19 @@ export function ChannelsSetup() {
       ${jobB && B?.stage === 'failed' && !runningB && html`<p class="chg-warn">The comparison stopped. Leave out more conformers, or compare again.</p>`}
       ${cmp && !runningB && html`<p class="chg-note">${cmp.built ? `${cmp.pairs.length} built pair${cmp.pairs.length === 1 ? '' : 's'}.` : cmp.pairs.length ? `${cmp.start.length} × ${cmp.end.length} pairs compared.` : ''}${notCompared ? ` ${notCompared} conformer${notCompared > 1 ? 's' : ''} put back since ${notCompared > 1 ? 'were' : 'was'} not compared.` : ''}</p>`}
       <section class="chg-sec"><h3>How pairs are compared${help('mechanisms', 'How pairs are compared')}</h3>
-        <p class="chg-note">Pairs are grouped by the bonds that break and form, then ranked by:</p>
-        <fieldset class="chg-metrics"><legend class="sr-only">How pairs are ranked</legend>${Object.keys(SCORING).filter((m) => !metricProp?.enum || metricProp.enum.includes(m)).map((m) => html`
-          <label class=${`stage-card ${metricNow === m ? 'on' : ''}`}><input type="radio" class="sr-only" name="chg-metric" checked=${metricNow === m}
-            onChange=${() => setValues({ ...values, atom_mapping_metric: m })} /><b>${metricLabel(m)}</b><span>${SCORING[m].what}</span></label>`)}</fieldset>
-        ${fieldsOf(['explore_mechanisms'])}
-        <details class="chg-more"><summary>All comparison settings</summary>${fieldsOf(['atom_mapping_rmsd_window', 'relax_mechanisms', 'relax_margin', 'workers'])}</details>
-        <details class="chg-more" open=${pairMode === 'built'}><summary>Advanced: pair each conformer with its partner built</summary>
-          <label class="nrs-toggle" title="The product built in each reactant conformer's frame, and the reactants in each product conformer's (each atom where it is, the new bonds pulled to length, minimized; bonds that break kept apart while it first relaxes). Instead of every reactant with every product.">
-            <input type="checkbox" class="switch" checked=${pairMode === 'built'} onChange=${(e) => setPairMode(e.target.checked ? 'built' : 'all')} />
-            <span>Build partners<span class="small muted"> · ${kept('R') + kept('P')} conformers</span></span></label>
-          <p class="chg-note">For ends sampled far from reacting. Results vary from run to run.</p>
-        </details>
+        ${fieldsOf(['atom_mapper', 'explore_mechanisms'])}
+        ${moreSettings(['atom_mapping_rmsd_window', 'relax_mechanisms', 'relax_margin', 'workers'], {
+          open: pairMode === 'built',
+          changedExtra: (metricNow !== (metricProp?.default ?? 'snap-gi-xtb') ? 1 : 0) + (pairMode === 'built' ? 1 : 0),
+          extra: html`
+            <fieldset class="chg-metrics"><legend class="field-label">Rank pairs by</legend>${Object.keys(SCORING).filter((m) => !metricProp?.enum || metricProp.enum.includes(m)).map((m) => html`
+              <label class=${`stage-card ${metricNow === m ? 'on' : ''}`} title=${SCORING[m].what}><input type="radio" class="sr-only" name="chg-metric" checked=${metricNow === m}
+                onChange=${() => setValues({ ...values, atom_mapping_metric: m })} /><b>${metricLabel(m)}</b><span>${SCORING[m].what}</span></label>`)}</fieldset>
+            <label class="nrs-toggle" title="The product built in each reactant conformer's frame, and the reactants in each product conformer's (each atom where it is, the new bonds pulled to length, minimized; bonds that break kept apart while it first relaxes). Instead of every reactant with every product. For ends sampled far from reacting; results vary from run to run.">
+              <input type="checkbox" class="switch" checked=${pairMode === 'built'} onChange=${(e) => setPairMode(e.target.checked ? 'built' : 'all')} />
+              <span>Build each conformer's partner<span class="small muted"> · ${kept('R') + kept('P')} conformers</span></span></label>` })}
       </section>
-      ${stale && !runningB && html`<p class="chg-warn">Compared with other settings (${metricLabel(metricUsed)}): compare again.</p>`}
+      ${stale && !runningB && html`<p class="chg-warn">Compared with other settings (${mapperProp?.labels?.[mapperUsed] || mapperUsed}, ${metricLabel(metricUsed)}): compare again.</p>`}
       <details class="chg-more"><summary>Search again with other conformer settings…</summary>
         <button class="btn small" disabled=${runningB} onClick=${() => { set({ view: { ...state.view, job: null, cmp: null } }); setPaths([]); }}>Back to finding conformers</button>
         <p class="chg-note">Clears these conformers, the comparison and the paths.</p></details>
@@ -1342,14 +1350,13 @@ export function ChannelsSetup() {
       ${pairBox}
       ${note && html`<p class="chg-note">${note}</p>`}
       <section class="chg-sec"><h3>Path searches</h3>
-        <div class="chg-row">
-          <label class="field"><span class="field-label">Proposed per mechanism</span><input type="number" min="1" step="1" value=${K}
-            onInput=${(e) => { const k = Math.max(1, parseInt(e.target.value, 10) || 1); setK(k); setPaths(suggest(paths, k, cap)); }} /></label>
-          <label class="field"><span class="field-label">At most in all (0 = no cap)</span><input type="number" min="0" step="1" value=${cap}
-            onInput=${(e) => { const c = Math.max(0, parseInt(e.target.value, 10) || 0); setCap(c); setPaths(suggest(paths, K, c)); }} /></label></div>
-        ${fieldsOf(['max_path_searches', 'search_budget_min'])}
+        <label class="field" title="The closest-fitting pairs proposed for each mechanism; swap or add any above"><span class="field-label">Searches per mechanism</span><input type="number" min="1" step="1" value=${K}
+          onInput=${(e) => { const k = Math.max(1, parseInt(e.target.value, 10) || 1); setK(k); setPaths(suggest(paths, k, cap)); }} /></label>
         <p class="chg-note">Level of theory: <b>${levels?.[profileUsed ?? '']?.label ?? 'default'}</b>${pathSummaries?.[profileUsed ?? '']?.text ? html` · path search <b>${pathSummaries[profileUsed ?? ''].text}</b>` : ''}</p>
-        <details class="chg-more"><summary>All path-search settings</summary>${fieldsOf(['direct_only', 'validate_minima_with_hessian', 'hessian_minimum_frequency_cutoff', 'hessian_minima_rescue_displacement', 'workers'])}</details>
+        ${moreSettings(['max_path_searches', 'search_budget_min', 'direct_only', 'validate_minima_with_hessian', 'hessian_minimum_frequency_cutoff', 'hessian_minima_rescue_displacement', 'workers'], {
+          changedExtra: cap ? 1 : 0,
+          extra: html`<label class="field"><span class="field-label">Proposed in all, at most (0 = no cap)</span><input type="number" min="0" step="1" value=${cap}
+            onInput=${(e) => { const c = Math.max(0, parseInt(e.target.value, 10) || 0); setCap(c); setPaths(suggest(paths, K, c)); }} /></label>` })}
       </section>
       ${paths.length > 30 && html`<p class="chg-warn">${paths.length} paths: this will take a while.</p>`}
       <div class="chg-go"><button class="btn primary" disabled=${!paths.length || busy === 'run' || runningB} onClick=${run}>${busy === 'run' ? 'Starting…' : `Run ${paths.length} path${paths.length === 1 ? '' : 's'} ›`}</button></div>`;

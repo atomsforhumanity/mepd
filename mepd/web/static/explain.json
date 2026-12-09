@@ -1764,7 +1764,7 @@
   "swap": [
    {
     "option": "Displacement scan per round",
-    "where": "Advanced › Full displacement scan + Scan values"
+    "where": "More settings › Full displacement scan + Scan values"
    },
    {
     "option": "Energy-calibrated displacements",

@@ -64,6 +64,8 @@ def P(default, title: str, help: str = "", *, cli: Optional[str] = None, kind: s
         extra["qmmm_only"] = kw.pop("qmmm_only")
     if "stage" in kw:   # the form groups an operation's fields by the stage of the job they set (network expansion)
         extra["stage"] = kw.pop("stage")
+    if "option_modules" in kw:   # {value: (python module, how to get it)}: a choice offered only if that imports
+        extra["option_modules"] = kw.pop("option_modules")
     if "cards" in kw:
         # {value: {title, blurb, needs: "field=a|b;other=c" (else greyed out, with `needs_text`),
         # qmmm_only, programs}}: the form shows the choice as cards, one per value
@@ -222,7 +224,7 @@ class ChannelsParams(Params):
         cli="--minmax-completion", group="Pairs", advanced=True, requires="search=minmax")
     backend: Literal["rdkit", "crest"] = P("rdkit", "Conformer backend",
                                            "Where the reactant/product conformer pools come from.",
-                                           cli="--backend")
+                                           cli="--backend", group="Conformers", advanced=True)
     pairs_per_mechanism: int = P(3, "Searches per mechanism",
                                  "Best-scoring conformer pairs kept per bond-change mechanism (0 = all).",
                                  cli="--pairs-per-mechanism", ge=0, requires="search=all")
@@ -230,7 +232,7 @@ class ChannelsParams(Params):
         0, "Path searches at most", "No new pair starts and nothing splits further after this many path searches "
         "(each pair's first search and every piece a split adds); TS, IRC and channels then run on what was found. "
         "Searches already queued still run, so the count can end a little above. MINMAX: per search, the first "
-        "and each round. 0 = no cap.", cli="--max-path-searches", group="Path searches", ge=0)
+        "and each round. 0 = no cap.", cli="--max-path-searches", group="Path searches", advanced=True, ge=0)
     search_budget_min: Optional[float] = P(
         None, "Time for path searches (min)", "No new path search starts after this many minutes from the start; "
         "TS, IRC and channels then run on what was found, so a slow reaction still gives its channels. MINMAX: "
@@ -260,13 +262,13 @@ class ChannelsParams(Params):
                                       "pairs together.", cli="--built-cap-per-mechanism", kind="switch",
                                       advanced=True, requires="search=all")
     workers: int = P(4, "Workers", "Processes for atom mapping, path searches and TS/IRC.",
-                     cli="--workers", ge=1)
+                     cli="--workers", group="Run", advanced=True, ge=1)
     conformers_only: bool = P(False, "Conformers only", "Stop after conformer pools and pair selection.",
-                              cli="--conformers-only", kind="switch")
+                              cli="--conformers-only", kind="switch", group="Run", advanced=True)
     direct_only: bool = P(False, "Only legs touching start or end", "When a path search splits, run only the "
                           "pieces with at least one end at the start or end species (any conformer or stereoisomer): "
                           "A→B splitting into A→C, C→D, D→A′, A′→B runs A→C, D→A′ and A′→B, not C→D.",
-                          cli="--direct-only", kind="switch")
+                          cli="--direct-only", kind="switch", group="Path searches", advanced=True)
     minimize_ends: bool = P(True, "Minimize endpoints", cli="--minimize-ends", kind="toggle",
                             group="Endpoints", advanced=True)
     endpoints: EndpointMode = P("auto", "Endpoint source", _ENDPOINTS_HELP, kind="custom",
@@ -278,7 +280,7 @@ class ChannelsParams(Params):
     conformer_selection: Literal["diverse", "lowest"] = P(
         "diverse", "Which ones are kept", "When an end has more distinct conformers than it keeps: the most different "
         "ones (farthest-point by snap-RMSD, the input first), or the lowest in energy.", cli="--conformer-selection",
-        group="Conformers", labels={"diverse": "Most different", "lowest": "Lowest energy"})
+        group="Conformers", advanced=True, labels={"diverse": "Most different", "lowest": "Lowest energy"})
     n_embed: int = P(0, "RDKit embeddings", "0 = automatic by size.", cli="--n-embed",
                      group="Conformers", advanced=True, ge=0, requires="backend=rdkit")
     rdkit_ewin: Optional[float] = P(None, "RDKit energy window (kcal/mol)", cli="--rdkit-ewin",
@@ -296,7 +298,8 @@ class ChannelsParams(Params):
     reuse_conformers: bool = P(True, "Reuse conformer pools",
                                "Take an endpoint's conformers from an earlier Reaction channels run on the same "
                                "molecule with the same sampler settings and level of theory, instead of "
-                               "sampling and minimizing them again.", kind="custom", group="Conformers", requires="search=all")
+                               "sampling and minimizing them again.", kind="custom", group="Conformers", advanced=True,
+                               requires="search=all")
     pair_from: Literal["both", "start", "end", "start+end"] = P(
         "both", "Pairs from", "Every reactant conformer with every product conformer, or sample one side only "
         "and build each conformer's partner in its frame (each atom where it is, the new bonds pulled to "
@@ -328,7 +331,8 @@ class ChannelsParams(Params):
         "slap", "Atom mapper", "Which mapper proposes the mechanisms: SLAPMapper's fewest-edit mappings, or MAPPA's "
         "(its mappings up to 2 bond changes above its fewest). MAPPA needs the optional mappa package on the server.",
         cli="--atom-mapping-mapper", group="Pairs", requires="atom_mapping;search=all",
-        labels={"slap": "SLAPMapper", "mappa": "MAPPA"})
+        labels={"slap": "SLAPMapper", "mappa": "MAPPA"},
+        option_modules={"mappa": ("mappa", "MAPPA-AAM: pip install it, or put its src on PYTHONPATH")})
     atom_mapping_metric: AtomMappingMetric = P(
         "snap-gi-xtb", "Mapping metric", _MAPPING_METRIC_HELP,
         cli="--atom-mapping-metric", group="Pairs", advanced=True,
@@ -361,7 +365,7 @@ class ChannelsParams(Params):
     validate_minima_with_hessian: bool = P(
         True, "Validate minima with Hessian", "Every intermediate minimum a recursive split proposes must "
         "have no imaginary frequency beyond the cutoff; a failing one is pushed along its unstable mode and re-optimized.",
-        cli="--validate-minima-with-hessian", kind="toggle")
+        cli="--validate-minima-with-hessian", kind="toggle", group="Hessian validation", advanced=True)
     hessian_minimum_frequency_cutoff: float = P(
         -20.0, "Lowest allowed frequency (cm⁻¹)", cli="--hessian-minimum-frequency-cutoff",
         group="Hessian validation", advanced=True, requires="validate_minima_with_hessian")
@@ -935,11 +939,20 @@ class Operation:
     def parse_params(self, raw: Optional[dict]) -> Params:
         if self.params_model is None:
             return Params()
-        return self.params_model.model_validate(raw or {})
+        parsed = self.params_model.model_validate(raw or {})
+        # a choice whose package this server lacks is refused here, not when the job runs
+        for name, field in self.params_model.model_fields.items():
+            extra = field.json_schema_extra if isinstance(field.json_schema_extra, dict) else {}
+            value = getattr(parsed, name, None)
+            need = (extra.get("option_modules") or {}).get(value) if isinstance(value, str) else None
+            if need and (why := _module_problem(*need)):
+                raise WorkspaceError(f"{field.title or name}: {getattr(parsed, name)} {why}")
+        return parsed
 
 
 def _with_card_availability(schema: dict) -> dict:
-    """A card that needs programs missing on this server is shown greyed out, saying how to install them."""
+    """A card that needs programs missing on this server is shown greyed out, saying how to install them; so is
+    a choice whose Python package (`option_modules`) this server cannot import (`unavailable_options`)."""
     import shutil
 
     for prop in (schema.get("properties") or {}).values():
@@ -947,7 +960,21 @@ def _with_card_availability(schema: dict) -> dict:
             missing = [x for x in card.get("programs") or () if shutil.which(x) is None]
             if missing:
                 card["unavailable"] = f"needs {' and '.join(missing)} on the server's PATH ({card.get('install', '')})"
+        off = {v: why for v, (mod, how) in (prop.get("option_modules") or {}).items() if (why := _module_problem(mod, how))}
+        if off:
+            prop["unavailable_options"] = off
     return schema
+
+
+def _module_problem(module: str, how: str) -> str:
+    """Why `module` cannot be used on this server ("" if it imports)."""
+    import importlib.util
+
+    try:
+        found = importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        found = False
+    return "" if found else f"needs the {module} package on the server ({how})"
 
 
 def _method_view(m: dict) -> dict:
