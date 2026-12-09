@@ -24,7 +24,7 @@ mepd --help
 ```
 
 - This default install runs everything below, `mepd web` included, at g-xTB or GFN2-xTB. No QM program needs installing: on Linux x86_64 g-xTB runs in process through axtb (a Rust reimplementation of g-xTB 2.0.1); elsewhere mepd downloads the official g-xTB program on first use.
-- Add-ons: `mepd[ml]` (machine-learned potentials and ReactionT5, PyTorch, about 3 GB), `mepd[qmmm]` (OpenMM, Vina, PDBFixer), `mepd[viz]` (notebooks), `mepd[all]`. A command that needs a missing add-on ends with one line naming it and its install command (exit code 2).
+- Add-ons: `mepd[ml]` (machine-learned potentials and ReactionT5, PyTorch, about 3 GB), `mepd[qmmm]` (OpenMM, Vina, PDBFixer), `mepd[viz]` (notebooks), `mepd[all]`. A command that needs a missing add-on stops before any calculation with exit code 2 and the add-on's install command.
 - Python 3.10 to 3.14. Tested on Linux.
 - pip takes the newest releases of mepd's dependencies, not the tested versions in `uv.lock`, and results can differ (a Claisen channel search: 2 channels and one failed search against 4 and none, 2026-12-09). For the tested versions, install from a clone with `uv sync` (below).
 - Optional programs, used when they are on PATH: `xtb` (GFN2-xTB solvation, nanoreactor MD), `crest` (`--backend crest`), molecularGSM's `gsm` (the default FSM-TS fallback; without it the fallback is NEB), ORCA, Psi4, TeraChem.

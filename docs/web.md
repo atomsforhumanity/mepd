@@ -7,8 +7,8 @@ A browser interface over the mepd CLI. It is meant for three kinds of use:
 - **Hand-built reaction networks.** Draw the network, then run any calculation on some or all of its edges.
 
 The web app is part of the default install, and the page itself ships inside the package. A job
-that needs a missing add-on (ML potentials: `mepd[ml]`; QM/MM with OpenMM: `mepd[qmmm]`) stops with
-one line naming it and its install command. g-xTB, the default level of a new workspace, runs in process on Linux x86_64
+that needs a missing add-on (ML potentials: `mepd[ml]`; QM/MM with OpenMM: `mepd[qmmm]`) stops before
+any calculation with the add-on's install command in its log. g-xTB, the default level of a new workspace, runs in process on Linux x86_64
 (axtb); elsewhere mepd downloads the official g-xTB program (about 40 MB) the first time it is needed.
 
 ```bash

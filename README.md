@@ -36,7 +36,7 @@ Add-ons, when you need them:
 pip install "mepd[ml] @ git+https://github.com/atomsforhumanity/mepd.git"
 ```
 
-A command that needs an add-on you don't have says which one, in one line.
+A command that needs an add-on you don't have stops before any calculation and gives its install command.
 
 pip takes the newest releases of mepd's dependencies, not the versions mepd is tested with
 (`uv.lock`), and that can change results: on 2026-12-09 a Claisen channel search found 2 channels
