@@ -42,12 +42,33 @@ _NO_STRING = (("Max'd out nodes", "ran out of nodes while growing"),
 GROWTH_FRAMES = 60
 
 
+def arc_lengths(frames: list) -> list:
+    """Cumulative path length (Angstrom) at each node of a string: the summed Cartesian distances between
+    consecutive nodes, each pair superposed first (Kabsch) so that a rigid turn adds nothing. `frames`: flat xyz
+    per node in Angstrom. Display only (mepd web's SE-GSM view draws the energy against it)."""
+    import numpy as np
+
+    out, s, prev = [], 0.0, None
+    for f in frames:
+        x = np.asarray(f, float).reshape(-1, 3)
+        if prev is not None and len(prev) == len(x):
+            p, q = prev - prev.mean(0), x - x.mean(0)
+            u, _, vt = np.linalg.svd(p.T @ q)
+            d = np.sign(np.linalg.det(vt.T @ u.T))
+            r = vt.T @ np.diag([1.0, 1.0, d]) @ u.T
+            s += float(np.linalg.norm(p @ r.T - q))
+        out.append(round(s, 3))
+        prev = x
+    return out
+
+
 def _growth(log: Path) -> list:
     """Snapshots of the string as it grew: after each gradient request, every node's latest energy (Hartree), node
-    order; thinned to GROWTH_FRAMES (the last kept)."""
+    order, and the path length at each of those nodes (`arc`, Angstrom, from their latest requested geometries);
+    thinned to GROWTH_FRAMES (the last kept)."""
     import json
 
-    snaps, latest = [], {}
+    reqs = []
     try:
         lines = log.read_text().splitlines()
     except OSError:
@@ -55,14 +76,29 @@ def _growth(log: Path) -> list:
     for line in lines:
         try:
             r = json.loads(line)
-            latest[int(r["node"])] = float(r["E"])
+            reqs.append((int(r["node"]), float(r["E"]), r.get("xyz")))
         except (ValueError, KeyError, TypeError):
             continue
+    keep = range(len(reqs))
+    if len(reqs) > GROWTH_FRAMES:
+        step = len(reqs) / GROWTH_FRAMES
+        keep = [int(i * step) for i in range(GROWTH_FRAMES - 1)] + [len(reqs) - 1]
+    keep = set(keep)
+    snaps, latest, xyz = [], {}, {}
+    for n, (node, e, coords) in enumerate(reqs):
+        latest[node] = e
+        if coords:
+            xyz[node] = [c for row in coords for c in row]
+        if n not in keep:
+            continue
         keys = sorted(latest)
-        snaps.append({"energies": [latest[k] for k in keys], "tip": keys.index(int(r["node"]))})
-    if len(snaps) > GROWTH_FRAMES:
-        step = len(snaps) / GROWTH_FRAMES
-        snaps = [snaps[int(i * step)] for i in range(GROWTH_FRAMES - 1)] + [snaps[-1]]
+        snap = {"energies": [latest[k] for k in keys], "tip": keys.index(node)}
+        if all(k in xyz for k in keys):
+            try:
+                snap["arc"] = arc_lengths([xyz[k] for k in keys])
+            except Exception:  # noqa: BLE001   (display only)
+                pass
+        snaps.append(snap)
     return snaps
 
 

@@ -97,8 +97,9 @@ def first_interior_minimum(energies: list, drop_kcal: float) -> Optional[int]:
 class LiveWalk:
     """One run's walk for a live viewer (kind "segsm", mepd web's SegsmLive): every string so far with its
     driving coordinates, its energies on the run's scale (kcal/mol above `e_ref`), the driven bonds' lengths at
-    each node, and where it split; the newest string grows while molecularGSM runs. Display only; no-op without a
-    live viewer (MEPD_DRIVE_CHAIN_DIR)."""
+    each node, and where it split; the newest string grows while molecularGSM runs. The viewer's x axis is the path
+    length: `arc` (Angstrom at each node, also per growth snapshot) and `split.relax` (how far the split point moved
+    when it was minimized). Display only; no-op without a live viewer (MEPD_DRIVE_CHAIN_DIR)."""
 
     KEEP_FRAMES = 4      # strings whose geometries are kept (older ones keep energies and distances only)
 
@@ -126,7 +127,19 @@ class LiveWalk:
         strings = self.data["strings"]
         for st in strings[:-self.KEEP_FRAMES]:
             st["frames"] = None
+            for g in st.get("growth") or []:
+                g.pop("arc", None)
         write_live_state(self.stream, "segsm", self.data)
+
+    @staticmethod
+    def _arc(frames_ang: list) -> list:
+        """Path length (Angstrom) at each node: the viewer's x axis (plain Cartesian, consecutive nodes superposed)."""
+        from mepd.pathminimizers.segsm import arc_lengths
+
+        try:
+            return [round(x, 3) for x in arc_lengths(frames_ang)]
+        except Exception:  # noqa: BLE001   (display only)
+            return None
 
     @staticmethod
     def _dists(drive: dict, frames_ang: list) -> dict:
@@ -142,10 +155,17 @@ class LiveWalk:
         b = 0.529177210903
         flat = [round(float(c) * b, 4) for r in node.structure.geometry for c in r]
         e0 = self._kcal(getattr(node, "_cached_energy", None))
+        prev = self.data["strings"][-1] if self.data["strings"] else None
+        if prev and prev.get("split") and prev.get("frames"):
+            # how far the split point moved when it was minimized (string node -> the next string's start)
+            k = min(int(prev["split"].get("image") or 0), len(prev["frames"]) - 1)
+            arc = self._arc([prev["frames"][k], flat])
+            if arc:
+                prev["split"]["relax"] = arc[-1]
         self.data["status"] = "growing"
         self.data["strings"].append({"index": index, "came": came, "drive": {k: [list(p) for p in v] for k, v in drive.items()},
-                                     "e0": e0, "energies": [e0], "frames": [flat], "dist": self._dists(drive, [flat]),
-                                     "split": None, "outcome": None, "gsm": None})
+                                     "e0": e0, "energies": [e0], "frames": [flat], "arc": [0.0],
+                                     "dist": self._dists(drive, [flat]), "split": None, "outcome": None, "gsm": None})
         self._write(force=True)
 
     def grow(self, blocks) -> None:
@@ -154,6 +174,7 @@ class LiveWalk:
         frames = [[round(float(c), 4) for xyz in coords for c in xyz] for _, coords in blocks]
         st["energies"] = [round(e0 + float(v), 3) for v, _ in blocks]
         st["frames"] = frames
+        st["arc"] = self._arc(frames)
         st["dist"] = self._dists(st["drive"], frames)
         self._write()
 
@@ -161,10 +182,11 @@ class LiveWalk:
         b = 0.529177210903
         st = self.data["strings"][-1]
         frames = [[round(float(c) * b, 4) for r in n.structure.geometry for c in r] for n in nodes]
-        st.update(energies=[self._kcal(e) for e in energies_hartree], frames=frames, dist=self._dists(st["drive"], frames),
-                  gsm=gsm_stop)
+        st.update(energies=[self._kcal(e) for e in energies_hartree], frames=frames, arc=self._arc(frames),
+                  dist=self._dists(st["drive"], frames), gsm=gsm_stop)
         if growth:
-            st["growth"] = [{"e": [self._kcal(x) for x in g["energies"]], "tip": g["tip"]} for g in growth]
+            st["growth"] = [{"e": [self._kcal(x) for x in g["energies"]], "tip": g["tip"],
+                             **({"arc": [round(x, 2) for x in g["arc"]]} if g.get("arc") else {})} for g in growth]
         self.data["status"] = "splitting"
         self._write(force=True)
 
