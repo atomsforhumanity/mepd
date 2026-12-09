@@ -454,7 +454,7 @@ PROPOSERS: dict[str, Proposer] = {p.name: p for p in [
              references=("search", "templates")),
     Proposer("reactiont5", "ReactionT5",
              "A local T5 language model trained to write the reactants of a product (beam search). Seconds.",
-             _reactiont5, packages=("transformers", "torch"), install="pip install 'mepd[retro-ml]'",
+             _reactiont5, packages=("transformers", "torch"), install="pip install 'mepd[ml]'",
              options={"model": "sagawa/ReactionT5v2-retrosynthesis", "beams": 10, "roundtrip": True,
                       "device": "auto"},
              references=("search", "reactiont5")),
@@ -477,5 +477,8 @@ def make(name: str, **options) -> Callable[[str, int], list[Step]]:
         raise ValueError(f"unknown retrosynthesis method {name!r}; choose from {', '.join(PROPOSERS)}") from None
     problem = p.problem()
     if problem:
+        missing = [m for m in p.packages if importlib.util.find_spec(m) is None]
+        if missing:     # an add-on: the CLI says which one in one line (mepd.addons)
+            raise ModuleNotFoundError(problem, name=missing[0])
         raise RuntimeError(problem)
     return p.factory(**options)

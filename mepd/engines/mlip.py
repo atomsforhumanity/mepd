@@ -144,23 +144,24 @@ FAMILIES: dict[str, tuple[Callable, Callable]] = {
 }
 
 _AIMNET_ELEMENTS = "H B C N O F Si P S Cl As Se Br I"
+_ML_INSTALL = 'pip install "mepd[ml]"'
 _ORB_INSTALL = "pip install orb-models  (in an environment without fairchem-core; see docs/mlip.md)"
 MODELS: dict[str, MLIPSpec] = {
     "aimnet2-rxn": MLIPSpec("aimnet2", "AIMNet2 trained for reactions (wB97M-D3 level)",
-                            'pip install "aimnet[ase]"', elements="H C N O",
+                            _ML_INSTALL, elements="H C N O",
                             charge_and_spin="closed-shell, any charge"),
     "aimnet2": MLIPSpec("aimnet2", "AIMNet2, general organic/main-group molecules (wB97M-D3)",
-                        'pip install "aimnet[ase]"', elements=_AIMNET_ELEMENTS,
+                        _ML_INSTALL, elements=_AIMNET_ELEMENTS,
                         charge_and_spin="closed-shell, any charge"),
     "aimnet2-nse": MLIPSpec("aimnet2", "AIMNet2 with explicit spin: radicals and open-shell species",
-                            'pip install "aimnet[ase]"', elements=_AIMNET_ELEMENTS),
-    "aimnet2-2025": MLIPSpec("aimnet2", "AIMNet2 2025 release (B97-3c)", 'pip install "aimnet[ase]"',
+                            _ML_INSTALL, elements=_AIMNET_ELEMENTS),
+    "aimnet2-2025": MLIPSpec("aimnet2", "AIMNet2 2025 release (B97-3c)", _ML_INSTALL,
                              elements=_AIMNET_ELEMENTS, charge_and_spin="closed-shell, any charge"),
     "orb-v3-conservative-omol": MLIPSpec("orb", "Orb v3 trained on OMol25 (the UMA training data), conservative forces",
                                          _ORB_INSTALL, elements="most of the periodic table"),
     "orb-v3-direct-omol": MLIPSpec("orb", "Orb v3 on OMol25, direct (non-conservative) forces -- faster, less smooth",
                                    _ORB_INSTALL, elements="most of the periodic table"),
-    "ani-2x": MLIPSpec("ani", "ANI-2x (wB97X/6-31G*)", "pip install torchani",
+    "ani-2x": MLIPSpec("ani", "ANI-2x (wB97X/6-31G*)", _ML_INSTALL,
                        elements="H C N O F S Cl", charge_and_spin="neutral closed-shell only"),
     "mace-off": MLIPSpec("mace", "MACE-OFF23 organic force field (size: small/medium/large via options)",
                          "pip install mace-torch  (in an environment without fairchem-core; see docs/mlip.md)",
@@ -171,7 +172,7 @@ for _name, _repo in (("uma-s-1p2p1", "facebook/UMA"), ("uma-s-1p2", "facebook/UM
                      ("esen-sm-conserving-all-omol", "facebook/OMol25"),
                      ("esen-md-direct-all-omol", "facebook/OMol25")):
     MODELS[_name] = MLIPSpec("fairchem", f"FAIR-Chem {_name} (OMol25 head for molecules); batched on the GPU",
-                             "pip install fairchem-core", gated=True,
+                             _ML_INSTALL, gated=True,
                              elements="most of the periodic table", options={"repo": _repo})
 
 

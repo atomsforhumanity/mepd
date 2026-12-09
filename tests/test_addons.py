@@ -72,3 +72,23 @@ def test_protein_workflow_check_names_the_qmmm_addon(monkeypatch):
     with pytest.raises(ImportError) as err:
         qmmm_protein._need("pdbfixer")
     assert "mepd[qmmm]" in missing_addon(err.value)
+
+
+def test_reactiont5_without_its_packages_names_the_ml_addon(monkeypatch):
+    import importlib.util
+
+    from mepd.retro import proposers
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a, **k: None if name in ("transformers", "torch") else real(name, *a, **k))
+    with pytest.raises(ModuleNotFoundError) as err:
+        proposers.make("reactiont5")
+    assert "mepd[ml]" in missing_addon(err.value)
+
+
+def test_ml_model_hints_name_the_ml_addon():
+    from mepd.engines.mlip import MODELS
+
+    for name, spec in MODELS.items():
+        if spec.family in ("aimnet2", "ani", "fairchem"):
+            assert 'mepd[ml]' in spec.install, name

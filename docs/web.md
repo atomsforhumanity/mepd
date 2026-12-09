@@ -6,14 +6,13 @@ A browser interface over the mepd CLI. It is meant for three kinds of use:
 - **Exploration** around a structure.
 - **Hand-built reaction networks.** Draw the network, then run any calculation on some or all of its edges.
 
-The web UI is an optional part of the package. Its `web` extra installs everything its features
-use (ASE/Sella, tblite, SLAPMapper, the MLIPs, retrosynthesis), and the page itself ships inside
-the package. g-xTB, the default level of a new workspace, is not a Python package: if it is not
-installed, mepd downloads the official release (about 40 MB) the first time it is needed.
+The web app is part of the default install, and the page itself ships inside the package. A job
+that needs a missing add-on (ML potentials: `mepd[ml]`; QM/MM with OpenMM: `mepd[qmmm]`) stops with
+one line naming it and its install command. g-xTB, the default level of a new workspace, runs in process on Linux x86_64
+(axtb); elsewhere mepd downloads the official g-xTB program (about 40 MB) the first time it is needed.
 
 ```bash
-git clone https://github.com/atomsforhumanity/mepd.git && cd mepd
-uv sync                      # installs everything, web app included (see the README)
+pip install "mepd @ git+https://github.com/atomsforhumanity/mepd.git"   # the web app is in the default install
 mepd web my_workspace        # opens http://127.0.0.1:8765
 mepd web my_workspace --max-jobs 4 --port 9000 --no-open
 ```

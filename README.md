@@ -11,9 +11,39 @@ This repository contains:
 
 ## Installation
 
-mepd is not on PyPI. Install it from a clone with [uv](https://docs.astral.sh/uv/), which uses the
-lockfile: a plain `uv sync` installs everything (the web app and every optional feature), and
-`uv run` keeps it that way:
+```bash
+pip install "mepd @ git+https://github.com/atomsforhumanity/mepd.git"
+mepd --help
+```
+
+This is the default install, about 350 MB. It runs path searches, TS optimization and IRC, reaction
+channels, networks, the nanoreactor, `mepd web` and template retrosynthesis, at g-xTB or GFN2-xTB.
+No QM program needs installing: on Linux x86_64 g-xTB runs in process (axtb); elsewhere mepd
+downloads the official g-xTB program the first time it is needed. Python 3.10 to 3.14; 3.12 has a
+prebuilt wheel for every dependency on Linux.
+
+Add-ons, when you need them:
+
+| Add-on | Adds | Size |
+|---|---|---|
+| `ml` | Machine-learned potentials (UMA, AIMNet2, ANI) and ReactionT5 retrosynthesis | about 3 GB (PyTorch) |
+| `qmmm` | QM/MM with OpenMM, protein docking (Vina) and preparation (PDBFixer) | 25 MB; Vina builds from source on macOS, see below |
+| `viz` | Plots and 3D views in notebooks | 30 MB |
+| `all` | Everything | |
+
+```bash
+pip install "mepd[ml] @ git+https://github.com/atomsforhumanity/mepd.git"
+```
+
+A command that needs an add-on you don't have says which one, in one line.
+
+pip takes the newest releases of mepd's dependencies, not the versions mepd is tested with
+(`uv.lock`), and that can change results: on 2026-12-09 a Claisen channel search found 2 channels
+and one failed search with them, against 4 and none at the tested versions. For the tested versions,
+install from a clone with uv (below).
+
+To work on mepd, clone it and use [uv](https://docs.astral.sh/uv/). A plain `uv sync` installs
+everything from the lockfile, every add-on included, and `uv run` keeps it that way:
 
 ```bash
 git clone https://github.com/atomsforhumanity/mepd.git
@@ -22,15 +52,12 @@ uv sync
 uv run pytest
 ```
 
-A `pip install` from git does not pin the qc* and axtb versions and can install releases newer than
-the code supports, so use `uv sync`.
-
-Orb and MACE models are the exception: they can't share an environment with FAIR-Chem, so each
-goes in an environment of its own (see `docs/mlip.md`).
+Orb and MACE models can't share an environment with FAIR-Chem, so each goes in an environment of
+its own (see `docs/mlip.md`).
 
 ### macOS on Apple Silicon: building `vina`
 
-The web app's docking uses AutoDock Vina, which has no arm64 macOS wheel on PyPI, so it is built
+The `qmmm` add-on's docking uses AutoDock Vina, which has no arm64 macOS wheel on PyPI, so it is built
 from source and needs Boost and SWIG. Its build only looks for Boost in a conda env or
 `/usr/local`, and it compiles as C++11 while Homebrew's Boost needs C++14. To build it against
 Homebrew's Boost:

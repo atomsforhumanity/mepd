@@ -18,20 +18,17 @@ Units: files are Angstrom. Inside the Python API, coordinates are Bohr and energ
 
 ## Install
 
-mepd is not on PyPI. Install it from the repository with [uv](https://docs.astral.sh/uv/), which uses the repository's lockfile:
-
 ```bash
-git clone https://github.com/atomsforhumanity/mepd.git
-cd mepd
-uv sync                    # everything, including the web app, g-xTB (axtb) and the ML potentials
-source .venv/bin/activate  # or prefix each command with `uv run`
+pip install "mepd @ git+https://github.com/atomsforhumanity/mepd.git"   # about 350 MB
 mepd --help
 ```
 
-- Python 3.10 to 3.14. Tested on Linux. On macOS with Apple Silicon, `uv sync` builds `vina` from source, and the README says how.
-- g-xTB runs in process through axtb (a Rust reimplementation of g-xTB 2.0.1). No QM program needs installing for the quickstarts below.
+- This default install runs everything below, `mepd web` included, at g-xTB or GFN2-xTB. No QM program needs installing: on Linux x86_64 g-xTB runs in process through axtb (a Rust reimplementation of g-xTB 2.0.1); elsewhere mepd downloads the official g-xTB program on first use.
+- Add-ons: `mepd[ml]` (machine-learned potentials and ReactionT5, PyTorch, about 3 GB), `mepd[qmmm]` (OpenMM, Vina, PDBFixer), `mepd[viz]` (notebooks), `mepd[all]`. A command that needs a missing add-on ends with one line naming it and its install command (exit code 2).
+- Python 3.10 to 3.14. Tested on Linux.
+- pip takes the newest releases of mepd's dependencies, not the tested versions in `uv.lock`, and results can differ (a Claisen channel search: 2 channels and one failed search against 4 and none, 2026-12-09). For the tested versions, install from a clone with `uv sync` (below).
 - Optional programs, used when they are on PATH: `xtb` (GFN2-xTB solvation, nanoreactor MD), `crest` (`--backend crest`), molecularGSM's `gsm` (the default FSM-TS fallback; without it the fallback is NEB), ORCA, Psi4, TeraChem.
-- A plain `pip install "git+https://github.com/atomsforhumanity/mepd.git"` does not pin the qc* and axtb versions, and can install releases that are newer than the code supports. Use `uv sync`.
+- To work on mepd itself: `git clone https://github.com/atomsforhumanity/mepd.git && cd mepd && uv sync` installs everything, every add-on included, at the versions in the repository's lockfile.
 
 ## Quickstarts
 
@@ -126,7 +123,7 @@ A first session: `add_structure("C=CCOC=C>>O=CCCC=C")`, wait for both minimizati
 
 A profile (`-i profile.toml`, the same file in the CLI, the API's `engine_from_profile` and the web app's Settings) sets the level. Defaults:
 
-- `engine_name = "gxtb"`: g-xTB 2.0.1, in process through axtb when it is installed (the `uv sync` default, with analytic Hessians); otherwise the g-xTB program, downloaded on first use. Minimizations, TS searches and IRCs use qcopt.
+- `engine_name = "gxtb"`: g-xTB 2.0.1, in process through axtb when it is installed (the default install on Linux x86_64, with analytic Hessians); otherwise the g-xTB program, downloaded on first use. Minimizations, TS searches and IRCs use qcopt.
 - `path_min_method = "FSM-TS"`: the freezing string method grows a path, its peak is optimized to a TS, and a pseudo-IRC (one Hessian, a push both ways, two minimizations) checks that the TS joins the two ends. If it doesn't, the pair is searched again with the fallback (`[path_min_inputs] fallback = "GSM"`, which becomes NEB when no `gsm` program is installed). Others: `NEB`, `FNEB`, `GSM`, `MLPGI`, `NEB-DLF`, `GEOMETRIC-NEB`.
 - `[ts_inputs]`: `fmax = 0.001` (eV/Å), `maxiter = 1000`, `imaginary_cutoff_cm = 10`, `check_frequencies = true`.
 - Channels: `--n-conformers 50` per end (RDKit ETKDG; `--backend crest` for CREST), `--pairs-per-mechanism 3`, mechanisms from SLAPMapper atom mappings, pairs ranked by `--atom-mapping-metric snap-gi-xtb`.

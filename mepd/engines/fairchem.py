@@ -178,7 +178,7 @@ class FAIRChemEngine(ASEEngine):
             from fairchem.core import pretrained_mlip
         except ImportError as exc:
             raise ImportError(
-                "engine_name='fairchem' needs fairchem-core (pip install fairchem-core); "
+                "engine_name='fairchem' needs fairchem-core (pip install 'mepd[ml]'); "
                 "the UMA models also need a Hugging Face login with access to facebook/UMA."
             ) from exc
         try:

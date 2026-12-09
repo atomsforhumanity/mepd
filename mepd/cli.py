@@ -1810,7 +1810,7 @@ def models() -> None:
         'Use one with engine_name = "mlip" and [mlip_engine_kwds] model = "<name>". '
         'A local file: add family = "aimnet2" | "orb" | "fairchem" | "mace" and checkpoint = "/path". '
         'Any other ASE calculator: calculator = "package.module:ClassOrFactory" (+ calculator_kwds). '
-        'Installed with mepd[web] / a plain `uv sync` (fairchem, AIMNet2, ANI); Orb and MACE go in an environment of their own (docs/mlip.md).'
+        'FAIR-Chem, AIMNet2 and ANI come with the ml add-on: pip install "mepd[ml]" (a clone\'s plain `uv sync` has it); Orb and MACE go in an environment of their own (docs/mlip.md).'
     ))
 
 
