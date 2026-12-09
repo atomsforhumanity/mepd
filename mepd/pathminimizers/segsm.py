@@ -181,11 +181,12 @@ class SEGSM(GSM):
         return int(code)
 
     def optimize_chain(self):
-        """One string. Up to WINDOW_NODES nodes it is one molecularGSM run; longer, it is grown in windows
-        (`_windowed`): molecularGSM allocates every node of a run up front (about 0.2 MB per node at 17 atoms, more
-        for bigger molecules) and stops growing after 150 iterations whatever NNODES says."""
+        """One string. Up to SINGLE_RUN_MAX nodes it is one molecularGSM run, as it always was; more, it is grown in
+        windows (`_windowed`). One run cannot use more: molecularGSM stops growing after 150 iterations whatever
+        NNODES says, and allocates every node up front (about 0.2 MB per node at 17 atoms, more for bigger molecules;
+        nnodes = 10000004 took about 11 GB a process)."""
         total = int(getattr(self.parameters, "nnodes", 9) or 9)
-        if total <= self._window():
+        if total <= int(getattr(self.parameters, "single_run_max", None) or SINGLE_RUN_MAX):
             out = self._run(self.initial_chain.nodes[0], self.parameters)
             self.record = out["rec"]
             chain = out["chain"]
@@ -384,7 +385,8 @@ class SEGSM(GSM):
                     if len(growth) > 2 * GROWTH_FRAMES:
                         growth = _thin_list(growth, GROWTH_FRAMES)
                 used += len(new)
-                kept, arcs = _thin(kept, arcs, KEEP_NODES)
+                kept, arcs = _thin(kept, arcs, KEEP_NODES, tail=len(new),
+                                   drop_kcal=float(getattr(p, "split_drop_kcal", 0.5) or 0.5))
                 if out["status"] == "done":
                     stop, converged = r.get("stop"), bool(r.get("converged"))
                     rec["exit"] = r.get("exit")
@@ -425,6 +427,7 @@ class SEGSM(GSM):
 
 
 KCAL = 627.509474
+SINGLE_RUN_MAX = 150   # up to this many nodes a string is one molecularGSM run (its growth stops after 150 iterations)
 WINDOW_NODES = 50      # nodes per molecularGSM run of a longer string (memory per run; growth stops after 150 iterations)
 KEEP_NODES = 240       # nodes of a longer string kept in mepd: the ends, the peak and its neighbours, the rest by length
 FLAT_KCAL = 0.5        # a window molecularGSM called dissociative that rose less than this: the string ends there
@@ -432,6 +435,20 @@ TOP_DROP_KCAL = 5.0    # a string whose tip is this far below its highest node h
 ROOM_PAST_TOP = 5      # nodes added to a window that crossed its barrier with no room left, when it is run again
 RETRIES_PAST_TOP = 3
 KEEP_WINDOWS = 50      # windows whose own record is kept (the newest); the count of all is n_windows
+
+
+def _fewer(nodes: list, k: int) -> list:
+    """`k` of `nodes` evenly by index: both ends, and the highest node when energies are known."""
+    if len(nodes) <= k:
+        return nodes
+    pick = {round(i * (len(nodes) - 1) / (k - 1)) for i in range(k)}
+    e = [getattr(x, "_cached_energy", None) for x in nodes]
+    if all(v is not None for v in e):
+        top = max(range(len(e)), key=lambda i: float(e[i]))
+        if top not in pick:
+            pick.discard(min(pick - {0, len(nodes) - 1}, key=lambda i: abs(i - top)))
+            pick.add(top)
+    return [nodes[i] for i in sorted(pick)]
 
 
 def _window_rec(r: dict, status: Optional[str] = None) -> dict:
@@ -459,23 +476,37 @@ def _extend(kept: list, arcs: list, new: list) -> None:
         prev = n
 
 
-def _thin(nodes: list, arcs: list, budget: int) -> tuple:
-    """At most `budget` of `nodes` (and their `arcs`): both ends, the highest node and two either side of it, every
-    local minimum (a split may start there), and the rest spread evenly by path length."""
-    if len(nodes) <= budget:
+def _thin(nodes: list, arcs: list, budget: int, tail: int = 0, drop_kcal: float = 0.5) -> tuple:
+    """At most `budget` of `nodes` (and their `arcs`): both ends, the highest node and two either side of it, the
+    last `tail` nodes (the newest window, judged again once the string has grown past it), the minima a split could
+    start at (below a higher node before and after by `drop_kcal`, as `first_interior_minimum` asks; the first and
+    the deepest, up to a quarter of the budget), and the rest spread evenly by path length."""
+    n = len(nodes)
+    if n <= budget:
         return nodes, arcs
-    e = [float(n.energy) for n in nodes]
-    top = max(range(len(e)), key=e.__getitem__)
-    must = {0, len(nodes) - 1} | {i for i in range(top - 2, top + 3) if 0 <= i < len(nodes)}
-    must |= {i for i in range(1, len(e) - 1) if e[i] < e[i - 1] and e[i] < e[i + 1]}
+    e = [float(x.energy) * KCAL for x in nodes]
+    top = max(range(n), key=e.__getitem__)
+    must = {0, n - 1} | {i for i in range(top - 2, top + 3) if 0 <= i < n}
+    must |= set(range(max(1, n - min(tail, budget // 2)), n))
+    before, after = [e[0]] * n, [e[-1]] * n
+    for i in range(1, n):
+        before[i] = max(before[i - 1], e[i - 1])
+    for i in range(n - 2, -1, -1):
+        after[i] = max(after[i + 1], e[i + 1])
+    lows = [(min(before[i], after[i]) - e[i], i) for i in range(1, n - 1)
+            if i not in must and e[i] <= e[i - 1] and e[i] <= e[i + 1]
+            and before[i] - e[i] >= drop_kcal and after[i] - e[i] >= drop_kcal]
+    room = max(0, min(budget // 4, budget - len(must)))
+    if lows and room:
+        must.add(min(i for _, i in lows))                  # the one a split would take
+        must |= {i for _, i in sorted(lows, reverse=True)[:room - 1]}
     room = max(0, budget - len(must))
-    arc = arcs
     if room:
-        span = arc[-1] - arc[0] or 1.0
+        span = arcs[-1] - arcs[0] or 1.0
         j = 0
         for k in range(1, room + 1):
-            target = arc[0] + span * k / (room + 1)
-            while j < len(arc) - 1 and arc[j] < target:
+            target = arcs[0] + span * k / (room + 1)
+            while j < n - 1 and arcs[j] < target:
                 j += 1
             must.add(j)
     keep = sorted(must)
@@ -765,12 +796,19 @@ class SEGSMPath(PathMinimizer):
     def _double_ended(self):
         from mepd.pathminimizers.gsm import GSM
 
-        # The double-ended search gets a node count of its own: SE-GSM's nnodes can be a long string's total
-        # (molecularGSM allocates every node up front), so at most one window's worth.
-        params = SimpleNamespace(**{**vars(self.parameters),
-                                    "nnodes": min(int(getattr(self.parameters, "nnodes", 9) or 9), WINDOW_NODES)})
-        g = GSM(initial_chain=self.initial_chain, engine=self.engine, parameters=params,
-                gi_inputs=self.gi_inputs)
+        # The double-ended search gets SE-GSM's node count while that is one run's worth (as it always did); past
+        # SINGLE_RUN_MAX, nnodes is a long string's total (molecularGSM allocates every node up front) and the
+        # search gets one window's worth. Seeded from this piece's path (GSM's default), its node count is the
+        # piece's, and a piece of a windowed string can hold up to KEEP_NODES: an even sample of it then.
+        n = int(getattr(self.parameters, "nnodes", 9) or 9)
+        long_string = n > int(getattr(self.parameters, "single_run_max", None) or SINGLE_RUN_MAX)
+        cap = max(3, int(getattr(self.parameters, "window_nodes", None) or WINDOW_NODES)) if long_string else n
+        params = SimpleNamespace(**{**vars(self.parameters), "nnodes": cap})
+        seed = self.initial_chain
+        if long_string and len(seed.nodes) > cap:
+            seed = self._chain(_fewer(list(seed.nodes), cap))
+            self.segsm_record["double_ended_seed"] = {"nodes": len(self.initial_chain.nodes), "kept": cap}
+        g = GSM(initial_chain=seed, engine=self.engine, parameters=params, gi_inputs=self.gi_inputs)
         res = g.optimize_chain()
         self.grad_calls_made += getattr(g, "grad_calls_made", 0)
         self.optimized, self.chain_trajectory = g.optimized, g.chain_trajectory

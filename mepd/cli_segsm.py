@@ -34,9 +34,9 @@ def segsm(
     max_returns: int = typer.Option(2, "--max-returns", help="Most strings a run may drive again after one comes back "
                                     "to its start's molecule."),
     nnodes: int = typer.Option(
-        30, "--nnodes", help="Most nodes one single-ended string may grow. Past 50 a string grows in molecularGSM runs "
-        "of 50 nodes each, every run from the last one's tip, so memory stays bounded however large this is; "
-        "with a small --ssm-dqmax a string can take thousands."),
+        30, "--nnodes", help="Most nodes one single-ended string may grow. Past 150 (all one molecularGSM run can grow) a "
+        "string grows in runs of 50 nodes, each from the last one's tip, so memory stays bounded however large this "
+        "is; with a small --ssm-dqmax a string can take thousands."),
     ssm_dqmax: Optional[float] = typer.Option(
         None, "--ssm-dqmax", help="How far each new node goes from the last (molecularGSM's SSM_DQMAX, internal "
         "coordinates; the smallest step is a quarter of it). Default: the profile's [path_min_inputs] ssm_dqmax, "
@@ -89,7 +89,7 @@ def segsm(
            "executable": gsm.get("executable") or os.environ.get("GSM_EXECUTABLE") or "gsm",
            "workdir_root": str(output / "work"), "keep_workdirs": False}
     pmi = vars(ri.path_min_inputs) if hasattr(ri.path_min_inputs, "__dict__") else {}
-    for k in ("conv_tol", "ssm_dqmax", "product_limit", "step_opt_iters", "final_opt"):
+    for k in ("conv_tol", "ssm_dqmax", "product_limit", "step_opt_iters", "final_opt", "window_nodes"):
         if k in gsm:
             ssm[k] = gsm[k]
         elif ri.path_min_method in ("GSM", "SE-GSM") and k in pmi:

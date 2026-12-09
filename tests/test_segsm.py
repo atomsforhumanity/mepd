@@ -176,10 +176,28 @@ def test_thin_keeps_ends_peak_minima_and_spreads_the_rest_by_length():
     arcs = [0.01 * i for i in range(500)]
     kept, kept_arcs = _thin(nodes, arcs, 60)
     idx = [nodes.index(n) for n in kept]
-    assert len(kept) <= 60 + 6 and idx[0] == 0 and idx[-1] == 499
+    assert len(kept) <= 60 and idx[0] == 0 and idx[-1] == 499
     assert {298, 299, 300, 301, 302} <= set(idx) and 100 in idx
     assert kept_arcs == [arcs[i] for i in idx] and kept_arcs == sorted(kept_arcs)
     assert _thin(nodes[:10], arcs[:10], 60) == (nodes[:10], arcs[:10])
+
+
+def test_thin_stays_in_budget_on_a_noisy_plateau_and_keeps_the_newest_window():
+    import random
+
+    from mepd.pathminimizers.segsm import _thin
+
+    rng = random.Random(0)
+    n = 100000                                    # 0.1-0.3 kcal/mol noise: a local minimum every few nodes
+    nodes = [_hh(1.4, -1.0 + 0.0003 * rng.random()) for _ in range(n)]
+    nodes[40000]._cached_energy = -0.98           # a 12 kcal/mol hill, with a real well before it
+    nodes[20000]._cached_energy = -1.01
+    arcs = [0.001 * i for i in range(n)]
+    kept, kept_arcs = _thin(nodes, arcs, 240, tail=50)
+    idx = {id(x): i for i, x in enumerate(nodes)}
+    keep = [idx[id(x)] for x in kept]
+    assert len(kept) <= 240 and keep[0] == 0 and keep[-1] == n - 1
+    assert 40000 in keep and 20000 in keep and set(range(n - 50, n)) <= set(keep)
 
 
 def test_extend_measures_path_length_over_every_node():
@@ -254,9 +272,13 @@ def test_a_window_past_its_top_without_room_is_run_again_with_more_nodes():
 
 def test_short_strings_take_one_run_as_before():
     fake = _FakeRuns(top_at=3)
-    s = _segsm(30, None, fake)          # 30 <= 50 nodes: one molecularGSM run, no windows
+    s = _segsm(30, None, fake)          # up to 150 nodes: one molecularGSM run, as before, no windows
     s.optimize_chain()
     assert len(fake.calls) == 1 and fake.calls[0][1] == 30 and not s.record.get("windowed")
+    fake = _FakeRuns(top_at=3)
+    s = _segsm(150, 6, fake)
+    s.optimize_chain()
+    assert len(fake.calls) == 1 and fake.calls[0][1] == 150 and not s.record.get("windowed")
 
 
 def test_double_ended_fallback_never_gets_the_long_string_budget():
@@ -266,27 +288,30 @@ def test_double_ended_fallback_never_gets_the_long_string_budget():
     from mepd.pathminimizers import gsm as gsm_mod
     from mepd.pathminimizers.segsm import WINDOW_NODES, SEGSMPath
 
-    seen = {}
+    seen = []
 
     class FakeGSM:
         def __init__(self, initial_chain, engine, parameters, gi_inputs=None):
-            seen["nnodes"] = parameters.nnodes
+            seen.append((parameters.nnodes, len(initial_chain.nodes), float(max(n.energy for n in initial_chain.nodes))))
             self.optimized = initial_chain
             self.chain_trajectory = [initial_chain]
 
         def optimize_chain(self):
             return None
 
-    a = _hh(1.4, -1.0)
-    path = SEGSMPath(initial_chain=Chain.model_validate({"nodes": [a, a]}), engine=None,
-                     parameters=SimpleNamespace(nnodes=10000004))
+    piece = [_hh(1.4 + 0.01 * i, -1.0 + 0.001 * min(i, 133 - i)) for i in range(200)]   # top at node 66
     real = gsm_mod.GSM
     gsm_mod.GSM = FakeGSM
     try:
-        path._double_ended()
+        for nnodes in (10000004, 100):
+            path = SEGSMPath(initial_chain=Chain.model_validate({"nodes": piece}), engine=None,
+                             parameters=SimpleNamespace(nnodes=nnodes))
+            path._double_ended()
     finally:
         gsm_mod.GSM = real
-    assert seen["nnodes"] == WINDOW_NODES
+    # a long string's nnodes: one window's worth, and the 200-node piece sampled down (its top kept)
+    assert seen[0] == (WINDOW_NODES, WINDOW_NODES, pytest.approx(-1.0 + 0.066))
+    assert seen[1][:2] == (100, 200)      # one run's worth: SE-GSM's own nnodes and the seed as handed, as before
 
 
 def test_a_top_crossed_between_windows_ends_the_string():
