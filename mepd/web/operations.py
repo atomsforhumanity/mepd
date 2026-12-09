@@ -1038,6 +1038,11 @@ class SegsmParams(Params):
                                    "SSM_DQMAX, internal coordinates; empty: 0.8, the smallest step a quarter of it). "
                                    "Smaller: closer nodes, more of them (raise Nodes per string with it).",
                                    cli="--ssm-dqmax", gt=0, group="Strings")
+    descent: Literal["irc", "gsm"] = P(
+        "irc", "Past the top", "TS + IRC: the string stops at its top, the TS is optimized there and its IRC goes "
+        "down to the next minimum with steps as long as the climb's; a new run starts there, also from a new "
+        "conformer. molecularGSM: molecularGSM optimizes the whole string itself (coarser on the way down).",
+        cli="--descent", group="Strings", labels={"irc": "TS + IRC", "gsm": "molecularGSM's optimization"})
     nnodes: int = P(30, "Nodes per string", "Most nodes one string may grow. Past 150 it grows in runs of 50 nodes, "
                     "each from the last one's tip, so memory stays bounded however large this is.", cli="--nnodes", ge=5,
                     group="Strings", advanced=True)

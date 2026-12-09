@@ -162,8 +162,8 @@ KEY_PATH_FIELDS = {
     "MLPGI": ["mlp_model", "mlp_device", "mlp_checkpoint", "fire_stage1_iter", "fire_stage2_iter", "climb",
               "refinement_step_interval"],
     "NEB-DLF": ["nstep", "min_nebk", "max_nebk", "min_image", "new_minimizer"],
-    "SE-GSM": ["ssm_dqmax", "nnodes", "remap", "max_opt_iters", "split_drop_kcal", "max_returns", "explore_mechanisms",
-               "executable"],
+    "SE-GSM": ["ssm_dqmax", "nnodes", "descent", "remap", "max_opt_iters", "split_drop_kcal", "max_returns",
+               "explore_mechanisms", "executable"],
 }
 # Types of settings whose mepd default is None (so the default says nothing).
 TYPE_HINTS = {"min_image": "int", "max_nebk": "float", "timeout": "float", "min_timestep": "float",
@@ -185,6 +185,7 @@ OPTIONS = {
     "path_min_inputs.distance_metric": [("GEODESIC", "geodesic"), ("RMSD", "RMSD"), ("LINEAR", "linear")],
     "path_min_inputs.new_minimizer": [("no", "no"), ("yes", "yes")],
     "path_min_inputs.ts_final_type": [(1, "1: bond breaking"), (0, "0: no bond breaking")],
+    "path_min_inputs.descent": [("irc", "TS + IRC"), ("gsm", "molecularGSM's optimization")],
     "geometry_optimizer_kwds.coordsys": [(c, c) for c in ("cart", "tric", "dlc", "hdlc", "prim")],
     "geometry_optimizer_kwds.convergence_set": [(c, c) for c in ("GAU_LOOSE", "GAU", "GAU_TIGHT", "GAU_VERYTIGHT",
                                                                   "NWCHEM_LOOSE", "TURBOMOLE", "INTERFRAG_TIGHT")],
@@ -319,6 +320,9 @@ HELP = {
     "ssm_dqmax": "Growing string step: how far each new node goes from the last (molecularGSM's SSM_DQMAX, its "
                  "internal coordinates; the smallest step is a quarter of it). Smaller: closer nodes, more of them "
                  "(raise nnodes with it).",
+    "descent": "Single-ended GSM, past the top: TS + IRC stops the string at its top, optimizes the TS there and "
+               "follows its IRC down to the next minimum, with steps as long as the climb's; a split there, also at "
+               "a new conformer. molecularGSM's optimization: molecularGSM optimizes the whole string itself.",
     "split_drop_kcal": "Single-ended GSM: a minimum along the string, at least this far (kcal/mol) below the images on "
                        "both sides, is where the path splits.",
     "max_returns": "Single-ended GSM: strings driven again when one ends back in its start's molecule.",
@@ -1005,5 +1009,7 @@ def _apply_method(new: dict, value) -> None:
         if at_old_default and k not in new_used:
             continue    # an untouched setting only the old method reads
         kept[k] = v     # the user's value (settings the new method ignores show as unused)
+    if method == "SE-GSM":
+        kept.setdefault("descent", "irc")     # the web's choice (mepd's own default is "gsm")
     new["path_min_method"] = method
     new["path_min_inputs"] = kept

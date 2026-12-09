@@ -2067,10 +2067,12 @@ def collect_segsm(out: Path, charge: int, multiplicity: int) -> dict:
                 nodes.append(n)
             split = st.get("split") or {}
             what = {"returned": "came back to its start", "split to the target": "reached the other end",
-                    "split to a new molecule": "split at a new intermediate"}.get(st.get("outcome"), "no split point")
+                    "split to a new molecule": "split at a new intermediate",
+                    "split at another conformer": "split at a new conformer"}.get(st.get("outcome"), "no split point")
             gsm = (st.get("ssm") or {}).get("stop") or "?"
+            gsm = "down by TS + IRC" if gsm == "TS + IRC" else f"GSM {gsm}"
             entries.append(_entry(f"{r['tag']}_s{st['index']}", f"{r['tag']} · string {st['index'] + 1}", nodes, floor,
-                                  note=f"{what} · GSM {gsm}" + (f" · split at image {split['y_image']}"
+                                  note=f"{what} · {gsm}" + (f" · split at image {split['y_image']}"
                                                                  if split.get("y_image") is not None else "")))
     n_pairs = int(s.get("n_pairs") or sum(len(r.get("pairs") or []) for r in runs))
     head = (f"{n_pairs} step(s) found by {len(runs)} run(s)" if runs else "No run finished yet") + \

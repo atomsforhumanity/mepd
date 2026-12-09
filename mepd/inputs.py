@@ -786,7 +786,8 @@ class RunInputs:
             if path_method == "SE-GSM":
                 # Single-ended GSM inside MSMEP (mepd.pathminimizers.segsm.SEGSMPath): split first, remap.
                 default_kwds.update({"nnodes": 30, "remap": False, "explore_mechanisms": 5, "split_drop_kcal": 0.5,
-                                     "max_returns": 2, "timeout_s": 3600.0, "early_stop_on_minima": False})
+                                     "max_returns": 2, "timeout_s": 3600.0, "early_stop_on_minima": False,
+                                     "descent": "gsm"})
 
         if self.path_min_inputs is None:
             self.path_min_inputs = SimpleNamespace(**default_kwds)

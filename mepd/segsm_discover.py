@@ -209,6 +209,8 @@ class LiveWalk:
     def split(self, label: str, image: int, energy_hartree, outcome: str, smiles: str = "") -> None:
         st = self.data["strings"][-1]
         st["split"] = {"label": label, "image": int(image), "energy": self._kcal(energy_hartree), "smiles": smiles}
+        if outcome == "another conformer":
+            st["split"]["conformer"] = True       # the start's molecule, another conformer: a split, not a return
         st["outcome"] = outcome
         self._write(force=True)
 
@@ -244,7 +246,10 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
     from mepd.chain import Chain
     from mepd.compare import same_molecule
     from mepd.compute import minimize
+    from mepd.conformer_changes import same_conformer
     from mepd.pathminimizers.segsm import MAX_DRIVE, SEGSM, SSMFailed
+
+    cutoff = float(ssm.get("conformer_rmsd_cutoff") or 0.1)
 
     def label(node, ref) -> str:
         return "A" if same_molecule(node, ref) else "B" if same_molecule(node, target) else "new"
@@ -262,6 +267,7 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
 
     target_bonds = bonds(target.structure)
     steps, pairs, seen = [], [], set()
+    visited = [start]          # minima the route has stood on: a conformer split back onto one of them ends it
     node, came, node_key = start, "start", "start"
     n_cont = n_ret = grad_calls = 0
     stop, reached = None, False
@@ -273,7 +279,7 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
             reached = same_molecule(node, target)
             stop = "target reached" if reached else "the target's bond graph, another stereoisomer"
             break
-        if came != "returned":
+        if came not in ("returned", "conformer"):
             if now in seen:
                 stop = "a bond graph repeats"
                 break
@@ -316,6 +322,7 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
                              arc=s.record.get("arc"))
         rec["ssm"] = dict(s.record)
         grad_calls += int(s.record.get("grad_calls") or 0)
+        irc_ok = "ts_kcal" in (s.record.get("descent") or {})      # down by the TS's IRC to a minimized end
         rec["string"] = {"energies": e}
         if keep_strings:
             rec["string"]["structures"] = [plain(n) for n in string.nodes]
@@ -332,7 +339,7 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
                 else:
                     y_node, y_image = mid, k
             if y_node is None:
-                y_node = minimize(string.nodes[-1], engine, check_frequencies=False)
+                y_node = string.nodes[-1] if irc_ok else minimize(string.nodes[-1], engine, check_frequencies=False)
         except Exception as exc:  # noqa: BLE001
             rec["split"] = {"problem": f"{type(exc).__name__}: {exc}"[:300]}
             stop = "the split point did not minimize"
@@ -340,7 +347,12 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
                 live.failed(stop)
             break
         y_label = label(y_node, node)
+        # down by IRC to another conformer of the start's molecule: a step of its own, split there
+        conformer = (irc_ok and y_label == "A" and y_image == len(e) - 1
+                     and not same_conformer(y_node, node, cutoff))
         rec["split"] = {"x_image": x_image, "y_image": y_image, "label": y_label, "energy": energy(y_node)}
+        if conformer:
+            rec["split"]["conformer"] = True
         if live is not None:
             smi = ""
             try:
@@ -349,9 +361,13 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
                 smi = perceive_smiles(y_node.structure) or ""
             except Exception:  # noqa: BLE001
                 pass
-            live.split(y_label, y_image, energy(y_node), {"A": "returned", "B": "reached the other end"}.get(
-                y_label, "new intermediate"), smi)
-        if y_label == "A":
+            live.split(y_label, y_image, energy(y_node), "another conformer" if conformer else
+                       {"A": "returned", "B": "reached the other end"}.get(y_label, "new intermediate"), smi)
+        if conformer and any(same_conformer(y_node, v, cutoff) for v in visited):
+            rec["outcome"] = "back to a conformer already on the route"
+            stop = "a conformer repeats"
+            break
+        if y_label == "A" and not conformer:
             rec["outcome"] = "returned"
             if n_ret >= max_returns:
                 stop = "the strings return to their start's molecule"
@@ -362,10 +378,13 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
         pair = {"step": rec["index"], "from_key": node_key, "x": plain(x_node), "y": plain(y_node),
                 "e_x": energy(x_node), "e_y": energy(y_node), "label": y_label,
                 "string_top": max(e[x_image:y_image + 1])}
+        if conformer:
+            pair["conformer"] = True
         pairs.append(pair)
         if on_pair is not None:
             pair["key"] = on_pair(pair)
-        rec["outcome"] = "split to the target" if y_label == "B" else "split to a new molecule"
+        rec["outcome"] = ("split to the target" if y_label == "B" else "split at another conformer" if conformer
+                          else "split to a new molecule")
         if y_label == "B":
             reached, stop = True, "target reached"
             break
@@ -373,7 +392,8 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
             stop = "continuation limit"
             break
         n_cont += 1
-        node, came, node_key = y_node, "split point", pair.get("key") or node_key
+        node, came, node_key = y_node, "conformer" if conformer else "split point", pair.get("key") or node_key
+        visited.append(node)
         if remap is not None:
             try:
                 new_target, info = remap(node)

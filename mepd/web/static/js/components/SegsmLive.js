@@ -35,7 +35,7 @@ function runsOf(progress) {
 const fmt = (v, d = 1) => (v == null ? '–' : `${v >= 0 ? '' : '−'}${Math.abs(v).toFixed(d)}`);
 const atomName = (sym, i) => `${sym[i]}${i + 1}`;
 const pairName = (sym, key) => { const [i, j] = key.split('-').map(Number); return `${atomName(sym, i)}–${atomName(sym, j)}`; };
-const splitWord = (sp, run) => (sp.label === 'A' ? 'back to start' : sp.label === 'B' ? run.target_label : (sp.smiles || 'intermediate'));
+const splitWord = (sp, run) => (sp.conformer ? 'new conformer' : sp.label === 'A' ? 'back to start' : sp.label === 'B' ? run.target_label : (sp.smiles || 'intermediate'));
 
 function stillPreferred() {
   try { return !window.matchMedia('(prefers-reduced-motion: no-preference)').matches; } catch (e) { return false; }
@@ -279,7 +279,7 @@ function WalkProfile({ run, strings, sel, onPick, growing, tip }) {
       ${lay.map((g) => {
         if (!g.split || g.split.energy == null) return null;
         const cx = X(g.splitX), cy = Y(g.split.energy), r = 6;
-        const cls = g.split.label === 'A' ? 'ret' : g.split.label === 'B' ? 'end' : '';
+        const cls = g.split.label === 'A' && !g.split.conformer ? 'ret' : g.split.label === 'B' ? 'end' : '';
         return html`<g key=${`sp${g.s}`} class=${`segsm-split ${cls}`}><title>${splitWord(g.split, run)} · ${fmt(g.split.energy)} kcal/mol${g.split.relax ? ` · minimized ${g.split.relax.toFixed(2)} Å from the string's node` : ''}</title>
           <polygon points=${`${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`} /></g>`;
       })}
@@ -358,9 +358,9 @@ function Walk({ run, strings, s, live, onPick }) {
     <span class="segsm-stop start" role="listitem">${run.start_label}</span>
     ${strings.map((x, k) => {
       const peak = Math.max(...(x.energies || []).filter((e) => e != null));
-      const tip = `String ${k + 1}: ${driveText(sym, x.drive) || 'no bond change'}${Number.isFinite(peak) ? ` · highest ${fmt(peak)} kcal/mol` : ''}${x.gsm ? ` · GSM ${x.gsm}` : ''}${x.check ? ` · check: ${x.check}` : ''}${x.remap ? ' · re-mapped to the end after it' : ''}`;
+      const tip = `String ${k + 1}: ${driveText(sym, x.drive) || 'no bond change'}${Number.isFinite(peak) ? ` · highest ${fmt(peak)} kcal/mol` : ''}${x.gsm ? (x.gsm === 'TS + IRC' ? ' · down by TS + IRC' : ` · GSM ${x.gsm}`) : ''}${x.check ? ` · check: ${x.check}` : ''}${x.remap ? ' · re-mapped to the end after it' : ''}`;
       const growing = k === last && live && !x.split;
-      const cls = x.split ? (x.split.label === 'A' ? 'ret' : x.split.label === 'B' ? 'end' : 'new') : 'pending';
+      const cls = x.split ? (x.split.label === 'A' && !x.split.conformer ? 'ret' : x.split.label === 'B' ? 'end' : 'new') : 'pending';
       const chk = x.check ? (/elementary/.test(x.check) ? 'ok' : /not connected|fallback/.test(x.check) ? 'bad' : 'mid') : null;
       return html`<span class="segsm-leg" key=${k} role="listitem">
         <span class=${`segsm-wire ${growing ? 'live' : ''}`} aria-hidden="true"></span>
