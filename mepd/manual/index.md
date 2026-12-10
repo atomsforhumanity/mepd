@@ -18,6 +18,11 @@ change** at the bottom of the page.
 
 ## Pages
 
+The site is split into tools, one per kind of question, in the rail down
+the left: **Draw** (ReShiki's editor, to draw what goes into the others),
+**Reaction channels**, the **Nanoreactor** and **Reaction networks**
+(experimental). The **Workbench** holds everything else on one canvas.
+
 - [Explore](explore): the network map, with one arrow per step, columns by
   the easiest way in, a barrier filter, and each molecule's neighbourhood.
 - [Orbitals](orbitals): the whole system's HOMO and LUMO, and each
@@ -31,5 +36,8 @@ change** at the bottom of the page.
   how many, charge, spin), run on its own or steered by hand.
 - [Network expansion](network-expansion): growing a reaction network in four
   stages -- grow, connect, steer, run -- and what each choice does.
+- [Drawing with ReShiki](reshiki): the Draw tool, ReShiki's editor by
+  Ameyanagi and contributors, what Send to does with a drawing, and the
+  licence.
 - [Transition-state conformers](ts-conformers): sampling a TS's other
   arrangements around its reacting core, held fixed, and TS-optimizing each.

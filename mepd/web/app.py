@@ -26,7 +26,8 @@ from typing import Annotated, Any, Literal, Optional
 
 from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, Response, StreamingResponse
+from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse, Response,
+                               StreamingResponse)
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field, ValidationError
 
@@ -34,6 +35,7 @@ from mepd.reaction_smiles import ReactionSmilesError, is_reaction_smiles, reacti
 
 from mepd.web import chem
 from mepd.web import steering as _steering
+from mepd.web.auth import TOOL_PAGES
 from mepd.web.jobs import Broadcaster, JobManager, _reduce_chain_payload
 from mepd.web.sessions import Sessions
 from mepd.web.operations import OPERATIONS
@@ -171,7 +173,8 @@ class JobIn(BaseModel):
     extends: Optional[str] = None     # Sample more paths from a TS search: the page it adds to
     # {structure id: conformer id} to use instead of the lowest; None = the lowest
     # (the run form sends every endpoint, None for the ones left on 'lowest').
-    conformers: Optional[dict[str, Optional[str]]] = None
+    conformers: Optional[dict[str, Optional[str]]] | Optional[list[Optional[str]]] = None
+    # (a list, in target order: Conformer changes runs one structure twice, with a conformer for each end)
 
 
 class ProfileFormIn(BaseModel):
@@ -1889,6 +1892,51 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
 
         return references()
 
+    @app.get("/api/further-reading")
+    def get_further_reading():
+        """Each page's further reading: the work that led to it (top bar)."""
+        from mepd.web.references import further_reading
+
+        return further_reading()
+
+    # ----------------------------------------------------- ReShiki (drawing)
+    # ReShiki (reshiki.com, by Ameyanagi and contributors, MIT OR Apache-2.0) is the editor behind Draw. Its
+    # published package is served unchanged from this origin (its frame and workers must share the page's), only
+    # its src/ and dist/ (dist/licenses included); the version is in the address, so files never change there.
+    from mepd import reshiki as _reshiki
+
+    @app.get("/api/reshiki")
+    def reshiki_status():
+        """Whether ReShiki's editor is here, being fetched, or can be (never in the demo)."""
+        return _reshiki.status(fetch_allowed=demo is None)
+
+    @app.post("/api/reshiki/fetch")
+    def reshiki_fetch():
+        """Fetch the pinned package once, in the background (not in the demo: a visitor never makes the server
+        download anything)."""
+        deny_in_demo("Fetching programs")
+        if _reshiki.find() is not None:
+            return _reshiki.status()
+        if not _reshiki.download_allowed():
+            raise HTTPException(409, "ReShiki is not installed here, and this server does not download it")
+        _reshiki.start_fetch()
+        return _reshiki.status()
+
+    @app.get(f"/vendor/reshiki/{_reshiki.VERSION}/{{rel:path}}")
+    def reshiki_file(rel: str, request: Request):
+        root = _reshiki.find()
+        fp = _reshiki.resolve(root, rel) if root is not None else None
+        if fp is None:
+            raise HTTPException(404, "not found")
+        headers = {"Cache-Control": "public, max-age=31536000, immutable", "X-Content-Type-Options": "nosniff"}
+        media = _reshiki.media_type(rel)
+        if rel in _reshiki.GZIPPED:
+            headers["Vary"] = "Accept-Encoding"
+            gz = fp.with_name(fp.name + ".gz")
+            if gz.is_file() and "gzip" in request.headers.get("accept-encoding", ""):
+                return FileResponse(gz, media_type=media, headers={**headers, "Content-Encoding": "gzip"})
+        return FileResponse(fp, media_type=media, headers=headers)
+
     # --------------------------------------------------------- profiles
     @app.get("/api/profiles/{name}", response_class=PlainTextResponse)
     def get_profile(name: str):
@@ -2433,14 +2481,25 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
     async def job_result(jid: str):
         return await page_result(J(), J().get(jid))
 
+    def _stopping(what: str, fn):
+        # Stopping a calculation never answers a bare 500: an unexpected error says what it was (in the page's
+        # notice), and is logged with its traceback.
+        try:
+            return fn()
+        except (WorkspaceError, HTTPException):
+            raise
+        except Exception as exc:
+            logging.getLogger(__name__).exception("could not %s", what)
+            raise WorkspaceError(f"could not {what}: {type(exc).__name__}: {exc}") from exc
+
     @app.post("/api/jobs/{jid}/cancel")
     async def cancel(jid: str):
-        return J().cancel(jid)
+        return _stopping(f"stop {jid}", lambda: J().cancel(jid))
 
     @app.post("/api/jobs/{jid}/stop-analyze")
     async def stop_and_analyze(jid: str):
         """End a running search early and analyze what it found (Stop & analyze)."""
-        return J().stop_and_analyze(jid)
+        return _stopping(f"stop {jid} early", lambda: J().stop_and_analyze(jid))
 
     @app.post("/api/jobs/{jid}/retry")
     async def retry(jid: str):
@@ -3341,6 +3400,17 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
     @app.get("/")
     def index():
         return FileResponse(STATIC / "index.html", headers={"Cache-Control": "no-cache"})
+
+    # A tool's own address (/channels, /nanoreactor, /networks; a query such as ?rx=A>>B is kept) opens the app
+    # on that tool's page.
+    def _tool_page(route: str):
+        def go(request: Request):
+            query = request.url.query
+            return RedirectResponse(f"/#{route}{'?' + query if query else ''}", status_code=307)
+        return go
+
+    for _path, _route in TOOL_PAGES.items():
+        app.add_api_route(_path, _tool_page(_route), methods=["GET"], include_in_schema=False)
 
     app.mount("/static", StaticFiles(directory=STATIC), name="static")
     return app

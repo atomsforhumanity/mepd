@@ -4,7 +4,7 @@ Everything in this module is deliberately kept out of mepd's core
 (chain.py, chainhelpers.py, neb.py, pathminimizers/pathminimizer.py) so
 that the core package stays lightweight and installable without
 matplotlib, IPython, or qcdata's structure-viewer extras. Install the
-`viz` extra (`pip install mepd[viz]`) to use anything here.
+`viz` add-on (mepd.addons.pip_install("viz")) to use anything here.
 
 Every function takes the object to visualize as its first argument,
 mirroring the methods these were extracted from -- e.g. `viz.plot_chain(chain)`

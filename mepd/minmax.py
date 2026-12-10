@@ -1,4 +1,9 @@
-"""MINMAX path search (`mepd channels --method minmax`; provisional name).
+"""GSES, greedy single-ended search (`mepd channels --method gses`), and MINMAX, the same loop with the profile's
+own path method (`--method minmax`, kept for earlier runs; no longer offered).
+
+GSES is this loop with single-ended GSM, split first, as each path search (path_min_method SE-GSM): every
+decision samples conformers, scores built pairs and searches the best; a string that stops at a new minimum is a
+split, and each piece goes through the same choice again. Below, "MINMAX" is the loop itself.
 
 One path minimization per elementary step, on the most promising guess for
 it, instead of a search per conformer pair:
@@ -43,6 +48,7 @@ from mepd.msmep import MSMEP
 logger = logging.getLogger("mepd.minmax")
 
 STREAM = "pair_minmax"
+_NAME = ["MINMAX"]          # what the log calls the search: "GSES" for --method gses
 LINEAGE_ATTRS = ("_same_pair_split_lineage", "_split_ancestors", "_na_route")
 
 
@@ -145,7 +151,7 @@ class MinmaxSearch:
         folder = self.output / "minmax" / f"n{index}"
         rec: dict = {"index": index, "depth": depth, "start": _label(a), "end": _label(b), "conformers": {}}
         self.records[index] = rec
-        _log(f"MINMAX node {index} (depth {depth}): {rec['start']} -> {rec['end']}")
+        _log(f"{_NAME[0]} node {index} (depth {depth}): {rec['start']} -> {rec['end']}")
         pools = {}
         for side, node in (("start", a), ("end", b)):
             pools[side] = self.pool(node, side, folder / "conformers", rec["conformers"].setdefault(side, {}))
@@ -219,7 +225,7 @@ class MinmaxSearch:
                 self.records[index] = {"index": index, "depth": depth, "start": _label(a), "end": _label(b),
                                        "chosen": None, "note": "these two species are already being split higher "
                                        "up this branch (a cycle): searched as split, no new pair"}
-                _log(f"MINMAX node {index}: {_label(a)} -> {_label(b)} repeats a pair above it; searched as split.")
+                _log(f"{_NAME[0]} node {index}: {_label(a)} -> {_label(b)} repeats a pair above it; searched as split.")
                 return chain_frag
         start, end = self.choose(a, b, index, depth)
         new = self.chain(start, end)
@@ -262,6 +268,7 @@ def run_minmax(start_node, end_node, run_inputs, options, output: Path, conforme
     `output` as a channels run is (conformers/, pairs/, ts/, channels/, ...,
     stats.json), plus minmax.json and minmax/. With `options.conformers_only`,
     stops after the first pair choice and returns {"start", "end", "pairs"}."""
+    _NAME[0] = "GSES" if getattr(options, "method", "minmax") == "gses" else "MINMAX"
     from mepd import progress, search_control
     from mepd.channel_search import ChannelSearchError, _discover_channels
     from mepd.cli_common import _completed_tree_dirs
@@ -296,7 +303,7 @@ def run_minmax(start_node, end_node, run_inputs, options, output: Path, conforme
                                             "end": {"n_final": 1, "as_given": True}},
                              "chosen": None, "note": "searched as given (--minmax-root-as-given)"}
         stats["minmax_root_as_given"] = True
-        _log("MINMAX node 0: searching the given start and end as they are (--minmax-root-as-given).")
+        _log(f"{_NAME[0]} node 0: searching the given start and end as they are (--minmax-root-as-given).")
     else:
         start, end = search.choose(start_node, end_node, 0, 0)
     stats["minmax_root_choice_seconds"] = round(time.perf_counter() - t0, 3)
@@ -338,7 +345,7 @@ def run_minmax(start_node, end_node, run_inputs, options, output: Path, conforme
     progress.set_live_stream(STREAM)
     status = "failed"
     try:
-        _log(f"MINMAX: searching node 0 ({run_inputs.path_min_method}); a split is re-sampled per piece.")
+        _log(f"{_NAME[0]}: searching node 0 ({run_inputs.path_min_method}); a split is re-sampled per piece.")
         history = _MinmaxMSMEP(run_inputs, search).run_recursive_minimize(search.chain(start, end))
         history.write_to_disk(tree_dir)
         status = "done"

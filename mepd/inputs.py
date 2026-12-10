@@ -48,6 +48,8 @@ def _normalized_path_method(path_min_method: str) -> str:
         "FNEB-TS": "FSM-TS",
         "FNEBTS": "FSM-TS",
         "MLP-GI": "MLPGI",
+        "SEGSM": "SE-GSM",
+        "SSM": "SE-GSM",
         "GI": "MLPGI",
     }
     return aliases.get(method, method)
@@ -514,6 +516,15 @@ class AtomMappingInputs:
     `explore_molecule`: a SMILES. Of the explored mechanisms, only those in
         which this molecule of the start takes part (a bond that breaks or
         forms has one of its atoms); SLAPMapper's own are always kept.
+    `mapper`: which atom mapper proposes the mechanisms of a conformer pair
+        (`mepd.atom_mapping.suggest_mechanism_candidates`). "slap" (default):
+        SLAPMapper's equal-minimal-cost mappings. "mappa" (opt-in, needs the
+        optional `mappa` package, `mepd.mappa_mapper`): MAPPA's mappings
+        with at most `mappa_event_slack` bond changes more than its fewest.
+    `mappa_event_slack`: mapper "mappa" only: keep mappings with up to this
+        many bond changes above the fewest (default 2; 0 = the fewest only).
+        Every mapping of a pair has the same parity of bond changes, so
+        2 is the next level up.
     `rebuild_on_split`: experimental. "start": at every recursive split,
         each new leg's product is rebuilt in the frame of the leg's start
         (`network_expansion.build_partners`); "end": the leg's start in the
@@ -534,11 +545,17 @@ class AtomMappingInputs:
     # ...a mapping with more bond changes than SLAPMapper's minimal one must
     # beat its relaxed barrier by more than this (kcal/mol), or SLAPMapper's is kept.
     relax_margin: float = 5.0
+    # channels --pair-from: a built partner that breaks bonds is first minimized with the broken pairs kept at
+    # least built_pair_mapping.KEEP_APART_ANGSTROM apart, then freely (--build-keep-apart). Off by default: the
+    # default builds stay as they were (Jan, 2026-12-03: options, not new defaults).
+    build_keep_apart: bool = False
     rebuild_on_split: str = None
     # metric "rmsd-geodesic": only candidates within this many standard
     # deviations of the lowest endpoint RMSD are scored by geodesic distance.
     rmsd_window: float = 1.0
     gi_variant_cap: int = 20   # rmsd-geodesic: GI paths for this many lowest-RMSD variants (0 = all)
+    mapper: str = "slap"
+    mappa_event_slack: int = 2
 
     def copy(self) -> AtomMappingInputs:
         return AtomMappingInputs(**self.__dict__)
@@ -718,7 +735,7 @@ class RunInputs:
                 "do_elem_step_checks": True,
                 "v": False,
             }
-        elif path_method == "GSM":
+        elif path_method in ("GSM", "SE-GSM"):
             default_kwds = {
                 "executable": None,  # falls back to $GSM_EXECUTABLE, then "gsm"
                 "nnodes": 9,
@@ -770,6 +787,10 @@ class RunInputs:
                 "hessian_minima_rescue_displacement": 0.3,
                 "verbosity": 1,
             }
+            if path_method == "SE-GSM":
+                # Single-ended GSM inside MSMEP (mepd.pathminimizers.segsm.SEGSMPath): split first, remap.
+                default_kwds.update({"nnodes": 30, "remap": False, "explore_mechanisms": 5, "split_drop_kcal": 0.5,
+                                     "max_returns": 2, "timeout_s": 3600.0, "early_stop_on_minima": False})
 
         if self.path_min_inputs is None:
             self.path_min_inputs = SimpleNamespace(**default_kwds)
@@ -922,20 +943,25 @@ class RunInputs:
                              frozen_atom_indices=self.chain_inputs.frozen_atom_indices,
                              )
         elif self.engine_name == 'mlip':
+            from mepd.addons import require_engine_addon
             from mepd.engines.mlip import build_mlip_engine
 
+            require_engine_addon("mlip", self.mlip_engine_kwds)
             eng = build_mlip_engine(self.mlip_engine_kwds)
         elif self.engine_name == 'fairchem':
+            from mepd.addons import require_engine_addon
             from mepd.engines.fairchem import FAIRChemEngine
 
+            require_engine_addon("fairchem", self.fairchem_engine_kwds)
             eng = FAIRChemEngine(**self.fairchem_engine_kwds)
         elif self.engine_name == 'ase':
             try:
                 from mepd.engines.ase import ASEEngine
             except ImportError as exc:
+                from mepd.addons import pip_install
+
                 raise ImportError(
-                    "engine_name='ase' requires the 'ase' extra "
-                    "(pip install mepd[ase])."
+                    f"engine_name='ase' needs ASE, which a plain install includes: {pip_install()}"
                 ) from exc
             ase_kwds = dict(self.ase_engine_kwds or {})
             for key in ("geometry_optimizer", "transition_state_optimizer"):
@@ -979,9 +1005,10 @@ class RunInputs:
             try:
                 from mepd.engines.gxtb import GXTBCalculator
             except ImportError as exc:
+                from mepd.addons import pip_install
+
                 raise ImportError(
-                    "engine_name='gxtb' requires the 'gxtb' extra "
-                    "(pip install mepd[gxtb])."
+                    f"engine_name='gxtb' needs ASE and tblite, which a plain install includes: {pip_install()}"
                 ) from exc
             eng = GXTBCalculator(**dict(self.gxtb_engine_kwds or {}))
         else:

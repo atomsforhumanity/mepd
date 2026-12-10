@@ -52,7 +52,7 @@ def _find_channels(c, reaction, mult, params, dry_run=True):
 
 def test_both_methods_run_at_the_pages_charge_spin_and_settings(client):
     op = _channels(client)
-    assert [m["label"] for m in op["methods"]] == ["Sample conformers and mappings", "MINMAX"]
+    assert [m["label"] for m in op["methods"]] == ["Sample conformers and mappings", "GSES"]
     assert all(m["short"] for m in op["methods"])                  # the cards' one line
 
     # SN2 with its counts written out (the page joins a row of 2 into two molecules): charge from the SMILES.
@@ -61,8 +61,8 @@ def test_both_methods_run_at_the_pages_charge_spin_and_settings(client):
     assert "--method" not in a and a[a.index("--pairs-per-mechanism") + 1] == "3"
 
     a = _find_channels(client, "[Cl-].CBr>>ClC.[Br-]", 1,
-                       _page_params(op, "MINMAX", {"minmax_rounds": 2, "minmax_completion": "all-to-all"}))
-    assert a[a.index("--method") + 1] == "minmax"
+                       _page_params(op, "GSES", {"minmax_rounds": 2, "minmax_completion": "all-to-all"}))
+    assert a[a.index("--method") + 1] == "gses"
     assert a[a.index("--minmax-rounds") + 1] == "2" and a[a.index("--minmax-completion") + 1] == "all-to-all"
 
     # A triplet (O2 written O=O counts as one): the spin the page shows reaches the command.
@@ -90,13 +90,13 @@ def test_the_demo_takes_the_pages_defaults_for_either_method(tmp_path):
         c.cookies.set("mepd_visitor", r.cookies.get("mepd_visitor"))
         op = _channels(c)
         assert op["schema"]["properties"]["workers"]["default"] == 2       # the served form starts at the cap
-        for label in ("Sample conformers and mappings", "MINMAX"):
+        for label in ("Sample conformers and mappings", "GSES"):
             a = _find_channels(c, "[Cl-].CBr>>ClC.[Br-]", 1, _page_params(op, label))
             assert a[a.index("--workers") + 1] == "2"
         added = c.post("/api/structures", json={"text": "[Cl-].CBr>>ClC.[Br-]", "optimize": False}).json()
         edge = next(x["edge"] for x in added if x.get("edge"))
         r = c.post("/api/jobs", json={"op": "channels", "edges": [edge], "dry_run": True,
-                                      "params": _page_params(op, "MINMAX", {"workers": 8})})
+                                      "params": _page_params(op, "GSES", {"workers": 8})})
         assert r.status_code == 400 and "demo limit of 2" in r.json()["detail"]
 
 
@@ -108,8 +108,8 @@ def test_the_path_search_cap_and_time_reach_the_command(client):
     assert a[a.index("--max-path-searches") + 1] == "12" and a[a.index("--search-budget") + 1] == "1200"
     a = _find_channels(client, "[Cl-].CBr>>ClC.[Br-]", 1, _page_params(op, "Sample conformers and mappings"))
     assert a[a.index("--max-path-searches") + 1] == "0" and "--search-budget" not in a      # defaults: no cap, no limit
-    a = _find_channels(client, "[Cl-].CBr>>ClC.[Br-]", 1, _page_params(op, "MINMAX", {"max_path_searches": 5}))
-    assert a[a.index("--max-path-searches") + 1] == "5" and a[a.index("--method") + 1] == "minmax"
+    a = _find_channels(client, "[Cl-].CBr>>ClC.[Br-]", 1, _page_params(op, "GSES", {"max_path_searches": 5}))
+    assert a[a.index("--max-path-searches") + 1] == "5" and a[a.index("--method") + 1] == "gses"
 
 
 def test_minmax_rounds_keep_the_cap_and_time_for_each_rounds_search():
@@ -328,7 +328,7 @@ def test_the_run_view_follows_each_search_by_its_stream_and_says_where_its_ts_we
     v = run_view(out, "done")
     by = {p["stream"]: p["outcomes"] for p in v["pairs"]}
     assert v["classified"]
-    assert by["pair_0_2"] == [{"kind": "channel", "title": "Channel 0", "barrier_kcal": round(0.05 * 627.5094740631, 1)}]
+    assert by["pair_0_2"] == [{"kind": "channel", "title": "Channel 1", "barrier_kcal": round(0.05 * 627.5094740631, 1)}]
     assert sorted(o["kind"] for o in by["pair_1_8"]) == ["channel", "offtarget"]
 
 
@@ -340,3 +340,102 @@ def test_a_live_plot_never_carries_nan_to_the_browser():
                                  "monitors": {"branch-0": {"plot": {"x": [float("nan"), 1.0], "y": [0.0, float("inf")]}}}})
     assert json.loads(json.dumps(out, allow_nan=False))["plot"]["x"] == [None]
     assert out["monitors"]["branch-0"]["plot"] == {"x": [None, 1.0], "y": [0.0, None]}
+
+
+# ---- a channel's distinct TS conformers (results._ts_conformers; Jan: "per channel, if we have multiple unique
+# conformers we should also show them") -----------------------------------------------------------------------
+def _ts_node(coords, hartree):
+    import numpy as np
+    from types import SimpleNamespace
+
+    geom = np.asarray(coords, dtype=float)
+    st = SimpleNamespace(geometry=geom, symbols=["C", "O", "C"], to_xyz=lambda: f"3\n\nC 0 0 0\nO 1 0 0\nC 2 0 0\n")
+    return SimpleNamespace(structure=st, energy=hartree, _cached_energy=hartree)
+
+
+def test_a_channel_lists_each_distinct_ts_conformer_once_lowest_first():
+    from mepd.web.results import _ts_conformers
+
+    chair = [[0, 0, 0], [2.6, 0, 0], [2.6, 3.4, 0]]
+    boat = [[0, 0, 0], [2.6, 0, 0], [0.4, 3.9, 1.5]]
+    floor = -1.0
+    members = {
+        "ts_pair_2_10_leaf_0": _ts_node(boat, floor + 37.7 / 627.5095),
+        "ts_pair_1_7_leaf_0": _ts_node(chair, floor + 32.8 / 627.5095),
+        "ts_pair_3_12_leaf_0": _ts_node(chair, floor + 32.8 / 627.5095 + 1e-7),   # the chair again, from another pair
+        "ts_pair_9_9_leaf_0": None,                                                # a member whose TS file is gone
+    }
+    out = _ts_conformers(list(members), {k: v for k, v in members.items() if v is not None}, floor)
+    assert [round(c["barrier_kcal"], 1) for c in out] == [32.8, 37.7]
+    assert out[0]["members"] == ["ts_pair_1_7_leaf_0", "ts_pair_3_12_leaf_0"] and out[0]["id"] == "raw_ts_pair_1_7_leaf_0"
+    assert out[1]["members"] == ["ts_pair_2_10_leaf_0"] and out[1]["xyz"].startswith("3\n")
+    # within 0.1 kcal/mol but another geometry: still two conformers
+    twin = _ts_conformers(["a", "b"], {"a": _ts_node(chair, floor), "b": _ts_node(boat, floor + 1e-6)}, floor)
+    assert len(twin) == 2
+
+
+# ---- partners built (Jan, 2026-12-03: "build product/reactant structures in the frame of the other") --------------
+def test_the_page_reads_a_comparisons_built_pairs_each_its_own_reactant_and_product(tmp_path, monkeypatch):
+    """A comparison run with --pair-from saves its ranked built pairs (built_pairs/): the page shows pair k as reactant k
+    with product k, by rank, each named by what was built from what; the pools' keep list goes with the run."""
+    import mepd.web.channel_guide as cg
+    from qcdata import Structure
+
+    from mepd.atom_mapping import mechanism_key
+
+    out = tmp_path / "out"
+    (out / "conformers").mkdir(parents=True)
+    for side, frames, es in (("start", [HCN], "-93.10\n"), ("end", [HNC], "-93.07\n")):
+        (out / "conformers" / f"{side}.xyz").write_text(_xyz(frames))
+        (out / "conformers" / f"{side}_pool.xyz").write_text(_xyz(frames))
+        (out / "conformers" / f"{side}_pool.energies").write_text(es)
+    (out / "keep_conformers.json").write_text(json.dumps({"start": [0]}))
+    st = lambda f: Structure.from_xyz(_xyz([f]))           # noqa: E731
+    key = mechanism_key(st(HCN), st(HNC))
+    bp = out / "built_pairs"
+    bp.mkdir()
+    # built_0: a product built from reactant 0; built_1: a reactant built from product 0 (its own geometry, no energy)
+    moved = lambda f: [[a[0], a[1], a[2] + 0.01, a[3]] for a in f]     # noqa: E731
+    (bp / "start.xyz").write_text(_xyz([HCN, moved(HCN)]))
+    (bp / "end.xyz").write_text(_xyz([moved(HNC), HNC]))
+    (bp / "built_pairs.json").write_text(json.dumps({"metric": "snap-gi-xtb", "floor_kcal": -1, "entries": [
+        {"label": "built_0", "built_from": "start", "conformer": 0, "mechanism": key, "barrier_kcal": 40.0, "searched": False},
+        {"label": "built_1", "built_from": "end", "conformer": 0, "mechanism": key, "barrier_kcal": 55.5, "searched": True}]}))
+    v = cg.guide_view(out, "done")
+    assert v["stage"] == "ready" and len(v["start"]) == 2 and len(v["end"]) == 2
+    assert v["pairs"] == [[0, 0, 0, 40.0, False], [1, 1, 0, 55.5, False]]
+    assert [b["label"] for b in v["built"]] == ["built_0", "built_1"] and v["built"][1]["from"] == "end"
+    assert v["keep"] is None and v["pool_keep"] == {"start": [0]}
+    assert v["start"][0]["energy"] == -93.10 and v["start"][1]["energy"] is None      # a sampled one, a built one
+    monkeypatch.setattr(cg, "_run_floor", lambda *a, **k: None)
+    r = cg.run_view(out, "running")
+    assert [(p["stream"], p["start"], p["end"]) for p in r["pairs"]] == [("pair_1_3", 1, 1)]   # only built_1 searched
+
+
+def test_the_guided_run_searches_chosen_built_pairs_from_the_comparison(tmp_path):
+    from mepd.web.operations import ChannelsParams, _build_channels
+    from mepd.web.workspace import WorkspaceError
+
+    a = {"id": "s_a", "charge": 0, "multiplicity": 1, "name": "A"}
+    b = {"id": "s_b", "charge": 0, "multiplicity": 1, "name": "B"}
+    jdir = tmp_path / "j_run"
+    cmp = _setup_job(tmp_path, "j_cmp")
+    (Path(cmp["output_dir"]) / "built_pairs").mkdir()
+    (Path(cmp["output_dir"]) / "built_pairs" / "built_pairs.json").write_text('{"entries": []}')
+
+    def ctx(jobs):
+        return SimpleNamespace(structures=[a, b], jobs=jobs, job_dir=jdir, output_dir=jdir / "output", level=lambda: {"key": "L"},
+                               endpoint_flags=lambda mode: ["--start", "A.xyz", "--end", "B.xyz"], common_flags=lambda: [])
+    jobs = {"j_setup": _setup_job(tmp_path), "j_cmp": cmp}
+    argv = _build_channels(ctx(jobs), ChannelsParams(pools_from="j_setup", pair_from="start+end", built_pairs_from="j_cmp",
+                                                    search_built=["built_1", "built_3"]))
+    assert Path(argv[argv.index("--built-pairs") + 1]) == Path(cmp["output_dir"]) / "built_pairs"
+    assert argv[argv.index("--search-built") + 1] == "built_1,built_3" and "--search-pairs" not in argv
+    assert "--build-keep-apart" not in argv          # an option, off unless asked
+    assert "--build-keep-apart" in _build_channels(ctx(jobs), ChannelsParams(pair_from="start+end", build_keep_apart=True,
+                                                                            reuse_conformers=False))
+    with pytest.raises(WorkspaceError):           # built pairs are searched with partners built
+        _build_channels(ctx(jobs), ChannelsParams(pools_from="j_setup", built_pairs_from="j_cmp", search_built=["built_1"]))
+    with pytest.raises(WorkspaceError):           # labels only
+        _build_channels(ctx(jobs), ChannelsParams(pools_from="j_setup", pair_from="start+end", built_pairs_from="j_cmp",
+                                                 search_built=["built_1; rm -rf /"]))

@@ -2,10 +2,10 @@
 
 Reaction channels finds the transition states of one reaction: not only the
 one a single path search happens to cross, but the others that the two ends'
-conformers and atom mappings lead to, each checked by an IRC. The reaction box
-on the first screen (**Find its TSs**) runs it with the default settings.
-**Path › Reaction channels** (or `#/channels/new`) takes you through it step
-by step, so you can see and choose what gets searched.
+conformers and atom mappings lead to, each checked by an IRC.
+**Reaction channels** in the rail (or `/channels`; **Start** on Home opens it
+with the reaction typed there) takes you through it step by step, so you can
+see and choose what gets searched.
 
 The guided setup draws both ends in one 3D scene: reactant conformers on the
 left, product conformers on the right, each at a height set by its energy above
@@ -18,6 +18,10 @@ by dots: `C=CCOC=C>>C=CCCC=O`, or `CC=O.O.O>>CC(O)O.O` for a hydration with a
 second water. Names such as water work too. Under **More** you can upload your
 own geometry for each end (.xyz) instead.
 
+To draw the reaction instead, use **Draw** in the rail ([ReShiki](reshiki),
+a drawing editor by Ameyanagi and contributors), then **Send to › Reaction
+channels**.
+
 A reaction path keeps every atom, so both sides must hold the same atoms and
 the same total charge; the page says what differs and goes no further until
 they match.
@@ -25,6 +29,23 @@ they match.
 **Spin.** The whole search runs on one surface: both ends, every path and every
 TS have the same multiplicity. By default it is the reactants' own (O₂ written
 `O=O` counts as a triplet); **Lowest** or a number are under More.
+
+## Conformer changes
+
+With the same molecule on both sides there is no reaction to find, and the
+page stops there. Turn on **Conformer changes** to search between that
+molecule's conformers instead. Both ends share one pool, each pair of different
+conformers is searched once (a pair's mirror image counts as the pair), and
+every TS whose IRC joins two different conformers is a result. A step that only
+exchanges equivalent atoms, such as a methyl turning by 120°, is kept and
+marked. Conformers are told apart as the pools tell them apart (snap-RMSD below
+the dedup RMSD; mirror images are different conformers), and barriers are
+measured from the lowest conformer found.
+
+A SMILES or a drawing has no conformation, so the search covers the sampled
+conformers, not a pose you drew. Two .xyz files of one molecule search from
+the first conformer to the second, with direct, multi-step and off-target
+steps as for a reaction. On the command line: `mepd channels --conformer-changes`.
 
 ## Conformers
 
@@ -53,14 +74,31 @@ reactant and product conformers sit side by side in two viewers you can turn and
 zoom, each over a strip of every conformer of that end sorted by energy; click
 a tile, step with ‹ ›, or click a conformer in the scene. The conformers are
 turned onto each end's lowest one, so stepping through them keeps the view.
-**Leave out** drops one from what gets compared; **Leave out those more than
-… kcal/mol above their end's lowest** drops many at once. Barriers are still
+**Leave out** drops one from what gets compared; **Leave out conformers above
+… (kcal/mol over their end's lowest)** drops many at once. Barriers are still
 measured from the lowest reactant conformer, even one you left out.
 
 **Compare N pairs** then compares every kept reactant conformer with every kept
 product conformer, mechanism by mechanism (next step): seconds for tens of
 pairs, minutes for hundreds. **Stop** while it compares keeps the conformers, so
 you can leave out more and compare again.
+
+By default every kept reactant conformer is paired with every kept product
+conformer. **Advanced: pair each conformer with its partner built** (under How
+pairs are compared) instead pairs each kept conformer with the other end built
+in its frame: the product in each reactant conformer's, the reactants in each
+product conformer's (each atom where it is, the new bonds pulled to length,
+minimized; bonds that break are kept at least 3.2 Å apart while it first
+relaxes, so separate pieces do not fall back together). Each pair then starts
+where it reacts. It is for reactions whose sampled ends are far from reacting:
+butadiene + ethene's lowest conformer is s-trans, which cannot close the ring
+in one step, while the reactants built from cyclohexene are s-cis butadiene
+over ethene. Built pairs do not make the search certain: on butadiene + ethene,
+one run's built pairs reached the concerted Diels-Alder TS (26.3 kcal/mol,
+g-xTB) and another's only routes in steps. Built pairs are few, so all are
+proposed as paths; their ranking (the energy along an unrelaxed interpolation)
+is a rough guess. On the command line: `--pair-from start+end
+--build-keep-apart`.
 
 ## Mechanisms
 
@@ -128,7 +166,17 @@ first, each as high as its highest TS. The scene draws them side by side at
 their energies, the lowest in front, with the selected one's numbers and TS
 structures; click one, in the scene or the list, for its steps (ΔE‡ from the
 species before each step, TS from the lowest reactant structure). **Open** on
-a step shows its TS and IRC on the Results tab. The path searches, and where
+a step shows its TS and IRC on the Results tab.
+
+A channel, or a step of a route, often holds TSs from several path searches.
+Those that are different structures are its **TS conformers**: on the
+Claisen, the lowest channel's chair TS at 32.8 kcal/mol and a second at 37.7.
+Two searches count as one conformer when their energies agree within
+0.1 kcal/mol and their geometries match (a mirror image counts as the same).
+The step's TS energy is its lowest conformer's. The list shows each with how
+many searches reached it, and the scene draws the others as beads above the
+lowest, at their own energies; pick one to see it. The Results tab lists them
+on the channel's entry. Bonds being made and broken are drawn dashed. The path searches, and where
 each led, are folded under the list. **Choose other paths** goes back to the
 list of paths with these ones locked in.
 

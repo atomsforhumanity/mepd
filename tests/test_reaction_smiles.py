@@ -163,7 +163,6 @@ def test_a_new_stereocentre_keeps_its_handedness_in_the_rebuilt_product():
     arrangement, and its new C-OH centre must come out as the SMILES says
     (pulling bonds to length had inverted it, and the product was then
     placed on its own, far from the reactants)."""
-    pytest.importorskip("slapmapper")
     from mepd.reaction_smiles import _stereo_centres, _stereo_of, reaction_pair
 
     pair = reaction_pair("CC(C)=O.O=Cc1ccc(cc1)[N+](=O)[O-].OC(=O)[C@@H]1CCCN1"

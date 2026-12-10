@@ -10,8 +10,8 @@ import { useStore, prefs, state, set, select, toast, update, openTab } from './s
 export const QUESTS = [
   // The first chain (Welcome.js steps).
   { id: 'molecule', short: 'Molecule', title: 'A molecule', blurb: 'Pick one, or build your own.', after: [], opens: { tabs: ['design'] }, start: { tab: 'design' } },
-  { id: 'reactor', short: 'Reactor', title: 'The reactor', blurb: 'Heat it, squeeze it, pull atoms.', after: ['molecule'], start: { tab: 'welcome' } },
-  { id: 'reaction', short: 'Reaction', title: 'A reaction', blurb: 'Catch bonds changing.', after: ['reactor'], start: { tab: 'welcome' } },
+  { id: 'reactor', short: 'Reactor', title: 'The reactor', blurb: 'Heat it, squeeze it, pull atoms.', after: ['molecule'], start: { tab: 'reactor-setup' } },
+  { id: 'reaction', short: 'Reaction', title: 'A reaction', blurb: 'Catch bonds changing.', after: ['reactor'], start: { tab: 'reactor-setup' } },
   { id: 'barrier', short: 'Barrier', title: 'Barrier', blurb: 'How hard the step is.', after: ['reaction'],
     // Done once a barrier is found (a TS whose IRC joins the ends), not when a search only ran.
     uses: ['tsopt', 'design-tsopt'],
@@ -147,7 +147,7 @@ export function announceUnlocks() {
   const tools = fresh.filter((id) => !['molecule', 'reactor', 'reaction'].includes(id));
   if (!tools.length) return;
   const names = tools.map((id) => BY_ID[id].short);
-  toast(`New tool${names.length > 1 ? 's' : ''}: ${names.join(' · ')}`, 'ok', 8000, { label: 'See tools', run: () => openTab('welcome') });
+  toast(`New tool${names.length > 1 ? 's' : ''}: ${names.join(' · ')}`, 'ok', 8000, { label: 'See tools', run: () => set({ view: { ...state.view, drawer: 'learn' } }) });
 }
 
 // The most recent finished barrier search (its job), if any.

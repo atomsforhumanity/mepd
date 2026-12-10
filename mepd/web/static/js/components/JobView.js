@@ -3,6 +3,8 @@
 import { Component, html, useEffect, useMemo, useRef, useState } from '../lib.js';
 import { api, attempt, refreshState } from '../api.js';
 import { familyOf, goBack, guideView, historyDepth, openGuide, openJob, pageJobId, prefs, select, set, state, toast, update, useStore } from '../store.js';
+import { jobTool, toolStart } from '../tools.js';
+import { FurtherReading } from './FurtherReading.js';
 import { JobPill, STATUS_LABEL, copy, steeringOf, downloadText, entryToXyz, fmtDuration, fmtKcal, jobElapsed, reactionOfEdge, safeName, structureName, subsetXyz, tsFrameIndex } from '../util.js';
 import { EnergyPlot } from './EnergyPlot.js';
 import { ParamForm, clampToSchema, defaultsFor, rememberValues, rememberedValues } from './ParamForm.js';
@@ -13,6 +15,7 @@ import { ChannelsMap } from './ChannelsMap.js';
 import { OptTree } from './OptTree.js';
 import { ReactorLive } from './ReactorLive.js';
 import { ComplexLive } from './ComplexLive.js';
+import { SegsmLive } from './SegsmLive.js';
 import { ReactionTable, SpawnedSearches } from './Reactions.js';
 import { ReactorStory } from './ReactorStory.js';
 import { RetroRoutes } from './Retro.js';
@@ -39,7 +42,7 @@ function livePaths(progress, now) {
   if (!Object.keys(streams).length && progress?.chain) streams.main = progress.chain;  // older jobs
   const out = [];
   for (const [name, st] of Object.entries(streams)) {
-    if (st.kind === 'queue' || st.kind === 'kinetics' || st.kind === 'phase') continue;   // whole-state streams: AsyncLive and the live network show them
+    if (st.kind === 'queue' || st.kind === 'kinetics' || st.kind === 'phase' || st.kind === 'segsm') continue;   // whole-state streams: AsyncLive, the live network and SegsmLive show them
     const age = st.updated ? now - st.updated : Infinity;
     const state = st.finished ? (st.status === 'failed' ? 'failed' : 'done') : age < 30 ? 'running' : 'idle';
     if (st.kind === 'morph') {
@@ -195,6 +198,7 @@ function LivePanel({ job }) {
       ${nano && html`<${SpawnedSearches} job=${job} />`}
       ${fg && (fg.kind === 'minimization' || fg.kind === 'sampling') && html`<${MinimizationLive} job=${job} fg=${fg} />`}
       <${AsyncLive} progress=${progress} />
+      ${Object.values(progress?.streams || {}).some((st) => st.kind === 'segsm') && html`<${SegsmLive} job=${job} progress=${progress} />`}
       ${(reactions.length > 0 || job.op === 'graph-enumeration') && html`<${NetworkLive} job=${job} reactions=${reactions} />`}
       ${fg && fg.kind !== 'minimization' && fg.kind !== 'sampling' && html`
         <div class="card-block live-path">
@@ -539,8 +543,8 @@ function ResultPanel({ job }) {
         </div>
       </div>
       ${(result.barrier_warnings || []).map((w) => html`<p class="error-box small">⚠ ${w}</p>`)}
-      ${result.ts_tally && html`<${TsTally} t=${result.ts_tally} />`}
-      <${PathsOverview} result=${result} current=${entryId} onPick=${setEntryId} />
+      ${result.ts_tally && html`<${TsTally} t=${result.conformer_changes ? {} : result.ts_tally} />`}
+      <${PathsOverview} result=${result} current=${entryId} onPick=${setEntryId} jobId=${job.id} />
       ${job.op === 'nanoreactor' && html`<${SpawnedSearches} job=${job} />`}
       ${result.nanoreactor && html`<${ReactionTable} job=${job} reactions=${result.nanoreactor.reactions} />`}
       ${result.retro && html`<${RetroRoutes} job=${job} retro=${result.retro} />`}
@@ -563,6 +567,11 @@ function ResultPanel({ job }) {
               ${entry.barrier_kcal != null && html`<span class="badge accent">ΔE‡ ${fmtKcal(entry.barrier_kcal)} kcal/mol</span>`}
             </div>
             ${entry.note && html`<div class="small mono muted note">${entry.note}</div>`}
+            ${(entry.ts_conformers || []).length > 1 && html`<div class="entry-confs small" title="Distinct TS conformers among the TS searches grouped here (energies from the lowest reactant structure); each opens its own TS and IRC">
+              <span class="muted">${entry.ts_conformers.length} TS conformers</span>
+              ${entry.ts_conformers.map((c) => html`<button type="button" class="chg-conf" onClick=${() => setEntryId(c.id)}
+                title=${`${c.label}${c.members.length > 1 ? `, and ${c.members.length - 1} more path search${c.members.length > 2 ? 'es' : ''} that reached it` : ''}`}>
+                ${fmtKcal(c.barrier_kcal)}${c.members.length > 1 && html`<small>×${c.members.length}</small>`}</button>`)}</div>`}
             <${Viewer3D} frames=${frameXyz} frame=${frame} labels=${labels && atomNumbers} labelBase=${1} height=${300} system=${job.qmmm} orbitals=${entry.subsystem ? { ...jobChem(job), charge: entry.subsystem.charge, multiplicity: entry.subsystem.multiplicity } : jobChem(job)} />
             ${multi && html`
               <div class="frame-bar">
@@ -585,8 +594,11 @@ function ResultPanel({ job }) {
               : html`<button class="btn small" onClick=${() => downloadText(`${safeName(entry.label)}.xyz`, entryToXyz(entry))}>download</button>`}
               <span class="divider"></span>
               ${multi ? html`
-                <button class="btn small primary" onClick=${() => importEntry('endpoints', { connect: true })}
-                  title="Add both ends to Explore and connect them with an edge carrying this result">Add ends + edge to Explore</button>
+                ${result.conformer_changes
+                  ? html`<button class="btn small primary" onClick=${() => importEntry('endpoints', { connect: true })}
+                      title="Both ends to Explore as conformers of the molecule (no edge: both ends are one molecule)">Add ends to Explore</button>`
+                  : html`<button class="btn small primary" onClick=${() => importEntry('endpoints', { connect: true })}
+                      title="Add both ends to Explore and connect them with an edge carrying this result">Add ends + edge to Explore</button>`}
                 ${entry.ts_index != null && html`<button class="btn small" onClick=${() => importEntry('ts')}>Add TS to Explore</button>`}
                 <button class="btn small ghost" onClick=${() => importEntry('one', { frame })}>Add this frame to Explore</button>`
               : inGraph.has(entry.id)
@@ -705,10 +717,10 @@ function MinmaxRounds({ rows }) {
   const what = (r) => r.move === 'pair' ? `${r.species} → ${r.to}${r.via ? ` (${r.via})` : ''}`
     : r.move === 'lead' ? `from ${r.species} to the product${r.via ? ` (${r.via})` : ''}`
     : r.move === 're-choose' ? `${r.alternative} at ${r.decision}${r.score_above_chosen_kcal != null ? ` (scored ${r.score_above_chosen_kcal >= 0 ? '+' : ''}${r.score_above_chosen_kcal.toFixed(1)})` : ''}`
-    : r.move === 'MINMAX' ? 'the MINMAX search' : (r.move || '');
+    : r.move === 'MINMAX' ? 'the first search' : (r.move || '');
   return html`
     <section class="minmax-rounds">
-      <h3 class="section-title">MINMAX rounds</h3>
+      <h3 class="section-title">Rounds</h3>
       <table class="small">
         <thead><tr><th>Round</th><th>Searched</th><th title="The lowest TS that round found (kcal/mol)">Lowest new TS</th><th title="The best route's highest TS after the round (kcal/mol)">Best route</th></tr></thead>
         <tbody>${rows.map((r) => html`<tr class=${r.improved ? 'improved' : ''}>
@@ -732,14 +744,14 @@ function ChannelsFollowUps({ job, built = null }) {
     .sort((a, b) => b.created - a.created), [runsKey]);
   const op = operations.find((o) => o.key === 'channels-more' && o.available);
   if (!op || job.status !== 'done' || job.op !== 'channels') return null;
-  if (job.params?.search === 'minmax') {
+  if (job.params?.search === 'minmax' || job.params?.search === 'gses') {
     const only = new Set(['path_searches', 'workers']);
     const props = Object.fromEntries(Object.entries(op.schema.properties).filter(([k]) => only.has(k)));
-    props.path_searches = { ...props.path_searches, title: 'Rounds', description: 'How many more MINMAX rounds (each one more search).' };
+    props.path_searches = { ...props.path_searches, title: 'Rounds', description: 'How many more rounds (each one more search).' };
     return html`
       <section class="followups">
         <h3 class="section-title">Next steps</h3>
-        <${FollowUpCard} op=${{ ...op, schema: { ...op.schema, properties: props }, summary: 'More rounds: MINMAX again from any species reached below the best route, else from the next pair down a ranked choice above its highest step.' }}
+        <${FollowUpCard} op=${{ ...op, schema: { ...op.schema, properties: props }, summary: 'More rounds: the same search again from any species reached below the best route, else from the next pair down a ranked choice above its highest step.' }}
           job=${job} runs=${runs.filter((r) => r.op === op.key)} initial=${{ path_searches: 3 }}
           note="A lower route found by a round joins this page as one more channel." />
       </section>`;
@@ -1147,7 +1159,7 @@ export function JobView({ jobId: openedId }) {
   return html`
     <div class="job-view">
       <div class="view-head">
-        <button class="btn-icon" title=${historyDepth() > 0 ? 'Back' : 'All calculations'} onClick=${() => goBack({ tab: 'jobs', jobId: null })}>←</button>
+        <button class="btn-icon" title=${historyDepth() > 0 ? 'Back' : jobTool(job) ? 'Back to its tool' : 'All calculations'} onClick=${() => goBack(jobTool(job) ? guideView(job) || toolStart(jobTool(job)) : { tab: 'jobs', jobId: null })}>←</button>
         <div class="job-head-main">
           <h2>${job.title}<${Why} id=${`op.${job.op}`} label=${job.title} /></h2>
           ${simple ? html`<div class="small muted">${page.status === 'done' ? '' : html`<span class=${`pill ${page.status}`}>${STATUS_LABEL[page.status]}</span> `}${targets.map((t) => t.label).join(', ')}${' · '}<a href="#" onClick=${(e) => { e.preventDefault(); setTab('result'); }}>All results</a></div>` : html`<div class="small muted">
@@ -1161,6 +1173,7 @@ export function JobView({ jobId: openedId }) {
               onClick=${(e) => { e.preventDefault(); select({ structures: [t.id] }); set({ view: { tab: 'graph', jobId } }); }}>${t.label}</a>`)}`}
           </div>`}
         </div>
+        ${jobTool(job) && html`<${FurtherReading} topic=${jobTool(job)} />`}
         ${simple ? html`<details class="more-menu"><summary title="Run again, download, delete">⋯</summary><${JobControls} job=${run} /></details>`
           : html`<${JobControls} job=${run} />`}
       </div>

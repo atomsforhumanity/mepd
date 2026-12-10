@@ -18,6 +18,7 @@ from typing import Callable, Optional
 
 import numpy as np
 
+from mepd.addons import pip_install
 from mepd.retro import chem
 
 
@@ -119,7 +120,7 @@ class _Templates:
             if importlib.util.find_spec("onnxruntime") is None:
                 if say:
                     say("onnxruntime is not installed: templates are ranked by how often they occur "
-                        "(pip install 'mepd[retro]' for the policy network).")
+                        "(reinstall mepd for the policy network).")
             else:
                 import onnxruntime as ort
 
@@ -449,12 +450,12 @@ def _aizynth(**options):
 PROPOSERS: dict[str, Proposer] = {p.name: p for p in [
     Proposer("templates", "Templates",
              "USPTO reaction templates (rdchiral) ranked by AiZynthFinder's policy network, run here. Seconds.",
-             _templates, packages=("rdchiral",), install="pip install 'mepd[retro]'",
+             _templates, packages=("rdchiral",), install=pip_install(),
              options={"policy": True, "filter": True, "top_templates": 50, "filter_cutoff": 0.05},
              references=("search", "templates")),
     Proposer("reactiont5", "ReactionT5",
              "A local T5 language model trained to write the reactants of a product (beam search). Seconds.",
-             _reactiont5, packages=("transformers", "torch"), install="pip install 'mepd[retro-ml]'",
+             _reactiont5, packages=("transformers", "torch"), install=pip_install("ml"),
              options={"model": "sagawa/ReactionT5v2-retrosynthesis", "beams": 10, "roundtrip": True,
                       "device": "auto"},
              references=("search", "reactiont5")),
@@ -477,5 +478,8 @@ def make(name: str, **options) -> Callable[[str, int], list[Step]]:
         raise ValueError(f"unknown retrosynthesis method {name!r}; choose from {', '.join(PROPOSERS)}") from None
     problem = p.problem()
     if problem:
+        missing = [m for m in p.packages if importlib.util.find_spec(m) is None]
+        if missing:     # an add-on: the CLI says which one in one line (mepd.addons)
+            raise ModuleNotFoundError(problem, name=missing[0])
         raise RuntimeError(problem)
     return p.factory(**options)

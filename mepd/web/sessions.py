@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shutil
@@ -295,7 +296,10 @@ class Sessions:
         for key in [k for k in self._open if vdir in Path(k).parents]:
             sess = self._open.pop(key)
             sess.jobs.closed = True  # a result still being parsed must not write the folder back
-            await sess.stop()
+            try:
+                await sess.stop()
+            except Exception:   # a job that would not stop must not keep the workspace from being deleted
+                logging.getLogger(__name__).exception("deleting visitor %s: could not stop %s", visitor, key)
             for box in sandbox.running(key):
                 sandbox.stop(box["id"])
         self._wake_all()

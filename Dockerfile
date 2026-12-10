@@ -27,6 +27,9 @@
 #   retro     retrosynthesis data (deploy/docker/retro-data.txt, from our mirror
 #             or Zenodo/figshare) and AiZynthFinder's env. Depends only on
 #             pybase, the manifest and mepd/retro/{data,aizynth,stock}.py.
+#   reshiki   ReShiki's drawing editor (reshiki.com, by Ameyanagi and ReShiki
+#             contributors, MIT OR Apache-2.0), the pinned npm package,
+#             sha512-checked and unpacked by mepd/reshiki.py, served unchanged
 #   deps      a Python venv with mepd's locked dependencies, not mepd itself
 #   stock     the retrosynthesis stocks' lookup indexes (ZINC: 80 MB)
 #   models    AIMNet2 and ANI-2x weights; needs the deps to load
@@ -154,6 +157,16 @@ ENV UV_PYTHON_INSTALL_DIR=/opt/python \
     UV_LINK_MODE=copy
 # 3.12 for mepd; 3.11 for AiZynthFinder's own env (it needs Python < 3.13).
 RUN uv python install 3.12 3.11
+
+# ------------------------------------------------------------------- reshiki
+# ReShiki (https://reshiki.com, https://github.com/Ameyanagi/ReShiki), by Ameyanagi and ReShiki contributors,
+# MIT OR Apache-2.0: the editor behind the web app's Draw. mepd/reshiki.py (standard library only) downloads the
+# pinned @ameyanagi/reshiki tarball, checks its sha512 before unpacking, refuses unsafe members, and pre-gzips the
+# .wasm; its licence texts and NOTICE stay in dist/licenses. Depends only on pybase and that one file.
+FROM pybase AS reshiki
+COPY mepd/reshiki.py /tmp/build/reshiki.py
+RUN "$(uv python find 3.12)" -I /tmp/build/reshiki.py --fetch /opt/reshiki/0.17.1 \
+ && test -f /opt/reshiki/0.17.1/dist/licenses/LICENSE && test -f /opt/reshiki/0.17.1/dist/licenses/NOTICE
 
 # ---------------------------------------------------------------------- axtb
 FROM pybase AS axtb
@@ -390,6 +403,8 @@ RUN --mount=type=bind,from=linus,source=/wheels,target=/tmp/linus \
     if ls /tmp/linus/*.whl >/dev/null 2>&1; then \
       uv pip install --no-deps --no-cache --python /opt/mepd/venv/bin/python /tmp/linus/*.whl; fi
 RUN ln -s /opt/tools/bin/crest /opt/tools/bin/xtb /opt/tools/bin/packmol /usr/local/bin/
+# ReShiki's editor (stage reshiki), late so a new version re-sends only these 90 MB.
+COPY --from=reshiki /opt/reshiki /opt/reshiki
 COPY --chmod=755 deploy/docker/entrypoint.sh /usr/local/bin/mepd-entrypoint
 
 ARG FAIRCHEM_MODELS
@@ -402,6 +417,7 @@ ENV PATH=/opt/mepd/venv/bin:/usr/local/bin:/usr/bin:/bin \
     GSM_EXECUTABLE=/opt/gsm/bin/gsm \
     MEPD_PSI4_PYTHON=/opt/psi4/bin/python \
     MEPD_RETRO_DATA=/opt/mepd/retro \
+    MEPD_RESHIKI_DIR=/opt/reshiki/0.17.1 \
     MEPD_NO_DOWNLOAD=1 \
     MEPD_WEB_STATE_DIR=/data/state \
     OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 \

@@ -364,7 +364,6 @@ def test_embed_puts_another_geometry_of_the_solute_into_the_system():
 
 
 def test_reaction_maps_an_end_given_in_another_atom_order():
-    pytest.importorskip("slapmapper")
     from mepd.cli_qmmm import _end_onto_start, _reorder
 
     a = _propanol()

@@ -62,7 +62,7 @@ def _disregard_stereochem(inputs: RunInputs) -> bool:
     return bool(getattr(inputs.path_min_inputs, "disregard_stereochem", False))
 
 
-PATH_METHODS = ["NEB", "FNEB", "FSM-TS", "MLPGI", "NEB-DLF", "GEOMETRIC-NEB", "GSM"]
+PATH_METHODS = ["NEB", "FNEB", "FSM-TS", "MLPGI", "NEB-DLF", "GEOMETRIC-NEB", "GSM", "SE-GSM"]
 DEFAULT_CONSECUTIVE_SAME_PAIR_SPLIT_LIMIT = 5
 DEFAULT_CYCLE_REVISITS = 5  # see NEBInputs.recursive_cycle_revisits
 
@@ -1020,14 +1020,16 @@ class MSMEP:
                 set_monitor_verdict("unresolved")
                 return leaf, []
 
-        if is_identical(
+        cc_cutoff = getattr(self.inputs.path_min_inputs, "conformer_rmsd_cutoff", None) \
+            if getattr(self.inputs.path_min_inputs, "conformer_changes", False) else None
+        if (is_identical(
             self=input_chain[0],
             other=input_chain[-1],
             fragment_rmsd_cutoff=self.inputs.chain_inputs.node_rms_thre,
             kcal_mol_cutoff=self.inputs.chain_inputs.node_ene_thre,
             verbose=False,
             disregard_stereochem=_disregard_stereochem(self.inputs),
-        ):
+        ) if cc_cutoff is None else _same_conformer(input_chain[0], input_chain[-1], cc_cutoff)):
             self._say(identical_msg)
             return _empty_leaf(tree_node_index, status="identical_endpoints"), []
 
@@ -1118,11 +1120,19 @@ class MSMEP:
             f"Splitting chains based on: {elem_step_results.splitting_criterion}",
             snapshot=True,
         )
-        sequence_of_chains = self.make_sequence_of_chains(
-            chain=chain_trajectory[-1],
-            split_method=elem_step_results.splitting_criterion,
-            minimization_results=elem_step_results.minimization_results,
-        )
+        explicit = getattr(root_neb_obj, "split_points", None)
+        if explicit:
+            # The path method named its split points itself (SE-GSM: where its string stopped): the pieces are
+            # the pairs between them, nothing read off the path's energies.
+            ends = [chain_trajectory[-1][0], *explicit, chain_trajectory[-1][-1]]
+            sequence_of_chains = [self._make_chain_frag(chain=chain_trajectory[-1], geom_pair=pair, ind_pair=(None, None))
+                                  for pair in pairwise(ends)]
+        else:
+            sequence_of_chains = self.make_sequence_of_chains(
+                chain=chain_trajectory[-1],
+                split_method=elem_step_results.splitting_criterion,
+                minimization_results=elem_step_results.minimization_results,
+            )
         kept, offtarget = self._split_pieces_on_target(input_chain, sequence_of_chains)
         if len(kept) < len(sequence_of_chains):
             # direct_only: no compute on legs between two other species
@@ -1468,6 +1478,17 @@ class MSMEP:
                 initial_chain=initial_chain,
                 engine=self.inputs.engine,
                 parameters=self.inputs.path_min_inputs,
+            )
+        elif path_method == "SE-GSM":
+            from mepd.pathminimizers.segsm import SEGSMPath
+
+            self._say("Using single-ended GSM (split first at the string's end, remap)")
+            n = SEGSMPath(
+                initial_chain=initial_chain,
+                engine=self.inputs.engine,
+                parameters=self.inputs.path_min_inputs,
+                gi_inputs=self.inputs.gi_inputs,
+                optimizer=self._build_neb_optimizer(),
             )
         elif path_method == "GSM":
             from mepd.pathminimizers.gsm import GSM
@@ -1941,3 +1962,11 @@ def _parallel_recursive_step_worker_from_payload(
                 max_depth=max_depth,
                 attempted_pairs_payload=attempted_pairs_payload,
             )
+
+
+def _same_conformer(a, b, rmsd_cutoff: float) -> bool:
+    """--conformer-changes (mepd.conformer_changes): two ends are one conformer, not just one molecule (the
+    node RMSD/energy windows would call different conformers one)."""
+    from mepd.conformer_changes import same_conformer, same_molecule
+
+    return same_molecule(a, b) and same_conformer(a, b, rmsd_cutoff)

@@ -63,6 +63,24 @@ def _alive(pid: int, jdir: Path) -> bool:
         return True   # no /proc (macOS): trust the pid
 
 
+def _descendants(pid: int) -> list[int]:
+    """Every process under `pid`, children first (Linux /proc; [] elsewhere)."""
+    kids: dict[int, list[int]] = {}
+    for d in Path("/proc").glob("[0-9]*") if Path("/proc").is_dir() else []:
+        try:
+            stat = (d / "stat").read_text()
+            ppid = int(stat[stat.rindex(")") + 2:].split()[1])
+        except (OSError, ValueError, IndexError):
+            continue
+        kids.setdefault(ppid, []).append(int(d.name))
+    out, todo = [], list(kids.get(pid, []))
+    while todo:
+        p = todo.pop()
+        out.append(p)
+        todo += kids.get(p, [])
+    return out
+
+
 def _find_run(jdir: Path) -> Optional[int]:
     """The pid of a mepd run whose command line names `jdir` (Linux)."""
     for d in Path("/proc").glob("[0-9]*") if Path("/proc").is_dir() else []:
@@ -497,6 +515,10 @@ class JobManager:
             target_sets = [(structure_ids, edge_ids)]
         elif dry_run and op.target == "pair" and not edge_ids and len(structure_ids) == 2:
             target_sets = [(list(structure_ids), [])]  # don't create an edge just to preview
+        elif op.target == "pair" and not edge_ids and len(structure_ids) == 2 \
+                and structure_ids[0] == structure_ids[1] and getattr(parsed, "conformer_changes", False):
+            # Conformer changes: one molecule's conformers, both ends the same node (no edge from a node to itself)
+            target_sets = [(list(structure_ids), [])]
         else:
             target_sets = self._resolve_targets(op, structure_ids, edge_ids)
         batch = new_id("b_") if len(target_sets) > 1 else None
@@ -563,7 +585,7 @@ class JobManager:
                 design = self.ws.design if op.target == "design" else None
                 if design is not None:
                     names = design.get("name") or design.get("formula") or "design"
-                title = "MINMAX path search" if getattr(parsed, "search", None) == "minmax" else op.title
+                title = {"minmax": "MINMAX path search", "gses": "GSES"}.get(getattr(parsed, "search", None), op.title)
                 created.append({
                     "id": jid, "op": op.key, "title": label or f"{title}: {names}",
                     "status": "queued", "created": time.time(), "started": None, "finished": None,
@@ -795,6 +817,15 @@ class JobManager:
             os.killpg(os.getpgid(proc.pid), sig)
         except ProcessLookupError:
             pass
+        except OSError as exc:
+            # The group could not be signalled (seen on mepd.afh.org with CREST jobs, 2026-12-03: Stop answered
+            # 500): the run itself and every process under it, one by one, so Stop still stops it.
+            log.warning("job %s: could not signal its process group (%s); signalling its processes", jid, exc)
+            for pid in [proc.pid, *_descendants(proc.pid)]:
+                try:
+                    os.kill(pid, sig)
+                except OSError:
+                    pass
 
     def retry(self, jid: str) -> dict:
         job = self.get(jid)
@@ -1042,6 +1073,8 @@ class JobManager:
         limit = explore_limit(job)
         if seeds:
             nodes.setdefault("0", seeds[0])
+        if job.get("op") == "segsm" and len(seeds) > 1:
+            nodes.setdefault("1", seeds[1])    # SE-GSM runs from either end: species 1 is the product
         known = self.ws.snapshot()["structures"]
         changed = False
         for raw in chunk[:end].splitlines():

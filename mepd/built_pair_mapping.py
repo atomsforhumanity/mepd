@@ -54,13 +54,71 @@ def _in_end_order(atom_map, start: Structure) -> Structure:
     return reorder_structure(start, inverse)
 
 
-def _minimize(guesses: list[Structure], run_inputs) -> list[Optional[Structure]]:
+# --build-keep-apart (AtomMappingInputs.build_keep_apart, off by default): a bond the build breaks: while the built
+# partner first relaxes, its two atoms are pushed apart whenever closer than this (a one-sided spring, nothing
+# beyond it), then the partner is minimized freely. Minimized at once, pieces embedded ~3 Å apart with the source's
+# shape kept (sp3 carbons still pyramidal) can fall straight back together: butadiene + ethene built from
+# cyclohexene re-formed the ring and the build was dropped (Jan, 2026-12-03).
+KEEP_APART_ANGSTROM = 3.2
+_KEEP_APART_K = 500.0   # kcal/mol/Å²
+
+
+def _keep_apart_engine(base, pairs):
+    """`base` plus the one-sided spring on `pairs` (0-based atom pairs)."""
+    from mepd.engines.modified import ModifiedEngine
+
+    k = _KEEP_APART_K / 627.509474 / ANGSTROM_TO_BOHR ** 2           # Eh/bohr²
+    r0 = KEEP_APART_ANGSTROM * ANGSTROM_TO_BOHR
+
+    @dataclasses.dataclass
+    class KeepApart(ModifiedEngine):
+        base: object = None
+
+        def __post_init__(self):
+            self._inherit()
+
+        def _term(self, nodes):
+            es, gs = [], []
+            for n in nodes:
+                x = np.asarray(n.coords, dtype=float).reshape(-1, 3)
+                e, g = 0.0, np.zeros_like(x)
+                for i, j in pairs:
+                    d = x[i] - x[j]
+                    r = float(np.linalg.norm(d))
+                    if 1e-12 < r < r0:
+                        e += 0.5 * k * (r - r0) ** 2
+                        f = k * (r - r0) * d / r
+                        g[i] += f
+                        g[j] -= f
+                es.append(e)
+                gs.append(g)
+            return np.array(es), np.array(gs)
+
+    return KeepApart(base=base)
+
+
+def _minimize(guesses: list[Structure], run_inputs, apart: Optional[list] = None) -> list[Optional[Structure]]:
     """Each guess minimized with the run's engine (one batch when the
-    engine can); None where an optimization failed."""
+    engine can); None where an optimization failed. `apart`: per guess, the
+    bonds the build breaks: such a guess is first minimized with them kept
+    apart (KEEP_APART_ANGSTROM), then freely."""
     from mepd.nodes.node import StructureNode
 
-    nodes = [StructureNode(structure=g) for g in guesses]
     keywords = {"coordsys": "cart", "maxit": 500, **(getattr(run_inputs, "geometry_optimizer_kwds", None) or {})}
+    if apart and any(apart):
+        held = []
+        for g, pairs in zip(guesses, apart):
+            if not pairs:
+                held.append(g)
+                continue
+            try:
+                traj = _keep_apart_engine(run_inputs.engine, list(pairs)).compute_geometry_optimization(
+                    StructureNode(structure=g), keywords=keywords)
+                held.append(traj[-1].structure if traj else g)
+            except Exception:
+                held.append(g)
+        guesses = held
+    nodes = [StructureNode(structure=g) for g in guesses]
     batch = getattr(run_inputs.engine, "compute_geometry_optimizations", None)
     try:
         if callable(batch):
@@ -120,7 +178,7 @@ def _build(start: Structure, end: Structure, atom_maps: list, pair_from: str, ru
 
     def build(batch):
         """Each job's kept (label, mapping, source, built), or None."""
-        guesses, embedded = [], []
+        guesses, embedded, apart = [], [], []
         for k, (_, _, source, target, want) in enumerate(batch):
             try:
                 xyz = embed_product(list(source.symbols),
@@ -129,8 +187,10 @@ def _build(start: Structure, end: Structure, atom_maps: list, pair_from: str, ru
                 continue
             guesses.append(target.model_copy(update={"geometry": np.asarray(xyz) * ANGSTROM_TO_BOHR}))
             embedded.append(k)
+            keep_apart = getattr(getattr(run_inputs, "atom_mapping_inputs", None), "build_keep_apart", False)
+            apart.append(sorted(_edges(source) - set(want)) if keep_apart else [])   # the bonds this build breaks
         out = [None] * len(batch)
-        for k, s in zip(embedded, _minimize(guesses, run_inputs) if guesses else []):
+        for k, s in zip(embedded, _minimize(guesses, run_inputs, apart) if guesses else []):
             label, m, source, target, want = batch[k]
             if s is None or frozenset(_edges(s)) != want:
                 continue

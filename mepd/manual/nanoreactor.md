@@ -1,8 +1,8 @@
 # Nanoreactor
 
 The Nanoreactor puts molecules you choose in a box, heats them and squeezes
-them, and reads off what reacts. Open it from the first screen (**Network ›
-Nanoreactor**) or at `#/reactor/new`.
+them, and reads off what reacts. Open it from the rail (**Nanoreactor**) or at `/nanoreactor`. Its page lists
+your runs, and any reactor you are steering by hand.
 
 ## What goes in
 

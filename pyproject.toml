@@ -1,11 +1,26 @@
 [project]
 name = "mepd"
 version = "0.1.0"
-description = "Minimal NEB/MSMEP/transition-state-optimization/network-completion toolkit built on the qcdata/qccompute/chemcloud stack"
-authors = [{name = "Jan", email = "janestrada7@gmail.com"}]
+description = "Reaction paths, transition states and reaction networks: path searches, TS optimization with IRC checks, conformer channels and QM/MM"
+authors = [{name = "Jan Estrada Pabon"}]
+maintainers = [{name = "Atoms for Humanity"}]
 license = "MIT"
+license-files = ["LICENSE", "mepd/_vendor/slapmapper/LICENSE"]
 readme = "README.md"
-requires-python = ">=3.10,<3.15"
+requires-python = ">=3.11,<3.15"
+keywords = ["reaction path", "transition state", "IRC", "NEB", "reaction network", "computational chemistry", "g-xTB"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Chemistry",
+]
 dependencies = [
     "chemcloud>=0.17.0",
     "geometric>=1.1",
@@ -16,110 +31,105 @@ dependencies = [
     "openbabel-wheel>=3.1.1.22",
     "pydantic>=2.8.2",
     "pysmiles>=2.0.0",
-    # [qcengine]: qccompute runs psi4, pyscf, etc. through QCEngine.
-    "qccompute[qcengine]>=0.14.0",
-    "qccodec>=0.12.0",
-    "qcinf>=0.4.1",
-    "qcdata>=0.19.0",
-    "qcref>=0.3.0",
+    # qc* stack: floors are the versions uv.lock tests, caps the minor after the newest tested
+    # (pre-1.0 minors have broken mepd before). Widen a cap in a patch release once the suite passes.
+    "qccompute>=0.22.0,<0.24",
+    "qccodec>=0.21.0,<0.23",
+    "qcinf>=0.5.1,<0.7",
+    "qcdata>=0.23.1,<0.25",
+    "qcref>=0.5.1,<0.6",
     "rdkit>=2025.3.6",
     "scipy>=1.15.3",
     "timeout-timer>=0.2.0",
     "tomli>=2.2.1",
     "tomli-w>=1.2.0",
     "typer>=0.17.4",
+    # Everything below is the default install's working set: `pip install mepd`
+    # runs the quickstarts, `mepd web` and the g-xTB level with nothing else.
+    # The ML potentials (`ml`, ~3 GB with PyTorch) and QM/MM (`qmmm`) are add-ons.
+    # mepd web: the browser app (FastAPI; its JS libraries are vendored).
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
+    "markdown>=3.5",          # the manual (docs/manual), served at /manual
+    "rich>=13.0.0",
+    # g-xTB and GFN2-xTB through ASE, with Sella and qcopt for TS searches and IRCs.
+    # axtb (g-xTB in process) has wheels for Linux x86_64 only; elsewhere mepd
+    # downloads the official g-xTB program on first use (mepd/programs.py).
+    "ase>=3.26.0",
+    "sella>=2.3.4",
+    "tblite>=0.4",
+    "qcopt>=0.2.0,<0.3",
+    "axtb>=0.1.0,<0.2; sys_platform == 'linux' and platform_machine == 'x86_64'",
+    # Atom mapping: SLAPMapper (Koda, ChemRxiv 2025, doi:10.26434/chemrxiv-2025-hthwn) is not on
+    # PyPI, so it ships inside mepd (mepd/_vendor/slapmapper, MIT); it needs only numpy and scipy.
+    # `mepd retro` with templates (rdchiral) ranked by AiZynthFinder's ONNX policy.
+    "onnxruntime>=1.20",
+    "rdchiral>=1.1",
 ]
 
+[project.urls]
+Homepage = "https://mepd.afh.org"
+Source = "https://github.com/atomsforhumanity/mepd"
+Issues = "https://github.com/atomsforhumanity/mepd/issues"
+Changelog = "https://github.com/atomsforhumanity/mepd/blob/main/CHANGELOG.md"
+
 [project.optional-dependencies]
+# Add-ons. A plain install already holds the web app, g-xTB/GFN2-xTB, atom
+# mapping, discovery and template retrosynthesis.
+#
+# Machine-learned potentials (engine_name="mlip"; `mepd models` lists them) and
+# ReactionT5 retrosynthesis. PyTorch with CUDA on Linux: about 3 GB.
+# AIMNet2, ANI, Orb and MACE weights download without any account; the
+# FAIR-Chem models (UMA, eSEN) are gated on Hugging Face: request access on
+# the model page, then `hf auth login`.
+ml = [
+    "mepd[mlip,retro-ml]",
+]
+# QM/MM with an AMBER environment (`[qmmm] mm = "amber"`: a prmtop, or a PDB
+# of standard residues) through OpenMM, and reactions in a protein
+# (mepd.qmmm_protein: Vina docking, PDBFixer). The default GFN-FF environment
+# needs only the xtb program. Vina builds from source on most platforms. See docs/qmmm.md.
+qmmm = [
+    "openmm>=8.1",
+    "vina>=1.2.5",
+    "pdbfixer>=1.9",
+]
+# Everything: the default install plus every add-on.
+all = [
+    "mepd[ml,qmmm,viz]",
+]
+# Notebooks: plots and 3D views in IPython/Jupyter.
 viz = [
     "matplotlib>=3.9.1",
     "ipython>=8.37.0",
     "qcdata[view]>=0.19.0",
 ]
-discovery = [
-    "rich>=13.0.0",
-    "axtb>=0.1.0",      # the proposal MD (reactor, collide): GFN2-xTB / g-xTB in process
-]
-# `mepd web`: browser UI (FastAPI server; Preact, Cytoscape and 3Dmol are
-# vendored under mepd/web/static/vendor, so no JS build step or internet).
-# Everything the web app's features use comes with it, so a first install
-# just works: `pip install "mepd[web] @ git+..."` or, in a checkout, a plain
-# `uv sync` (the `app` group below makes it the default).
-web = [
-    "mepd[server,viz,discovery,ase,gxtb,aam,mlip,retro,retro-ml,qmmm]",
-]
-# The web server alone (an Orb or MACE environment, which cannot hold `mlip`).
-server = [
-    "fastapi>=0.115",
-    "uvicorn>=0.30",
-    "python-multipart>=0.0.9",
-    "markdown>=3.5",          # the manual (docs/manual), served at /manual
-]
-# ASEEngine (engine_name="ase") and its SELLA-based TS-opt/IRC support. Not
-# needed for the qc*/chemcloud-backed engines, which are the main workhorse.
-# tblite: GFN2-xTB as an ASE calculator, from PyPI wheels -- the level a new
-# workspace uses when the g-xTB program is not installed.
-ase = [
-    "ase>=3.26.0",
-    "sella>=2.3.4",
-    "tblite>=0.4",
-    "qcopt>=0.2.0; python_version >= '3.11'",   # minimizer/ts_optimizer = "qcopt" (qc* needs 3.11)
-]
-# GXTBCalculator (engine_name="gxtb") wraps g-xTB as an ase.Calculator --
-# a temporary workaround until qccompute supports g-xTB natively. TS-opt/IRC
-# through gxtb additionally goes through ASEEngine/Sella, so this pulls in
-# the same packages as the `ase` extra.
-gxtb = [
-    "ase>=3.26.0",
-    "sella>=2.3.4",
-    "qcopt>=0.2.0; python_version >= '3.11'",
-    "axtb>=0.1.0",      # backend = "axtb"
-]
-# mepd.atom_mapping: SLAPMapper-based atom-to-atom mapping (WL-like iterative
-# label refinement + sequential linear assignment problems), used to sanity-
-# check --start/--end atom correspondence in `mepd run` and to build a
-# consistently-indexed structure pair when --start/--end are given as SMILES.
-# Implements Koda, "General and scalable atom-to-atom mapping via
-# Weisfeiler-Lehman-like approximate graph matching" (ChemRxiv, 2025,
-# https://chemrxiv.org/doi/10.26434/chemrxiv-2025-hthwn). Not on PyPI yet --
-# installed directly from its GitHub repo.
-aam = [
-    "slapmapper @ git+https://github.com/shin1koda/slap-mapper",
-]
-# Machine-learned potentials (engine_name="mlip"; `mepd models` lists them).
-# AIMNet2, ANI, Orb and MACE weights download without any account; the
-# FAIR-Chem models (UMA, eSEN) are gated on Hugging Face: request access on
-# the model page, then `hf auth login`. All pull in PyTorch.
 mlip = [
     "fairchem-core>=2.23.0; python_version >= '3.11'",
     "aimnet[ase]>=0.2.0; python_version >= '3.11'",
     "torchani>=2.9.0",
+]
+# `mepd retro --method reactiont5`: local ReactionT5 models.
+retro-ml = [
+    "transformers>=4.46",
+    "torch>=2.4",
 ]
 # Orb and MACE cannot share an environment with fairchem-core (orb-models
 # pins nvalchemi-toolkit-ops<0.4, fairchem needs >=0.4.1; mace-torch pins
 # e3nn 0.4, fairchem needs 0.6), so they are not extras (an extra that can't
 # be installed with the others breaks `uv sync --all-extras`): install one
 # into an environment of its own, see docs/mlip.md.
-# `mepd retro`: template retrosynthesis (rdchiral) ranked by AiZynthFinder's
-# public ONNX policy (run here; AiZynthFinder itself is optional, in its own
-# env via `mepd retro setup --aizynthfinder`). See docs/retrosynthesis.md.
-retro = [
-    "onnxruntime>=1.20",
-    "rdchiral>=1.1",
-]
-# QM/MM with an AMBER environment (`[qmmm] mm = "amber"`: a prmtop, or a PDB
-# of standard residues) through OpenMM. The default GFN-FF environment needs
-# only the xtb program. See docs/qmmm.md.
-qmmm = [
-    "openmm>=8.1",
-    # Reactions in a protein (mepd.qmmm_protein): docking sites and protein preparation.
-    "vina>=1.2.5",
-    "pdbfixer>=1.9",
-]
-# `mepd retro --method reactiont5`: local ReactionT5 models (also needs torch).
-retro-ml = [
-    "transformers>=4.46",
-]
+#
+# Earlier names, kept so existing install commands still work. `web` is
+# everything, as before; the rest are now part of the default install.
+web = ["mepd[all]"]
+server = []
+discovery = []
+ase = []
+gxtb = []
+aam = []
+retro = []
 
 [project.scripts]
 mepd = "mepd.cli:app"
@@ -129,16 +139,20 @@ dev = [
     "pytest>=8.0.0",
     "pytest-xdist>=3.6",
 ]
-# The full app, installed by a plain `uv sync` / `uv run` (default-groups),
-# so neither ever strips the extras the web app needs.
-app = ["mepd[web]"]
+# A clone's plain `uv sync` / `uv run` installs everything (default-groups), so
+# neither strips an add-on a developer or the Docker image uses. A user's
+# `pip install mepd` gets the default install only.
+app = ["mepd[all]"]
 
 [build-system]
-requires = ["hatchling"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["mepd"]
+
+[tool.hatch.build.targets.sdist]
+include = ["mepd", "tests", "docs", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", "uv.lock"]
 
 [tool.uv]
 # fairchem-core (the `mlip` extra) declares numpy<2.5 as a not-yet-tested
@@ -151,7 +165,3 @@ default-groups = ["dev", "app"]
 # 4 workers (~2 min instead of ~5); `-n 0` runs one test in-process to debug.
 addopts = "-n 4"
 
-[tool.hatch.metadata]
-# The `aam` optional-dependency group pins slapmapper via a git URL
-# (direct reference), which hatchling refuses to build without this.
-allow-direct-references = true

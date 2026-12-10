@@ -60,7 +60,7 @@ def test_ase_engine_gives_friendly_error_without_ase_extra():
         """
     )
     assert result.returncode == 0, result.stderr
-    assert "pip install mepd[ase]" in result.stdout
+    assert "needs ASE, which a plain install includes: pip install" in result.stdout
 
 
 def test_gxtb_engine_gives_friendly_error_without_gxtb_extra():
@@ -74,7 +74,7 @@ def test_gxtb_engine_gives_friendly_error_without_gxtb_extra():
         """
     )
     assert result.returncode == 0, result.stderr
-    assert "pip install mepd[gxtb]" in result.stdout
+    assert "needs ASE and tblite, which a plain install includes: pip install" in result.stdout
 
 
 def test_gxtb_engine_still_works_when_ase_is_available():

@@ -640,6 +640,104 @@ def collect_tsopt(out: Path, charge: int, multiplicity: int) -> dict:
     return result
 
 
+def _stitched_route(out: Path, ref_start, ref_end, floor: Optional[float], verified_steps: list) -> Optional[dict]:
+    """With no verified route: the best route through every path search of the run (network.json, the pooled
+    tree leaves), the one whose highest point is lowest. Each step says whether a TS with an IRC joining the same
+    two species exists among the run's checked TSs (`verified_steps`: (start node, end node) of each IRC).
+    Returns {"entries", "chain", "barrier_kcal", "n_unverified"} or None."""
+    import heapq
+
+    import numpy as np
+    from qcdata import Structure
+
+    from mepd.nodes.node import StructureNode
+
+    net = _read_json(out / "network.json")
+    if not net or ref_start is None or ref_end is None or floor is None:
+        return None
+    g = net.get("graph") or {}
+    nodes, links = g.get("nodes") or [], g.get("links") or []
+
+    def node_of(d):
+        st = d.get("structure") or {}
+        n = StructureNode(structure=Structure(symbols=st["symbols"], geometry=np.asarray(st["geometry"], float),
+                                              charge=st.get("charge", 0), multiplicity=st.get("multiplicity", 1)))
+        n._cached_energy = d.get("_cached_energy")
+        return n
+
+    species = {}
+    for nd in nodes:
+        try:
+            species[nd["id"]] = node_of(nd["td"])
+        except Exception:  # noqa: BLE001
+            continue
+    root = next((i for i, n in species.items() if _same_connectivity(n, ref_start)), None)
+    target = next((i for i, n in species.items() if _same_connectivity(n, ref_end)), None)
+    if root is None or target is None or root == target:
+        return None
+    steps = {}
+    for lk in links:
+        a, b = lk.get("source"), lk.get("target")
+        chain = (lk.get("list_of_nebs") or [None])[0]
+        if a not in species or b not in species or not chain:
+            continue
+        try:
+            path = [node_of(d) for d in chain.get("nodes") or []]
+        except Exception:  # noqa: BLE001
+            continue
+        es = [_node_energy(n) for n in path]
+        if len(path) < 2 or any(e is None for e in es):
+            continue
+        top = (max(es) - floor) * HARTREE_TO_KCAL
+        if (a, b) not in steps or top < steps[(a, b)][0]:
+            steps[(a, b)] = (top, path)
+    # the route whose highest point is lowest (bottleneck shortest path), then fewest steps
+    best = {root: (-1e9, 0)}
+    prev = {}
+    heap = [(-1e9, 0, root)]
+    while heap:
+        h, k, u = heapq.heappop(heap)
+        if (h, k) > best.get(u, (1e18, 0)):
+            continue
+        for (a, b), (top, _) in steps.items():
+            if a != u:
+                continue
+            cand = (max(h, top), k + 1)
+            if cand < best.get(b, (1e18, 0)):
+                best[b], prev[b] = cand, a
+                heapq.heappush(heap, (cand[0], cand[1], b))
+    if target not in best:
+        return None
+    order = [target]
+    while order[-1] != root:
+        order.append(prev[order[-1]])
+    order.reverse()
+
+    def verified(x, y) -> bool:
+        for p, q in verified_steps:
+            if (_same_connectivity(p, x) and _same_connectivity(q, y)) or (_same_connectivity(p, y)
+                                                                           and _same_connectivity(q, x)):
+                return True
+        return False
+
+    entries, flags = [], []
+    for k, (a, b) in enumerate(zip(order, order[1:])):
+        top, path = steps[(a, b)]
+        ok = verified(species[a], species[b])
+        flags.append(ok)
+        e = _entry(f"stitch_{k}", f"Stitched step {k + 1}", path, floor,
+                   note=("a checked TS joins these two species" if ok else
+                         "not verified: no checked TS joins these two species yet"))
+        e["verified"] = ok
+        entries.append(e)
+    chain = _route_chain([(e["id"], e["label"], steps[(a, b)][1]) for e, (a, b) in zip(entries, zip(order, order[1:]))],
+                         ref_start, ref_end, floor)
+    for c, ok in zip(chain, flags):
+        c["verified"] = ok
+    return {"entries": entries, "chain": chain, "n_unverified": flags.count(False),
+            "barrier_kcal": _clean(best[target][0])}
+
+
 def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Optional[float] = None,
                      _extra: Optional[dict] = None) -> dict:
     """`floor_hint`, `_extra`: as for collect_ts."""
@@ -661,7 +759,8 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
         connects = lines[0].removeprefix("connects:").strip() if lines and lines[0].startswith("connects:") else ""
         return connects, [ln for ln in lines if not ln.startswith("connects:")]
 
-    # Classified groups on disk: (kind, title, folder, ts_node, irc, connects, member labels)
+    # Classified groups on disk: (kind, title, folder, ts_node, irc, connects, member labels). Titles count from 1
+    # (Jan, 2026-12-04: "Channel 1, 2, …" as everything else on the page counts); folders and entry ids keep 0.
     channel_dirs = sorted((out / "channels").glob("channel_*"), key=_trailing_int)
     offtarget_dirs = sorted((out / "offtarget-exit-channels").glob("offtarget_exit_channel_*"), key=_trailing_int)
     alt_dirs = sorted((out / "alternate-channels").glob("alternate_channel_*"), key=_trailing_int)
@@ -673,7 +772,7 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             if ts is None:
                 continue
             connects, mem = members(d)
-            loaded.append({"kind": kind, "title": f"{title} {_trailing_int(d)}", "ts": ts[0],
+            loaded.append({"kind": kind, "title": f"{title} {_trailing_int(d) + 1}", "ts": ts[0],
                            "irc": oriented_irc(d), "connects": connects, "members": mem})
     alternates = []
     for d in alt_dirs:
@@ -683,10 +782,10 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             if ts is None:
                 continue
             connects, mem = members(sd)
-            steps.append({"kind": "alternate", "title": f"Alternate {_trailing_int(d)} · step {_trailing_int(sd)}",
+            steps.append({"kind": "alternate", "title": f"Alternate {_trailing_int(d) + 1} · step {_trailing_int(sd) + 1}",
                           "ts": ts[0], "irc": oriented_irc(sd), "connects": connects, "members": mem})
         path_txt = (d / "path.txt").read_text().strip() if (d / "path.txt").exists() else ""
-        alternates.append({"title": f"Alternate channel {_trailing_int(d)}", "steps": steps, "path": path_txt})
+        alternates.append({"title": f"Alternate channel {_trailing_int(d) + 1}", "steps": steps, "path": path_txt})
 
     # Floor: lowest reactant conformer (one left out by --keep-conformers included), and every reactant-side IRC end.
     floor_candidates = [_node_energy(n) for n in (start_pool.nodes if start_pool is not None else [])]
@@ -711,6 +810,11 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
         product_candidates += [_node_energy(end) for end in (irc[0], irc[-1]) if _same_connectivity(end, ref_end)]
     product_floor = _min(product_candidates)
 
+    # Every TS search's own TS (out/ts/<label>.xyz), loaded once: each group's distinct TS conformers, and the raw list.
+    ts_dir = out / "ts"
+    ts_items = _ts_dir_items(ts_dir, charge, multiplicity) if ts_dir.is_dir() else []
+    ts_by_label = {label: node for label, node, _ in ts_items}
+
     def to_entries(items: list[dict], prefix: str) -> list[dict]:
         entries = []
         for k, item in enumerate(items):
@@ -724,12 +828,16 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             ts_index = None
             if item["irc"] is not None:
                 ts_index = max(range(len(nodes)), key=lambda i: _node_energy(nodes[i]) or -1e9)
-            entries.append(_entry(f"{prefix}{k}", item["title"], nodes, floor, note=note,
-                                  barrier=barrier, ts_index=ts_index))
+            entry = _entry(f"{prefix}{k}", item["title"], nodes, floor, note=note, barrier=barrier, ts_index=ts_index)
+            confs = _ts_conformers(item["members"], ts_by_label, floor)
+            if confs:
+                entry["ts_conformers"] = confs
+            entries.append(entry)
         return entries
 
-    channels = _merge_same_ts([i for i in loaded if i["kind"] == "channel"])
-    offtarget = _merge_same_ts([i for i in loaded if i["kind"] == "offtarget"])
+    cc_run = bool(stats.get("conformer_changes"))      # --conformer-changes: steps told apart by their conformers
+    channels = _merge_same_ts([i for i in loaded if i["kind"] == "channel"], by_connects=cc_run)
+    offtarget = _merge_same_ts([i for i in loaded if i["kind"] == "offtarget"], by_connects=cc_run)
     if _extra is not None:
         _extra.update(floor=floor, channels=channels, product_floor=product_floor)
     channel_entries = to_entries(channels, "channel_")
@@ -741,8 +849,11 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             e["note"] = (alt["path"].splitlines()[0] + " · " if alt["path"] else "") + e["note"]
         alt_entries += entries
 
+    # --conformer-changes with both ends one conformer: channels/ holds every step between two conformers
+    cc_all = bool((stats.get("conformer_changes") or {}).get("same_conformer_ends"))
     groups = [
-        _group("Direct channels (start → end in one step)", "channel", channel_entries),
+        _group("Conformer changes" if cc_all else "Direct channels (start → end in one step)", "channel",
+               channel_entries),
         _group("Multi-step channels", "alternate", alt_entries),
         _group("Off-target exits (lead elsewhere)", "offtarget", offtarget_entries),
     ]
@@ -758,9 +869,8 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
     groups.append(_group("Conformer pools", "conformers", conf_entries))
 
     # Every individual TS search (unclassified included), for digging in.
-    ts_dir = out / "ts"
     if ts_dir.is_dir():
-        items = _ts_dir_items(ts_dir, charge, multiplicity)
+        items = ts_items
         classified = {m for i in loaded for m in i["members"]} | \
             {m for a in alternates for s in a["steps"] for m in s["members"]}
         raw = []
@@ -773,12 +883,30 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
                               barrier=barrier, note=f"{tag}" + (f" · {_irc_note(irc)}" if irc is not None else "")))
         groups.append(_group("All TS searches", "ts", raw))
 
+    # No verified route: the best one through every path search, its steps marked verified or not.
+    stitched = None
+    if not channels and not alternates:
+        checked = [(i["irc"].nodes[0], i["irc"].nodes[-1]) for i in loaded if i.get("irc") is not None and len(i["irc"]) > 1]
+        try:
+            stitched = _stitched_route(out, ref_start, ref_end, floor, checked)
+        except Exception:  # noqa: BLE001   (a page without it, never a broken page)
+            stitched = None
+        if stitched is not None and stitched["chain"]:
+            groups.insert(0, _group("Stitched route (from path searches; unverified steps marked)", "path",
+                                    stitched["entries"]))
+        else:
+            stitched = None
+
     mechanisms = _read_json(out / "pair_mechanisms.json") or []
     best = _min(i["barrier"] for i in channels)
     if channels:
-        headline = f"{len(channels)} direct channel(s)" + (f" · lowest ΔE‡ {best:.1f} kcal/mol" if best is not None else "")
+        headline = f"{len(channels)} {'conformer change(s)' if cc_all else 'direct channel(s)'}" \
+            + (f" · lowest ΔE‡ {best:.1f} kcal/mol" if best is not None else "")
     elif alternates:
         headline = f"No direct channel · {len(alternates)} multi-step route(s)"
+    elif stitched is not None:
+        headline = (f"No verified route · stitched from the path searches: {stitched['barrier_kcal']:.1f} kcal/mol, "
+                    f"{stitched['n_unverified']} of {len(stitched['chain'])} step(s) unverified")
     elif offtarget:
         headline = f"No route to the product · {len(offtarget)} off-target exit(s)"
     elif (out / "network.json").exists():
@@ -807,6 +935,8 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
     result = _result(headline, groups, summary, best, warnings)
     result["barrier_floor_hartree"] = floor     # every barrier here, routes too, is E(TS) - this
     result["product_floor_hartree"] = product_floor
+    if cc_run:
+        result["conformer_changes"] = {"all_steps": cc_all}
     lowest = [i for i in channels if i.get("barrier") is not None and best is not None and abs(i["barrier"] - best) < 1e-6]
     if lowest:
         result["route_ts"] = _route_ts(lowest[0]["title"], lowest[0]["ts"], lowest[0]["barrier"])
@@ -828,6 +958,12 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
             chains.append({"label": alt["title"], "verified": True, "barrier_kcal": top, "steps": chain})
     if chains:
         result["routes"] = sorted(chains, key=lambda r: (r["barrier_kcal"] is None, r["barrier_kcal"] or 0))
+    if stitched is not None:
+        result["routes"] = [{"label": "Stitched from all path searches", "verified": None, "stitched": True,
+                             "barrier_kcal": stitched["barrier_kcal"], "n_unverified": stitched["n_unverified"],
+                             "unverified_entries": [e["id"] for e in stitched["entries"] if not e["verified"]],
+                             "steps": stitched["chain"]}]
+        result["n_steps"] = len(stitched["chain"])        # the overview draws it as one route, not as channels
     # Distinct TSs by what they do: on a route to the product (a direct channel or a step of a multi-step
     # route; a TS shared by routes counted once) or leading elsewhere, out of how many converged TS searches.
     step_ts = {round(e, 6) for a in alternates for s in a["steps"] if (e := _node_energy(s["ts"])) is not None}
@@ -864,17 +1000,52 @@ def collect_channels(out: Path, charge: int, multiplicity: int, floor_hint: Opti
     return result
 
 
-def _merge_same_ts(items: list[dict]) -> list[dict]:
+# A group's TS searches reached the same TS conformer when their energies agree within 0.1 kcal/mol and their
+# geometries match (channel_search._same_ts, at a tight RMSD; a mirror image counts as the same). Channels group their
+# members far more loosely (ChainInputs node_rms_thre / node_ene_thre, 5 bohr and 5 kcal/mol), so one channel can hold
+# several TS conformers: the Claisen's lowest channel holds a TS at 32.8 kcal/mol and another at 37.7.
+_TS_CONFORMER_KCAL = 0.1
+_TS_CONFORMER_RMSD_BOHR = 0.2
+
+
+def _ts_conformers(members: list[str], ts_by_label: dict, floor: Optional[float]) -> list[dict]:
+    """A group's distinct TS conformers, lowest first: [{id (its raw entry), label, members, barrier_kcal, xyz}]."""
+    from mepd.channel_search import _same_ts
+
+    found: list[tuple] = []      # (representative node, member labels)
+    for label in members:
+        node = ts_by_label.get(label)
+        if node is None:
+            continue
+        for rep, labels in found:
+            if _same_ts(node, rep, _TS_CONFORMER_RMSD_BOHR, _TS_CONFORMER_KCAL):
+                labels.append(label)
+                break
+        else:
+            found.append((node, [label]))
+    out = []
+    for node, labels in found:
+        e = _node_energy(node)
+        out.append({"id": f"raw_{labels[0]}", "label": labels[0], "members": labels,
+                    "barrier_kcal": _clean((e - floor) * HARTREE_TO_KCAL) if e is not None and floor is not None else None,
+                    "xyz": node.structure.to_xyz()})
+    out.sort(key=lambda c: (c["barrier_kcal"] is None, c["barrier_kcal"] or 0.0))
+    return out
+
+
+def _merge_same_ts(items: list[dict], by_connects: bool = False) -> list[dict]:
     """One entry per TS: runs written before `_same_ts` saw through a
-    half-formed bond's ambiguous perception can hold one TS as two channels."""
+    half-formed bond's ambiguous perception can hold one TS as two channels.
+    `by_connects` (a --conformer-changes run): only groups that join the same
+    two conformers merge (the loose TS windows would merge different steps)."""
     from mepd.channel_search import _same_ts
     from mepd.inputs import ChainInputs
 
     cutoffs = ChainInputs()
     kept: list[dict] = []
     for item in items:
-        same = next((k for k in kept if _same_ts(item["ts"], k["ts"], cutoffs.node_rms_thre,
-                                                 cutoffs.node_ene_thre)), None)
+        same = next((k for k in kept if (not by_connects or k["connects"] == item["connects"])
+                     and _same_ts(item["ts"], k["ts"], cutoffs.node_rms_thre, cutoffs.node_ene_thre)), None)
         if same is None:
             kept.append(item)
             continue
@@ -1867,6 +2038,54 @@ def collect_orbitals(out: Path, charge: int, multiplicity: int) -> dict:
                    warnings=warn)
 
 
+def collect_segsm(out: Path, charge: int, multiplicity: int) -> dict:
+    """A `mepd segsm` folder: every string of every run (start to split point), and what the runs found. The
+    steps themselves join Explore as proposed reactions while the job runs (live events)."""
+    import numpy as np
+    from qcdata import Structure
+
+    from mepd.nodes.node import StructureNode
+
+    s = _read_json(out / "summary.json") or {}
+    runs = []
+    for fp in sorted((out / "runs").glob("*.json")) if (out / "runs").exists() else []:
+        r = _read_json(fp)
+        if r:
+            runs.append(r)
+    floor = s.get("e_ref_hartree")
+    entries = []
+    for r in runs:
+        for st in r.get("steps") or []:
+            string = st.get("string") or {}
+            if not string.get("structures"):
+                continue
+            nodes = []
+            for plain, e in zip(string["structures"], string["energies"]):
+                n = StructureNode(structure=Structure(symbols=plain["symbols"], geometry=np.asarray(plain["geometry"], float),
+                                                      charge=plain["charge"], multiplicity=plain["multiplicity"]))
+                n._cached_energy = float(e)
+                nodes.append(n)
+            split = st.get("split") or {}
+            what = {"returned": "came back to its start", "split to the target": "reached the other end",
+                    "split to a new molecule": "split at a new intermediate"}.get(st.get("outcome"), "no split point")
+            gsm = (st.get("ssm") or {}).get("stop") or "?"
+            entries.append(_entry(f"{r['tag']}_s{st['index']}", f"{r['tag']} · string {st['index'] + 1}", nodes, floor,
+                                  note=f"{what} · GSM {gsm}" + (f" · split at image {split['y_image']}"
+                                                                 if split.get("y_image") is not None else "")))
+    n_pairs = int(s.get("n_pairs") or sum(len(r.get("pairs") or []) for r in runs))
+    head = (f"{n_pairs} step(s) found by {len(runs)} run(s)" if runs else "No run finished yet") + \
+        ("; connect them with Transition state on the proposed reactions in Explore" if n_pairs else "")
+    stops = s.get("stops") or {}
+    return _result(head, [_group("Strings", "path", entries)],
+                   [{"label": "Runs", "value": s.get("n_runs") or len(runs)},
+                    {"label": "Strings", "value": s.get("n_strings")},
+                    {"label": "Steps found", "value": n_pairs},
+                    {"label": "Mechanisms", "value": s.get("n_mechanisms")},
+                    {"label": "Re-mapping", "value": None if "remap" not in s else ("on" if s["remap"] else "off")},
+                    {"label": "Gradient calls (strings)", "value": s.get("grad_calls")},
+                    {"label": "How runs ended", "value": "; ".join(f"{k}: {v}" for k, v in stops.items()) or None}])
+
+
 COLLECTORS = {
     "orbitals": collect_orbitals,
     "qmmm-build": collect_qmmm_build,
@@ -1885,6 +2104,7 @@ COLLECTORS = {
     "complex": collect_complex,
     "ts": collect_ts,
     "channels": collect_channels,
+    "segsm": collect_segsm,
     # A "Sample more paths" follow-up writes into its source's folder: the same, extended, result.
     "channels-more": collect_channels,
     "tsopt": collect_tsopt,
@@ -2045,7 +2265,7 @@ def _log_warnings(log: Path, limit: int = 8) -> list[str]:
 
 
 # Bump when collectors change what they return, so cached results are rebuilt.
-RESULT_VERSION = 38   # 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
+RESULT_VERSION = 43   # 43: channels: a stitched route from the path searches when none is verified; 42: SE-GSM (segsm) results; 41: a --conformer-changes run keeps its steps apart (conformer_changes); 40: channel, off-target and alternate titles count from 1; 39: channels' entries list their distinct TS conformers (ts_conformers); 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
 
 
 def collect_cached(job: dict, job_dir: Path) -> dict:

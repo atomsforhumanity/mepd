@@ -63,8 +63,8 @@ def test_mepd_cli_imports_without_mepd_discovery(mepd_cli_without_discovery):
     command_names = {c.name for c in mepd_cli_without_discovery.app.registered_commands}
     assert {"run", "ts", "network-build", "init", "visualize"} <= command_names
     assert "discovery" in command_names
-    # Only groups that don't depend on mepd.discovery (`mepd retro`, `mepd qmmm`, `mepd addmol`).
-    assert {g.name for g in mepd_cli_without_discovery.app.registered_groups} == {"retro", "qmmm", "addmol"}
+    # Only groups that don't depend on mepd.discovery (`mepd retro`, `mepd reshiki`, `mepd qmmm`, `mepd addmol`).
+    assert {g.name for g in mepd_cli_without_discovery.app.registered_groups} == {"retro", "reshiki", "qmmm", "addmol"}
 
 
 def test_discovery_command_reports_friendly_error_without_mepd_discovery(mepd_cli_without_discovery):
@@ -73,7 +73,7 @@ def test_discovery_command_reports_friendly_error_without_mepd_discovery(mepd_cl
 
     assert result.exit_code == 1
     assert "mepd discovery is unavailable" in result.output
-    assert "pip install mepd[discovery]" in result.output
+    assert "come with a plain install; reinstall mepd" in result.output
 
 
 def test_mepd_cli_registers_real_discovery_app_when_available():

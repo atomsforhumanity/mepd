@@ -23,6 +23,7 @@ from typing import List, Optional
 
 import typer
 
+from mepd.addons import pip_install
 from mepd.atom_mapping_selection import METRICS as _ATOM_MAPPING_METRICS
 from mepd.atom_mapping_metrics import HELP as _MAPPING_HELP, OFFERED as _OFFERED_METRICS
 from mepd.chain import Chain
@@ -31,6 +32,7 @@ from mepd.cli_common import print_log_on_stdout
 
 print_log_on_stdout()   # commands print mepd's progress log, as they always printed it
 from mepd.cli_conformers import conformers
+from mepd.cli_segsm import segsm
 from mepd.cli_solvent import solvent
 from mepd.cli_force import force
 from mepd.cli_substituents import substituents
@@ -105,6 +107,15 @@ class _MepdApp(typer.Typer):
             return result
         except InputsError as exc:      # says what to change: no traceback
             typer.echo(f"Error: {exc}", err=True)
+            code = 2
+            raise SystemExit(2)
+        except ImportError as exc:      # an add-on the default install leaves out: say which
+            from mepd.addons import missing_addon
+
+            line = missing_addon(exc)
+            if line is None:
+                raise
+            typer.echo(f"Error: {line}", err=True)
             code = 2
             raise SystemExit(2)
         except SystemExit as exc:
@@ -1575,6 +1586,7 @@ def network_splits(
 # never needs to import from this one.
 app.command("channels")(channels)
 app.command("conformers")(conformers)
+app.command("segsm")(segsm)
 app.command("solvent")(solvent)
 app.command("force")(force)
 app.command("substituents")(substituents)
@@ -1766,7 +1778,7 @@ def optimize(
         raise typer.Exit(code=1)
 
 
-_DEFAULT_INPUTS_PATH_METHODS = ("NEB", "FNEB", "FSM-TS", "NEB-DLF", "GEOMETRIC-NEB", "GSM", "MLPGI")
+_DEFAULT_INPUTS_PATH_METHODS = ("NEB", "FNEB", "FSM-TS", "NEB-DLF", "GEOMETRIC-NEB", "GSM", "SE-GSM", "MLPGI")
 
 
 @app.command("models")
@@ -1803,7 +1815,7 @@ def models() -> None:
         'Use one with engine_name = "mlip" and [mlip_engine_kwds] model = "<name>". '
         'A local file: add family = "aimnet2" | "orb" | "fairchem" | "mace" and checkpoint = "/path". '
         'Any other ASE calculator: calculator = "package.module:ClassOrFactory" (+ calculator_kwds). '
-        'Installed with mepd[web] / a plain `uv sync` (fairchem, AIMNet2, ANI); Orb and MACE go in an environment of their own (docs/mlip.md).'
+        f'FAIR-Chem, AIMNet2 and ANI come with the ml add-on: {pip_install("ml")} (a clone\'s plain `uv sync` has it); Orb and MACE go in an environment of their own (docs/mlip.md).'
     ))
 
 
@@ -1878,7 +1890,9 @@ def web(
 
         from mepd.web.app import create_app
     except ImportError as exc:
-        typer.echo(f"mepd web needs the `web` extra (pip install 'mepd[web]'): {exc}")
+        from mepd.addons import pip_install
+
+        typer.echo(f"mepd web needs FastAPI and uvicorn, which a plain install includes ({pip_install()}): {exc}")
         raise typer.Exit(code=1)
 
     local_only = host in ("127.0.0.1", "localhost", "::1")
@@ -1978,6 +1992,10 @@ from mepd.cli_retro import retro_app  # noqa: E402
 
 app.add_typer(retro_app, name="retro")
 
+from mepd.cli_reshiki import reshiki_app  # noqa: E402
+
+app.add_typer(reshiki_app, name="reshiki")
+
 from mepd.cli_qmmm import qmmm_app  # noqa: E402
 
 app.add_typer(qmmm_app, name="qmmm")
@@ -2006,7 +2024,7 @@ else:
         """Structure-discovery tools (unavailable: mepd.discovery failed to import)."""
         typer.echo(
             "mepd discovery is unavailable: the mepd.discovery submodule could not be "
-            "imported. Install its dependencies (e.g. `pip install mepd[discovery]`) "
+            "imported. Its dependencies come with a plain install; reinstall mepd "
             "and try again."
         )
         raise typer.Exit(code=1)

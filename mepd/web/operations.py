@@ -20,6 +20,7 @@ from __future__ import annotations
 import collections
 import functools
 import json
+import re
 import shutil
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -63,6 +64,8 @@ def P(default, title: str, help: str = "", *, cli: Optional[str] = None, kind: s
         extra["qmmm_only"] = kw.pop("qmmm_only")
     if "stage" in kw:   # the form groups an operation's fields by the stage of the job they set (network expansion)
         extra["stage"] = kw.pop("stage")
+    if "option_modules" in kw:   # {value: (python module, how to get it)}: a choice offered only if that imports
+        extra["option_modules"] = kw.pop("option_modules")
     if "cards" in kw:
         # {value: {title, blurb, needs: "field=a|b;other=c" (else greyed out, with `needs_text`),
         # qmmm_only, programs}}: the form shows the choice as cards, one per value
@@ -200,39 +203,41 @@ class TsParams(Params):
 
 
 class ChannelsParams(Params):
-    # Set by the method switch ("MINMAX" sets "minmax"): how the paths are sampled.
-    search: Literal["all", "minmax"] = P(
-        "all", "Search", "all: search conformer pairs of every mechanism. minmax: one path search per elementary "
-        "step, on the built pair with the lowest GI + xtb peak (--method minmax).", kind="custom")
+    # Set by the method switch ("GSES" sets "gses"): how the paths are sampled. "minmax" (no longer offered) is
+    # still read, for earlier jobs.
+    search: Literal["all", "gses", "minmax"] = P(
+        "all", "Search", "all: search conformer pairs of every mechanism. gses: greedy single-ended search, one "
+        "single-ended GSM search per elementary step on the built pair with the lowest GI + xtb peak, re-chosen "
+        "for every piece a split makes (--method gses).", kind="custom")
     minmax_explore: int = P(
-        5, "Explore mechanisms", "MINMAX: mechanisms explored beyond SLAPMapper's minimal-edit ones for every pair "
+        5, "Explore mechanisms", "GSES: mechanisms explored beyond SLAPMapper's minimal-edit ones for every pair "
         "of minima (relays and exchanges through other molecules; 0 = SLAPMapper's only). Each adds a built pair "
-        "per conformer to score.", cli="--minmax-explore", group="Pairs", ge=0, requires="search=minmax")
+        "per conformer to score.", cli="--minmax-explore", group="Pairs", ge=0, requires="search=gses|minmax")
     minmax_rounds: int = P(
-        4, "Rounds after MINMAX", "MINMAX: up to this many more searches for a route whose highest TS is lower: "
+        4, "Rounds after GSES", "GSES: up to this many more searches for a route whose highest TS is lower: "
         "between two species found that were never searched as a pair, when a route through them could be lower "
         "(an intermediate never searched straight to the product, an off-target TS's far end), else from the "
         "next pair down the ranked list of a choice above the route's highest step. Stops early once no pair is "
         "left and two of those re-choices in a row found nothing lower. 0 = none; Sample more paths adds more.",
-        cli="--minmax-rounds", group="Pairs", ge=0, requires="search=minmax")
+        cli="--minmax-rounds", group="Pairs", ge=0, requires="search=gses|minmax")
     minmax_completion: Literal["linear", "all-to-all"] = P(
-        "linear", "Pairs the rounds complete", "MINMAX rounds: linear pairs every species found with the reactant "
+        "linear", "Pairs the rounds complete", "GSES rounds: linear pairs every species found with the reactant "
         "and with the product, as Network completion does; all-to-all pairs any two (more searches).",
-        cli="--minmax-completion", group="Pairs", advanced=True, requires="search=minmax")
+        cli="--minmax-completion", group="Pairs", advanced=True, requires="search=gses|minmax")
     backend: Literal["rdkit", "crest"] = P("rdkit", "Conformer backend",
                                            "Where the reactant/product conformer pools come from.",
-                                           cli="--backend")
+                                           cli="--backend", group="Conformers", advanced=True)
     pairs_per_mechanism: int = P(3, "Searches per mechanism",
                                  "Best-scoring conformer pairs kept per bond-change mechanism (0 = all).",
                                  cli="--pairs-per-mechanism", ge=0, requires="search=all")
     max_path_searches: int = P(
         0, "Path searches at most", "No new pair starts and nothing splits further after this many path searches "
         "(each pair's first search and every piece a split adds); TS, IRC and channels then run on what was found. "
-        "Searches already queued still run, so the count can end a little above. MINMAX: per search, the first "
-        "and each round. 0 = no cap.", cli="--max-path-searches", group="Path searches", ge=0)
+        "Searches already queued still run, so the count can end a little above. GSES: per search, the first "
+        "and each round. 0 = no cap.", cli="--max-path-searches", group="Path searches", advanced=True, ge=0)
     search_budget_min: Optional[float] = P(
         None, "Time for path searches (min)", "No new path search starts after this many minutes from the start; "
-        "TS, IRC and channels then run on what was found, so a slow reaction still gives its channels. MINMAX: "
+        "TS, IRC and channels then run on what was found, so a slow reaction still gives its channels. GSES: "
         "per search, the first and each round. Empty: no limit.", kind="custom", group="Path searches",
         advanced=True, gt=0)
     # Set by the guided setup (#/channels/new), never form fields: run on the conformer pools of an earlier
@@ -246,6 +251,12 @@ class ChannelsParams(Params):
                                         "conformers to keep (--keep-conformers).", kind="custom", group="Hidden")
     guide: Optional[dict] = P(None, "Guided setup", "{rx, job, cmp, role}: the guided setup this job belongs to, "
                               "so its page links back there.", kind="custom", group="Hidden")
+    # The guided setup with partners built (--pair-from): search these entries (built_<rank>) of the ranked built
+    # pairs an earlier channels job of this session saved (its <output>/built_pairs: --built-pairs, --search-built).
+    built_pairs_from: Optional[str] = P(None, "Built pairs from", "A channels job of this session whose ranked "
+                                        "built pairs this run searches.", kind="custom", group="Hidden")
+    search_built: Optional[list[str]] = P(None, "Built pairs to search", "Labels of that job's built pairs "
+                                          "(built_<rank>) to search.", kind="custom", group="Hidden")
     pools_only: bool = P(False, "Pools only", "Stop once both conformer pools are written (--pools-only).",
                          cli="--pools-only", kind="switch", group="Hidden")
     built_cap_per_mechanism: bool = P(False, "Built searches per mechanism", "Built endpoints: the path-search "
@@ -253,13 +264,13 @@ class ChannelsParams(Params):
                                       "pairs together.", cli="--built-cap-per-mechanism", kind="switch",
                                       advanced=True, requires="search=all")
     workers: int = P(4, "Workers", "Processes for atom mapping, path searches and TS/IRC.",
-                     cli="--workers", ge=1)
+                     cli="--workers", group="Run", advanced=True, ge=1)
     conformers_only: bool = P(False, "Conformers only", "Stop after conformer pools and pair selection.",
-                              cli="--conformers-only", kind="switch")
+                              cli="--conformers-only", kind="switch", group="Run", advanced=True)
     direct_only: bool = P(False, "Only legs touching start or end", "When a path search splits, run only the "
                           "pieces with at least one end at the start or end species (any conformer or stereoisomer): "
                           "A→B splitting into A→C, C→D, D→A′, A′→B runs A→C, D→A′ and A′→B, not C→D.",
-                          cli="--direct-only", kind="switch")
+                          cli="--direct-only", kind="switch", group="Path searches", advanced=True)
     minimize_ends: bool = P(True, "Minimize endpoints", cli="--minimize-ends", kind="toggle",
                             group="Endpoints", advanced=True)
     endpoints: EndpointMode = P("auto", "Endpoint source", _ENDPOINTS_HELP, kind="custom",
@@ -271,7 +282,7 @@ class ChannelsParams(Params):
     conformer_selection: Literal["diverse", "lowest"] = P(
         "diverse", "Which ones are kept", "When an end has more distinct conformers than it keeps: the most different "
         "ones (farthest-point by snap-RMSD, the input first), or the lowest in energy.", cli="--conformer-selection",
-        group="Conformers", labels={"diverse": "Most different", "lowest": "Lowest energy"})
+        group="Conformers", advanced=True, labels={"diverse": "Most different", "lowest": "Lowest energy"})
     n_embed: int = P(0, "RDKit embeddings", "0 = automatic by size.", cli="--n-embed",
                      group="Conformers", advanced=True, ge=0, requires="backend=rdkit")
     rdkit_ewin: Optional[float] = P(None, "RDKit energy window (kcal/mol)", cli="--rdkit-ewin",
@@ -289,7 +300,8 @@ class ChannelsParams(Params):
     reuse_conformers: bool = P(True, "Reuse conformer pools",
                                "Take an endpoint's conformers from an earlier Reaction channels run on the same "
                                "molecule with the same sampler settings and level of theory, instead of "
-                               "sampling and minimizing them again.", kind="custom", group="Conformers", requires="search=all")
+                               "sampling and minimizing them again.", kind="custom", group="Conformers", advanced=True,
+                               requires="search=all")
     pair_from: Literal["both", "start", "end", "start+end"] = P(
         "both", "Pairs from", "Every reactant conformer with every product conformer, or sample one side only "
         "and build each conformer's partner in its frame (each atom where it is, the new bonds pulled to "
@@ -298,6 +310,17 @@ class ChannelsParams(Params):
         labels={"both": "Both sides sampled", "start": "Reactant conformers, products built",
                 "end": "Product conformers, reactants built",
                 "start+end": "Each side's conformers, partners built"}, requires="search=all")
+    build_keep_apart: bool = P(False, "Keep broken bonds apart when building", "Partners built: one that breaks bonds "
+                               "(a Diels-Alder's reactants built from its product) is first minimized with the broken "
+                               "pairs kept at least 3.2 Å apart, then freely; without it such pieces can fall back "
+                               "together and the build is dropped. Off: as mepd channels builds by default.",
+                               cli="--build-keep-apart", kind="switch", group="Pairs", advanced=True,
+                               requires="search=all")
+    conformer_changes: bool = P(False, "Conformer changes", "Both ends one molecule: search between its conformers "
+                                "(each pair of different conformers once; a step that only exchanges equivalent atoms "
+                                "is kept). Off: ends of one molecule are not searched.",
+                                cli="--conformer-changes", kind="switch", group="Hidden")
+    # (Hidden: the guided setup sets it, on one structure twice; the workbench's edges join two structures.)
     rebuild_splits_from: Literal["none", "start", "end"] = P(
         "none", "Rebuild at splits", "Experimental: at every split, rebuild each new leg's product from its "
         "start (or its start from its product), kept only if bonds and stereochemistry survive.",
@@ -306,6 +329,12 @@ class ChannelsParams(Params):
     max_pairs: int = P(0, "Max pairs", "0 = no cap.", cli="--max-pairs", group="Pairs", advanced=True, ge=0, requires="search=all")
     atom_mapping: bool = P(True, "Atom mapping per pair", cli="--atom-mapping", kind="toggle",
                            group="Pairs", advanced=True, requires="search=all")
+    atom_mapper: Literal["slap", "mappa"] = P(
+        "slap", "Atom mapper", "Which mapper proposes the mechanisms: SLAPMapper's fewest-edit mappings, or MAPPA's "
+        "(its mappings up to 2 bond changes above its fewest). MAPPA needs the optional mappa package on the server.",
+        cli="--atom-mapping-mapper", group="Pairs", requires="atom_mapping;search=all",
+        labels={"slap": "SLAPMapper", "mappa": "MAPPA"},
+        option_modules={"mappa": ("mappa", "MAPPA-AAM: pip install it, or put its src on PYTHONPATH")})
     atom_mapping_metric: AtomMappingMetric = P(
         "snap-gi-xtb", "Mapping metric", _MAPPING_METRIC_HELP,
         cli="--atom-mapping-metric", group="Pairs", advanced=True,
@@ -338,7 +367,7 @@ class ChannelsParams(Params):
     validate_minima_with_hessian: bool = P(
         True, "Validate minima with Hessian", "Every intermediate minimum a recursive split proposes must "
         "have no imaginary frequency beyond the cutoff; a failing one is pushed along its unstable mode and re-optimized.",
-        cli="--validate-minima-with-hessian", kind="toggle")
+        cli="--validate-minima-with-hessian", kind="toggle", group="Hessian validation", advanced=True)
     hessian_minimum_frequency_cutoff: float = P(
         -20.0, "Lowest allowed frequency (cm⁻¹)", cli="--hessian-minimum-frequency-cutoff",
         group="Hessian validation", advanced=True, requires="validate_minima_with_hessian")
@@ -912,11 +941,20 @@ class Operation:
     def parse_params(self, raw: Optional[dict]) -> Params:
         if self.params_model is None:
             return Params()
-        return self.params_model.model_validate(raw or {})
+        parsed = self.params_model.model_validate(raw or {})
+        # a choice whose package this server lacks is refused here, not when the job runs
+        for name, field in self.params_model.model_fields.items():
+            extra = field.json_schema_extra if isinstance(field.json_schema_extra, dict) else {}
+            value = getattr(parsed, name, None)
+            need = (extra.get("option_modules") or {}).get(value) if isinstance(value, str) else None
+            if need and (why := _module_problem(*need)):
+                raise WorkspaceError(f"{field.title or name}: {getattr(parsed, name)} {why}")
+        return parsed
 
 
 def _with_card_availability(schema: dict) -> dict:
-    """A card that needs programs missing on this server is shown greyed out, saying how to install them."""
+    """A card that needs programs missing on this server is shown greyed out, saying how to install them; so is
+    a choice whose Python package (`option_modules`) this server cannot import (`unavailable_options`)."""
     import shutil
 
     for prop in (schema.get("properties") or {}).values():
@@ -924,7 +962,21 @@ def _with_card_availability(schema: dict) -> dict:
             missing = [x for x in card.get("programs") or () if shutil.which(x) is None]
             if missing:
                 card["unavailable"] = f"needs {' and '.join(missing)} on the server's PATH ({card.get('install', '')})"
+        off = {v: why for v, (mod, how) in (prop.get("option_modules") or {}).items() if (why := _module_problem(mod, how))}
+        if off:
+            prop["unavailable_options"] = off
     return schema
+
+
+def _module_problem(module: str, how: str) -> str:
+    """Why `module` cannot be used on this server ("" if it imports)."""
+    import importlib.util
+
+    try:
+        found = importlib.util.find_spec(module) is not None
+    except (ImportError, ValueError):
+        found = False
+    return "" if found else f"needs the {module} package on the server ({how})"
 
 
 def _method_view(m: dict) -> dict:
@@ -955,6 +1007,61 @@ NETWORK = {"key": "network", "title": "Reaction network expansion",
 RETRO_FAMILY = {"key": "retrosynthesis", "title": "Retrosynthesis",
                 "summary": "Routes back from this molecule to purchasable building blocks. Pick the method that "
                            "proposes each step; every route's steps join Explore."}
+
+
+class SegsmParams(Params):
+    """Single-ended GSM, split first (`mepd segsm`): strings driven by the atom mapping's bond changes from each
+    end; every place a string stops becomes a new intermediate (no TS search there), re-mapped to the other end,
+    and the next string starts from it. Each step found joins Explore as a proposed reaction for a path search."""
+    n_conformers: int = P(1, "Conformers per end", "Runs start from this many conformers of each end (RDKit, "
+                          "minimized, lowest first). 1 = the chosen geometries only. Cost grows with it: on a "
+                          "12-atom pair, 1 per end took minutes, 5 per end hours.", cli="--n-conformers", ge=1)
+    directions: Literal["both", "forward"] = P("both", "Directions", "both: runs from the reactant and from the "
+                                               "product; forward: from the reactant only.", cli="--directions")
+    mapping: Literal["explore", "given"] = P(
+        "explore", "Atom mapping", "explore: every mechanism SLAPMapper and Explore mechanisms find, a run each. given: "
+        "only the bond changes between the two structures as they are (same atom order: ends you mapped yourself).",
+        cli="--mapping", labels={"explore": "Explore mechanisms", "given": "As given"})
+    remap: bool = P(False, "Re-map at each intermediate", "Choose the fewest-edit atom mapping again from every new "
+                    "intermediate to the other end before the next string. Off: each run keeps its mechanism's mapping "
+                    "(for ends you mapped yourself, the bond changes you gave).", cli="--remap", kind="toggle")
+    explore_mechanisms: int = P(5, "Explore mechanisms", "Mechanisms beyond SLAPMapper's fewest-edit ones; each "
+                                "one is a run per conformer and direction.", cli="--explore-mechanisms", ge=0,
+                                group="Mechanisms", requires="mapping=explore")
+    max_mechanisms: int = P(0, "Mechanisms at most", "Use only this many mechanisms, fewest edits first (0 = all).",
+                            cli="--max-mechanisms", ge=0, group="Mechanisms", requires="mapping=explore")
+    max_continuations: int = P(4, "Intermediates per run", "Most new intermediates one run goes on from.",
+                               cli="--max-continuations", ge=0, group="Strings", advanced=True)
+    max_returns: int = P(2, "Retries after a return", "Most times a run drives again after a string comes back to "
+                         "its start's molecule.", cli="--max-returns", ge=0, group="Strings", advanced=True)
+    ssm_dqmax: Optional[float] = P(None, "Step per node", "How far each new node goes from the last (molecularGSM's "
+                                   "SSM_DQMAX, internal coordinates; empty: 0.8, the smallest step a quarter of it). "
+                                   "Smaller: closer nodes, more of them (raise Nodes per string with it).",
+                                   cli="--ssm-dqmax", gt=0, group="Strings")
+    nnodes: int = P(30, "Nodes per string", "Most nodes one string may grow. Past 150 it grows in runs of 50 nodes, "
+                    "each from the last one's tip, so memory stays bounded however large this is.", cli="--nnodes", ge=5,
+                    group="Strings", advanced=True)
+    max_opt_iters: int = P(500, "Iterations per string", "molecularGSM's iteration limit for one string.",
+                           cli="--max-opt-iters", ge=10, group="Strings", advanced=True)
+    workers: int = P(2, "Runs at once", "Runs in parallel, one core each.", cli="--workers", ge=1, group="Run")
+    endpoints: EndpointMode = P("auto", "Endpoint source", _ENDPOINTS_HELP, kind="custom", advanced=True)
+
+
+def _gsm_problem() -> str:
+    """Why molecularGSM cannot run here ("" when it can): $GSM_EXECUTABLE (the image's) or `gsm` on PATH."""
+    import os
+
+    exe = os.environ.get("GSM_EXECUTABLE")
+    if (exe and Path(exe).exists()) or shutil.which("gsm"):
+        return ""
+    return "needs molecularGSM built with -DGSM_ENABLE_ASE=1 ($GSM_EXECUTABLE or gsm on the server's PATH)"
+
+
+def _build_segsm(ctx: JobContext, p: SegsmParams) -> list[str]:
+    argv = ["segsm", *ctx.endpoint_flags(p.endpoints), *ctx.common_flags(), *generic_flags(p)]
+    needs = not all(ctx.at_job_level(rec) for rec in ctx.structures)
+    argv.append("--minimize-ends" if needs else "--no-minimize-ends")
+    return argv + ["--output", str(ctx.output_dir)]
 
 
 def _build_ts(ctx: JobContext, p: TsParams) -> list[str]:
@@ -1044,17 +1151,17 @@ def _reusable_pool(ctx: JobContext, p: ChannelsParams, rec: dict) -> Optional[tu
 
 
 def is_minmax(job: dict) -> bool:
-    """A channels job run with --method minmax (the MINMAX button)."""
+    """A channels job run with --method gses (or, earlier, minmax): one search per step, rounds to follow."""
     argv = list(job.get("argv") or [])
-    return any(a == "--method" and b == "minmax" for a, b in zip(argv, argv[1:]))
+    return any(a == "--method" and b in ("minmax", "gses") for a, b in zip(argv, argv[1:]))
 
 
 def _build_channels(ctx: JobContext, p: ChannelsParams) -> list[str]:
     argv = ["channels", *ctx.endpoint_flags(p.endpoints), *ctx.common_flags(), *generic_flags(p)]
     if p.search_budget_min:
         argv += ["--search-budget", f"{p.search_budget_min * 60:g}"]
-    if p.search == "minmax":
-        argv += ["--method", "minmax"]
+    if p.search in ("minmax", "gses"):
+        argv += ["--method", p.search]
     elif p.pools_from:
         src = (ctx.jobs or {}).get(p.pools_from)
         if not src or src.get("op") != "channels" or src.get("status") != "done":
@@ -1091,9 +1198,22 @@ def _build_channels(ctx: JobContext, p: ChannelsParams) -> list[str]:
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(json.dumps(keep, indent=2) + "\n")
         argv += ["--keep-conformers", str(fp)]
+    if p.built_pairs_from:
+        src = (ctx.jobs or {}).get(p.built_pairs_from)
+        folder = Path(src["output_dir"]) / "built_pairs" if src and src.get("output_dir") else None
+        if not src or src.get("op") != "channels" or src.get("status") != "done" or not (folder / "built_pairs.json").exists():
+            raise WorkspaceError("the built pairs to search are not from a finished Reaction channels run here")
+        if p.pair_from == "both":
+            raise WorkspaceError("built pairs are searched with partners built (pair_from start, end or start+end)")
+        argv += ["--built-pairs", str(folder)]
+        if p.search_built:
+            labels = [str(x) for x in p.search_built]
+            if any(not re.fullmatch(r"built_\d+", x) for x in labels):
+                raise WorkspaceError("built pairs are named built_<rank>")
+            argv += ["--search-built", ",".join(labels)]
     if p.search_pairs:
-        if p.search == "minmax":
-            raise WorkspaceError("chosen paths are for Sample conformers and mappings, not MINMAX")
+        if p.search in ("minmax", "gses"):
+            raise WorkspaceError("chosen paths are for Sample conformers and mappings, not GSES")
         fp = ctx.job_dir / "inputs" / "search_pairs.json"
         fp.parent.mkdir(parents=True, exist_ok=True)
         fp.write_text(json.dumps([{"start": int(e["start"]), "end": int(e["end"]), "mechanism": str(e["mechanism"])}
@@ -1108,7 +1228,7 @@ class ChannelsMoreParams(Params):
                                  "kept and skipped.", kind="custom", ge=0)
     path_searches: Optional[int] = P(
         None, "Built path searches", "Runs with built endpoints: the new cap on path searches, so the next built "
-        "pairs down the ranked list are searched (empty: 3 more). MINMAX runs: how many more rounds (empty: 3).",
+        "pairs down the ranked list are searched (empty: 3 more). GSES runs: how many more rounds (empty: 3).",
         kind="custom", ge=1)
     search_built: Optional[str] = P(
         None, "Built pairs to search", "Runs with built endpoints: search exactly these entries of the ranked list "
@@ -2411,12 +2531,27 @@ OPERATIONS: dict[str, Operation] = {op.key: op for op in [
             "summary": "Reaction channels: sample both ends' conformers and the atom mappings, search every "
                        "distinct mechanism, and sort the TSs into direct, multi-step and off-target channels. "
                        "Slower; finds the lowest channel rather than the nearest one."}, {
-            "label": "MINMAX", "rank": 2, "fixed": {"search": "minmax"},
-            "short": "One search per step, on the best-scored pair. Experimental",
-            "summary": "One path search per elementary step: every conformer of either end builds its partner "
-                       "once per mechanism, all those pairs are scored by the xtb peak of their interpolation, and "
-                       "only the lowest is searched. A path that splits has each piece re-sampled, rebuilt and "
-                       "rescored the same way. Then TS, IRC and channels as for Reaction channels. Experimental."})),
+            "label": "GSES", "rank": 2, "fixed": {"search": "gses"},
+            "short": "Greedy single-ended search: one string per step, on the best-scored pair. Experimental",
+            "summary": "Greedy single-ended search: every conformer of either end builds its partner once per "
+                       "mechanism, all those pairs are scored by the xtb peak of their interpolation, and the lowest "
+                       "is searched with single-ended GSM, split first. Where the string stops at a new minimum the "
+                       "path splits, and each piece is re-sampled, rebuilt, rescored and searched the same way. Then "
+                       "TS, IRC and channels as for Reaction channels. Experimental."})),
+    Operation(
+        "segsm", "Single-ended GSM", "Single-ended growing strings driven by the atom mapping's bond changes, split "
+        "first: every intermediate a string stops at is re-mapped and grown from, and each step found joins "
+        "Explore as a proposed reaction. Experimental. (`mepd segsm`)",
+        "pair", PAIR, SegsmParams, _build_segsm, min_structures=2, cli_path=("segsm",),
+        cli_extra_flags=("--charge", "--multiplicity", "--inputs", "--output", "--start", "--end",
+                         "--minimize-ends", "--no-minimize-ends"),
+        produces=["intermediates", "proposed reactions"], family=TS_FAMILY, methods=({
+            "label": "Single-ended GSM", "rank": 3, "check": _gsm_problem,
+            "short": "Split first from each end; experimental",
+            "summary": "Single-ended GSM from each end along the mapping's bond changes. Where a string stops, its "
+                       "end is minimized and becomes a new intermediate (no TS search yet), the mapping is chosen "
+                       "again from there, and the next string starts. Each step found joins Explore as a proposed "
+                       "reaction: select them and run Transition state to connect them. Experimental."},)),
     Operation(
         "optimize", "Optimize geometry", "Minimize the selected structures at the chosen profile's level of "
         "theory, replacing their geometry and energy in place. (`mepd optimize`)",

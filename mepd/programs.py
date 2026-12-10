@@ -1,6 +1,6 @@
 """External programs mepd runs, found or (g-xTB) fetched on first use.
 
-g-xTB is not a Python package, so `pip install mepd[web]` cannot bring it;
+g-xTB is not a Python package, so pip cannot bring it;
 yet a new workspace's default level is g-xTB. So the first time mepd needs
 it and none is installed, it downloads the official release build
 (github.com/grimme-lab/g-xtb, GPL-3.0) for this platform, checks it against
@@ -91,19 +91,59 @@ def standalone_gxtb(executable: str) -> bool:
     return not _is_xtb_build(str(resolved))
 
 
+# The g-xTB 2.0.1 macOS arm64 package ships libgfortran but not the libgcc_s.1.1.dylib that libgfortran
+# loads; the program looks for it only in Homebrew GCC's folders, so on a Mac without them macOS stops
+# it at launch (exit -6, before any output). mepd copies GCC's copy next to the others.
+_GCC_RUNTIME = "libgcc_s.1.1.dylib"
+_HOMEBREW_PREFIXES = (Path("/opt/homebrew"), Path("/usr/local"))
+
+
+def _ensure_macos_gcc_runtime(executable: str) -> None:
+    """For mepd's own g-xTB on macOS: put GCC's runtime library beside the package's libraries,
+    from Homebrew's `gcc`; without it, say how to get it instead of letting the program abort."""
+    lib = Path(executable).parent.parent / "lib"
+    if sys.platform != "darwin" or not (lib / "libgfortran.5.dylib").exists() or (lib / _GCC_RUNTIME).exists():
+        return
+    for prefix in _HOMEBREW_PREFIXES:
+        found = prefix / "opt" / "gcc" / "lib" / "gcc" / "current" / _GCC_RUNTIME
+        if found.exists():
+            shutil.copy2(found, lib / _GCC_RUNTIME)
+            return
+    raise RuntimeError(f"g-xTB's macOS build needs GCC's runtime library ({_GCC_RUNTIME}), which its package "
+                       f"leaves out: install it with `brew install gcc`, then run again.")
+
+
 def gxtb_executable(download: bool = True) -> Optional[str]:
     """g-xTB, downloading it the first time if it is not installed (unless
     `download` is False or MEPD_NO_DOWNLOAD is set). None if unavailable."""
     found = find_gxtb()
-    if found or not download or os.getenv("MEPD_NO_DOWNLOAD"):
-        return found
-    return str(install_gxtb())
+    if not found and download and not os.getenv("MEPD_NO_DOWNLOAD"):
+        found = str(install_gxtb())
+    if found and Path(found) == _own_gxtb():
+        _ensure_macos_gcc_runtime(found)
+    return found
 
 
 def xtb_executable(download: bool = True) -> Optional[str]:
     """A program that runs GFN-xTB: $XTB_EXECUTABLE, `xtb` on PATH, else the
     g-xTB build (it runs GFN1/GFN2-xTB too)."""
     return os.getenv("XTB_EXECUTABLE") or shutil.which("xtb") or gxtb_executable(download)
+
+
+def download(url: str, dest: Path, *, timeout: float = 600, max_bytes: Optional[int] = None,
+             digest=None) -> Path:
+    """`url` saved to `dest` (one request). `max_bytes`: refuse a larger body rather than fill the disk.
+    `digest`: a hashlib object fed every byte on the way, so a caller can check it before using the file."""
+    got = 0
+    with urllib.request.urlopen(url, timeout=timeout) as r, Path(dest).open("wb") as fh:
+        while chunk := r.read(1 << 20):
+            got += len(chunk)
+            if max_bytes is not None and got > max_bytes:
+                raise RuntimeError(f"{url} is larger than the expected {max_bytes} bytes")
+            if digest is not None:
+                digest.update(chunk)
+            fh.write(chunk)
+    return Path(dest)
 
 
 def install_gxtb() -> Path:
@@ -124,9 +164,7 @@ def install_gxtb() -> Path:
     try:
         home.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=home.parent) as tmp:
-            archive = Path(tmp) / asset
-            with urllib.request.urlopen(f"{_GXTB_RELEASE}/{asset}", timeout=600) as r, archive.open("wb") as fh:
-                shutil.copyfileobj(r, fh)
+            archive = download(f"{_GXTB_RELEASE}/{asset}", Path(tmp) / asset)
             with urllib.request.urlopen(f"{_GXTB_RELEASE}/{asset}.sha256", timeout=60) as r:
                 want = r.read().decode().split()[0].lower()
             got = hashlib.sha256(archive.read_bytes()).hexdigest()

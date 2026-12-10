@@ -1,5 +1,6 @@
 // REST wrappers + the SSE connection that keeps the store in sync.
-import { state, update, set, toast, asRedirect, openTab, select } from './store.js';
+import { state, update, set, toast, asRedirect, guideView, openJob, openTab, select } from './store.js';
+import { jobTool } from './tools.js';
 import { complexesGoingWith, isComplex } from './util.js';
 
 async function request(method, url, body, { raw = false } = {}) {
@@ -160,10 +161,12 @@ const handlers = {
     if (prev && newer(prev, job) === prev) return;   // stale copy, arrived late
     update((s) => { s.jobs = { ...s.jobs, [job.id]: job }; });
     // (Not for the run on screen: its page already shows it.)
-    const onIt = state.view.tab === 'job' && state.view.jobId === job.id;
+    const v = state.view;
+    const onIt = (v.tab === 'job' && v.jobId === job.id) || (v.tab === 'channels-setup' && [v.job, v.cmp, v.chrun].includes(job.id));
     if (prev && prev.status !== job.status && ['done', 'failed'].includes(job.status) && !onIt) {
-      // What it made or worked on, found in Explore in one click.
-      const show = job.status === 'done' && {
+      // A tool's run opens in its tool (a guided channels run on its setup page); anything else is found in
+      // Explore in one click.
+      const show = job.status === 'done' && (jobTool(job) ? { label: 'Open', run: () => { const g = guideView(job); if (g) set({ view: g }); else openJob(job.id); } } : {
         label: 'Show in Explore',
         run: () => {
           const w = state.workspace;
@@ -178,7 +181,7 @@ const handlers = {
             ? { detail: { cmd: 'center', id: edges[0] || structures[0], zoom: true, flash: true } }
             : { detail: { cmd: 'fit-to', ids: edges.length ? edges : structures } })), 300);
         },
-      };
+      });
       toast(`${job.status === 'done' ? 'Finished' : 'Failed'}: ${job.title}`, job.status === 'done' ? 'ok' : 'error', show ? 7000 : 4500, show || null);
     }
   },

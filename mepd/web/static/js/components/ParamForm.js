@@ -84,14 +84,18 @@ export function Field({ name, prop, value, onChange, op }) {
     </div>`;
   } else if (t.kind === 'enum') {
     const options = t.options;
+    // a choice this server cannot run (its package missing) stays visible, greyed out, saying why
+    const off = (o) => prop.unavailable_options?.[o] || '';
     control = options.length <= 3 && options.every((o) => String(shown(o)).length <= 24)
       ? html`<div class="segmented" role="radiogroup">
-          ${options.map((o) => html`<button type="button" role="radio" aria-checked=${value === o}
-            class=${value === o ? 'on' : ''} onClick=${() => onChange(o)}>${shown(o)}</button>`)}
+          ${options.map((o) => html`<button type="button" role="radio" aria-checked=${value === o} disabled=${!!off(o) && value !== o}
+            class=${`${value === o ? 'on' : ''} ${off(o) ? 'unavailable' : ''}`} title=${off(o) ? `Not on this server: ${off(o)}` : null}
+            onClick=${() => onChange(o)}>${shown(o)}</button>`)}
         </div>`
       : html`<select id=${id} value=${value ?? ''} onChange=${(e) => onChange(e.target.value)}>
-          ${options.map((o) => html`<option value=${o}>${shown(o)}</option>`)}
+          ${options.map((o) => html`<option value=${o} disabled=${!!off(o) && value !== o}>${shown(o)}${off(o) ? ' (not on this server)' : ''}</option>`)}
         </select>`;
+    if (off(value)) control = html`${control}<span class="field-warn small">${shown(value)} ${off(value)}</span>`;
   } else if (t.kind === 'integer' || t.kind === 'number') {
     control = html`<${NumberInput} id=${id} integer=${t.kind === 'integer'} min=${t.min} max=${t.max} value=${value}
       placeholder=${t.nullable ? 'default' : String(prop.default ?? '')}
@@ -237,7 +241,7 @@ function StagedForm({ schema, values, onChange, op, context }) {
           onChange=${change(choice[0])} context=${context} op=${op} />`}
         ${notes.filter((n) => n.stage === st).map((n) => html`<p class="stage-note small">↻ ${n.text}</p>`)}
         ${basic.length > 0 && html`<div class="stage-fields">${basic.map(([k, p]) => html`<${Field} key=${k} op=${op} name=${k} prop=${p} value=${values[k]} onChange=${change(k)} />`)}</div>`}
-        ${more.length > 0 && html`<details class="advanced"><summary>More${changedMore ? html` <span class="badge">${changedMore} changed</span>` : ''}</summary>
+        ${more.length > 0 && html`<details class="advanced"><summary>More settings${changedMore ? html` <span class="badge">${changedMore} changed</span>` : ''}</summary>
           ${more.map(([k, p]) => html`<${Field} key=${k} op=${op} name=${k} prop=${p} value=${values[k]} onChange=${change(k)} />`)}</details>`}
       </section>`;
     })}
@@ -275,7 +279,7 @@ export function ParamForm({ schema, values, onChange, op = '', context = null })
       ${basic.map(([k, p]) => html`<${Field} key=${k} op=${op} name=${k} prop=${p} value=${values[k]} onChange=${set(k)} />`)}
       ${advanced.length > 0 && html`
         <details class="advanced">
-          <summary>Advanced${nChanged ? html` <span class="badge">${nChanged} changed</span>` : ''}</summary>
+          <summary>More settings${nChanged ? html` <span class="badge">${nChanged} changed</span>` : ''}</summary>
           ${Object.entries(groups).map(([g, fields]) => html`
             <fieldset>
               <legend>${g}</legend>

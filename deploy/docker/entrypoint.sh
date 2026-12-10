@@ -40,6 +40,10 @@ check() {
   "$MEPD_PSI4_PYTHON" -c "import psi4" 2>/dev/null && ok psi4 "$MEPD_PSI4_PYTHON" || fail psi4 "$MEPD_PSI4_PYTHON cannot import psi4"
   python -c "import mepd.web.app" && ok mepd "$(python -c 'import mepd, os; print(os.path.dirname(mepd.__file__))')" \
     || fail mepd "mepd.web.app does not import"
+  # ReShiki's editor (Draw): the pinned version, complete, where MEPD_RESHIKI_DIR says.
+  python -c "import os, pathlib, sys; from mepd import reshiki; \
+sys.exit(reshiki.find() != pathlib.Path(os.environ['MEPD_RESHIKI_DIR']))" \
+    && ok reshiki "$MEPD_RESHIKI_DIR" || fail reshiki "${MEPD_RESHIKI_DIR:-MEPD_RESHIKI_DIR unset}: not the pinned ReShiki"
   local methods
   methods="$(mepd retro methods 2>&1)"
   for m in templates reactiont5 aizynthfinder; do

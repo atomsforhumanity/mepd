@@ -62,7 +62,7 @@ def test_the_first_search_joins_the_channels_on_one_floor(tmp_path):
     by_label = {e["label"]: e["barrier_kcal"] for e in chans}
     # Both barriers from the lowest reactant either run found.
     assert by_label["First search · ts_leaf_0"] == pytest.approx(0.23 * HARTREE_TO_KCAL, abs=1e-2)
-    assert by_label["Channel 0"] == pytest.approx(0.15 * HARTREE_TO_KCAL, abs=1e-2)
+    assert by_label["Channel 1"] == pytest.approx(0.15 * HARTREE_TO_KCAL, abs=1e-2)
     assert r["barrier_kcal"] == pytest.approx(0.15 * HARTREE_TO_KCAL, abs=1e-2)
     assert r["headline"].startswith("2 direct channel(s)")
     kinds = [g["kind"] for g in r["groups"]]
@@ -76,7 +76,7 @@ def test_a_channel_the_first_search_also_found_is_listed_once(tmp_path):
     _channels(tmp_path / "ch", ETHANE, -79.62, floor=-79.80)
     r = collect_ts_extended(tmp_path / "ts", tmp_path / "ch", 0, 1)
     chans = {g["kind"]: g for g in r["groups"]}["channel"]["entries"]
-    assert [e["label"] for e in chans] == ["Channel 0"]
+    assert [e["label"] for e in chans] == ["Channel 1"]
     assert "also the first search's TS" in chans[0]["note"]
 
 

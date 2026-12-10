@@ -332,7 +332,7 @@ def _candidates(reactants: str, products: str) -> tuple[list[str], str, list[str
         _require_slapmapper()
     except Exception as exc:
         raise ReactionSmilesError(f"this reaction SMILES has no atom map numbers, and mapping it needs SLAPMapper: {exc}")
-    from slapmapper.aam import SlapAAM
+    from mepd._vendor.slapmapper.aam import SlapAAM
 
     mapper = SlapAAM(binary=True)
     mapper.map_smiles(f"{reactants}>>{products}")

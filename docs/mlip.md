@@ -45,7 +45,8 @@ Until then, use one of the open models above.
 ## Installing
 
 ```bash
-uv sync                             # fairchem-core, AIMNet2, ANI (with everything else)
+pip install "mepd[ml] @ git+https://github.com/atomsforhumanity/mepd.git"   # fairchem-core, AIMNet2, ANI
+uv sync                             # in a clone: everything, the ml add-on included
 ```
 
 Orb and MACE pin versions that conflict with fairchem-core, so each goes in an
