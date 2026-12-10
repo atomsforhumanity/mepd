@@ -939,12 +939,16 @@ class RunInputs:
                              frozen_atom_indices=self.chain_inputs.frozen_atom_indices,
                              )
         elif self.engine_name == 'mlip':
+            from mepd.addons import require_engine_addon
             from mepd.engines.mlip import build_mlip_engine
 
+            require_engine_addon("mlip", self.mlip_engine_kwds)
             eng = build_mlip_engine(self.mlip_engine_kwds)
         elif self.engine_name == 'fairchem':
+            from mepd.addons import require_engine_addon
             from mepd.engines.fairchem import FAIRChemEngine
 
+            require_engine_addon("fairchem", self.fairchem_engine_kwds)
             eng = FAIRChemEngine(**self.fairchem_engine_kwds)
         elif self.engine_name == 'ase':
             try:

@@ -86,29 +86,29 @@ def test_reactiont5_without_its_packages_names_the_ml_addon(monkeypatch):
     assert "mepd[ml]" in missing_addon(err.value)
 
 
-def test_ml_model_hints_name_the_ml_addon():
-    from mepd.engines.mlip import MODELS
-
-    for name, spec in MODELS.items():
-        if spec.family in ("aimnet2", "ani", "fairchem"):
-            assert 'mepd[ml]' in spec.install, name
-
-
-@pytest.mark.parametrize("make", [
-    lambda: __import__("mepd.engines.mlip", fromlist=["MLIPEngine"]).MLIPEngine(model="aimnet2"),
-    lambda: __import__("mepd.engines.mlip", fromlist=["MLIPEngine"]).MLIPEngine(model="ani-2x"),
-    lambda: __import__("mepd.engines.fairchem", fromlist=["FAIRChemEngine"]).FAIRChemEngine(),
+@pytest.mark.parametrize("engine, kwds, package", [
+    ("mlip", {"model": "aimnet2"}, "aimnet"),
+    ("mlip", {"model": "ani-2x"}, "torchani"),
+    ("mlip", {"model": "uma-s-1p2p1"}, "fairchem"),
+    ("fairchem", {}, "fairchem"),
 ])
-def test_ml_engines_without_the_addon_fail_when_made(monkeypatch, make):
+def test_ml_engines_without_the_addon_stop_before_any_calculation(monkeypatch, engine, kwds, package):
     import importlib.util
-
     import sys
 
+    from mepd.addons import require_engine_addon
+
     real = importlib.util.find_spec
-    gone = {"aimnet", "torchani", "fairchem", "torch"}
-    for name in gone:
-        monkeypatch.delitem(sys.modules, name, raising=False)
-    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a, **k: None if name in gone else real(name, *a, **k))
+    monkeypatch.delitem(sys.modules, package, raising=False)
+    monkeypatch.setattr(importlib.util, "find_spec", lambda name, *a, **k: None if name == package else real(name, *a, **k))
     with pytest.raises(ModuleNotFoundError) as err:
-        make()
+        require_engine_addon(engine, kwds)
     assert "mepd[ml]" in missing_addon(err.value)
+
+
+def test_ml_engines_with_the_addon_or_outside_it_pass():
+    from mepd.addons import require_engine_addon
+
+    require_engine_addon("mlip", {"model": "aimnet2"})          # installed in this environment
+    require_engine_addon("mlip", {"model": "orb-v3-direct-omol"})   # its own environment, not the add-on
+    require_engine_addon("gxtb", {})

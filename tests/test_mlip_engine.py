@@ -99,4 +99,4 @@ def test_mepd_models_lists_every_model():
     assert result.exit_code == 0, result.output
     for name in MODELS:
         assert name in result.output
-    assert 'mepd[ml]' in result.output
+    assert 'aimnet[ase]' in result.output

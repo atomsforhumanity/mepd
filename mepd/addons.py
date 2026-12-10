@@ -41,6 +41,28 @@ def installed(module: str) -> bool:
         return True     # importable enough to have been looked at: let the import itself decide
 
 
+# Model families the `ml` add-on installs, and the module each one imports.
+_ML_FAMILY_PACKAGES = {"aimnet2": "aimnet", "ani": "torchani", "fairchem": "fairchem"}
+
+
+def require_engine_addon(engine_name: str, kwds: Optional[dict] = None) -> None:
+    """Before an engine is made: raise ModuleNotFoundError naming the module when the
+    engine needs the `ml` add-on and it is missing, so a command stops before any
+    calculation with the add-on message, instead of failing per structure or per search."""
+    kwds = dict(kwds or {})
+    package = None
+    if engine_name == "fairchem":
+        package = "fairchem"
+    elif engine_name == "mlip" and kwds.get("calculator") is None:
+        from mepd.engines.mlip import MODELS     # a table; imports no model package
+
+        spec = MODELS.get(kwds.get("model")) if kwds.get("model") else None
+        package = _ML_FAMILY_PACKAGES.get(kwds.get("family") or (spec.family if spec else None))
+    if package and not installed(package):
+        raise ModuleNotFoundError(f"{engine_name} engine ({kwds.get('model') or package}) needs {package}: "
+                                  f"{install_hint('ml')}", name=package)
+
+
 def install_hint(addon: str) -> str:
     return f'pip install "mepd[{addon}]"  (in a clone of the repository: uv sync)'
 
