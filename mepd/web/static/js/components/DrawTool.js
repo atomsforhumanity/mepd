@@ -1,6 +1,7 @@
-// Draw (#/draw): ReShiki's editor (https://reshiki.com, by Ameyanagi and ReShiki contributors, MIT OR Apache-2.0)
-// as a tool of its own (Jan, 2026-12-07: "a tab thats just Draw. and from there you can select where to export
-// it to"). Their editor is embedded unchanged: mepd serves the published npm package from its own origin
+// Draw (#/draw): mepd's own editor (Design, as before ReShiki) by default, and a button for ReShiki's editor (Jan,
+// 2026-12-10: "keep the default drawing option mepd web used to have, and have some button that switches to the
+// Reshiki mode"). ReShiki (https://reshiki.com, by Ameyanagi and ReShiki contributors, MIT OR Apache-2.0) was made a
+// tool of its own on 2026-12-07 (Jan: "a tab thats just Draw. and from there you can select where to export it to"). Their editor is embedded unchanged: mepd serves the published npm package from its own origin
 // (/vendor/reshiki/<version>/, mepd/reshiki.py) and drives it only through its embed API (embed, ready, load, save,
 // onChange, destroy). The drawing is kept (as ReShiki's own .rsk) in the store and the browser while you go
 // elsewhere. Send to:
@@ -10,7 +11,8 @@
 //                      (the drawn steps are not added: a network expansion takes no given pairs yet)
 import { html, useEffect, useRef, useState } from '../lib.js';
 import { api } from '../api.js';
-import { set, state } from '../store.js';
+import { set, state, useStore } from '../store.js';
+import { DesignView } from './Design.js';
 import { Why } from './Why.js';
 
 export const RESHIKI_VERSION = '0.17.1';
@@ -67,7 +69,27 @@ function why(dest, f) {
   return null;
 }
 
+// Which editor Draw shows: mepd's own ('mepd', the default) or ReShiki's. Kept for this visit (a reload starts on
+// mepd's own again).
 export function DrawTool() {
+  const mode = useStore((s) => s.drawMode) || 'mepd';
+  if (mode === 'reshiki') return html`<${ReshikiDraw} />`;
+  return html`<div class="draw-page">
+    <div class="draw-switch">
+      <button type="button" class="btn" onClick=${() => set({ drawMode: 'reshiki' })}
+        title=${`ReShiki's editor (${RESHIKI.by}, reshiki.com): molecules and reaction schemes in 2D`}>ReShiki editor</button>
+    </div>
+    <${DesignView} />
+  </div>`;
+}
+
+// The way back from ReShiki's editor to mepd's own.
+function BackToMepd() {
+  return html`<button type="button" class="btn rsk-back" onClick=${() => set({ drawMode: 'mepd' })}
+    title="mepd's own editor (Design)">mepd editor</button>`;
+}
+
+function ReshikiDraw() {
   const page = useRef(null);
   const [fits, setFits] = useState(null);
   const [st, setSt] = useState(null);
@@ -115,7 +137,7 @@ export function DrawTool() {
       : error || (st && !st.available && !st.fetchable ? 'ReShiki’s editor is not installed on this server.' : '')}</p>`;
   }
   return html`<div class="rsk-page" ref=${page}>
-    ${!(fits && st?.available) && html`<div class="rsk-bar"><${Credit} /></div>`}
+    ${!(fits && st?.available) && html`<div class="rsk-bar"><${Credit} /><${BackToMepd} /></div>`}
     ${body}
   </div>`;
 }
@@ -220,6 +242,7 @@ function Editor() {
   return html`
     <div class="rsk-bar">
       <${Credit} />
+      <${BackToMepd} />
       <p class=${`rsk-msg ${msg ? '' : 'quiet'}`} role="status">${msg || (ready ? '' : 'Starting the editor…')}</p>
       <div class="rsk-send" role="group" aria-labelledby="rsk-send-h">
         <span id="rsk-send-h" class="rsk-send-h">Send to</span>

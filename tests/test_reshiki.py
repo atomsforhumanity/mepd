@@ -296,10 +296,13 @@ def test_draw_has_its_own_address(data, monkeypatch):
         assert r.status_code == 307 and r.headers["location"] == "/#/draw"
     js = P(mepd.web.__file__).resolve().parent / "static" / "js"
     rail = (js / "components" / "Rail.js").read_text()
-    assert rail.index("key: 'draw'") < rail.index("key: 'channels'") and "tag: 'ReShiki'" in rail
+    assert rail.index("key: 'draw'") < rail.index("key: 'channels'")
     assert "case 'draw': path = '/draw'" in (js / "store.js").read_text()
     page = (js / "components" / "DrawTool.js").read_text()
     for credit in ("Ameyanagi and contributors", "https://reshiki.com", "https://github.com/Ameyanagi/ReShiki",
                    "dist/licenses/LICENSE", "MIT OR Apache-2.0", "embedded unchanged"):
         assert credit in page, credit
     assert "ReShikiDraw" not in (js / "components" / "ChannelsSetup.js").read_text()     # one place to draw
+    # Jan 2026-12-10: Draw opens mepd's own editor (Design); a button switches to ReShiki's and one switches back
+    assert "<${DesignView} />" in page and "|| 'mepd'" in page
+    assert ">ReShiki editor</button>" in page and ">mepd editor</button>" in page
