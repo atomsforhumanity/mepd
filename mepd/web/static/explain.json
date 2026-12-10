@@ -4141,7 +4141,7 @@
  },
  "other.reshiki": {
   "title": "Draw (ReShiki)",
-  "does": "Draw is ReShiki, a chemical drawing editor by Ameyanagi and ReShiki contributors (reshiki.com, MIT OR Apache-2.0). Send to puts the drawing into Reaction channels, the Nanoreactor or Reaction networks.",
+  "does": "Draw opens mepd's own editor (Design). Its ReShiki editor button switches to ReShiki, a chemical drawing editor by Ameyanagi and ReShiki contributors (reshiki.com, MIT OR Apache-2.0); mepd editor switches back. In ReShiki, Send to puts the drawing into Reaction channels, the Nanoreactor or Reaction networks.",
   "how": [
    "mepd serves ReShiki's published npm package (@ameyanagi/reshiki 0.17.1) unchanged from its own address. The editor runs in your browser, and the drawing is kept there while you use the other tools.",
    "Reaction channels: the drawing's one reaction (ReShiki's rsmi export), without drawn atom maps, fills step 1.",
