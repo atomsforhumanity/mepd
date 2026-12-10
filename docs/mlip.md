@@ -45,7 +45,7 @@ Until then, use one of the open models above.
 ## Installing
 
 ```bash
-pip install "mepd[ml] @ git+https://github.com/atomsforhumanity/mepd.git"   # fairchem-core, AIMNet2, ANI
+pip install "mepd[ml]"   # fairchem-core, AIMNet2, ANI
 uv sync                             # in a clone: everything, the ml add-on included
 ```
 

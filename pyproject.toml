@@ -1,6 +1,6 @@
 [project]
 name = "mepd"
-version = "0.1.0"
+version = "0.1.0rc1"
 description = "Reaction paths, transition states and reaction networks: path searches, TS optimization with IRC checks, conformer channels and QM/MM"
 authors = [{name = "Jan Estrada Pabon"}]
 maintainers = [{name = "Atoms for Humanity"}]

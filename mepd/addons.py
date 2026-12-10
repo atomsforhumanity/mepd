@@ -65,7 +65,7 @@ def require_engine_addon(engine_name: str, kwds: Optional[dict] = None) -> None:
 
 # Until mepd is on PyPI a by-name `pip install mepd` would fetch whatever holds the name there, so
 # every install command mepd prints comes from pip_install(). Set True in the release that publishes.
-ON_PYPI = False
+ON_PYPI = True
 GIT_URL = "git+https://github.com/atomsforhumanity/mepd.git"
 
 

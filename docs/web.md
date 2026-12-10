@@ -12,7 +12,7 @@ any calculation with the add-on's install command in its log. g-xTB, the default
 (axtb); elsewhere mepd downloads the official g-xTB program (about 40 MB) the first time it is needed.
 
 ```bash
-pip install "mepd @ git+https://github.com/atomsforhumanity/mepd.git"   # the web app is in the default install
+pip install mepd   # the web app is in the default install
 mepd web my_workspace        # opens http://127.0.0.1:8765
 mepd web my_workspace --max-jobs 4 --port 9000 --no-open
 ```
