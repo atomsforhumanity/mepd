@@ -34,6 +34,10 @@ the left: **Draw** (ReShiki's editor, to draw what goes into the others),
   step, choosing the conformers, mechanisms and paths that get searched.
 - [Nanoreactor](nanoreactor): a box of the molecules you choose (SMILES,
   how many, charge, spin), run on its own or steered by hand.
+- [TS guesses from ML models](generative-ts): generative models (Drift-React,
+  MolGEN, ReCurveflow, or any model file) propose TS guesses between two
+  structures; each is optimized, checked by IRC and sorted by what it joins.
+  The same models can stand in for the freezing string (ML model + TS check).
 - [Network expansion](network-expansion): growing a reaction network in four
   stages -- grow, connect, steer, run -- and what each choice does.
 - [Drawing with ReShiki](reshiki): the Draw tool, ReShiki's editor by

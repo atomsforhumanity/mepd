@@ -12,6 +12,7 @@ Units: files are Angstrom. Inside the Python API, coordinates are Bohr and energ
 - `mepd discovery expand SMILES_or_xyz`: you have one molecule and ask what it can turn into. Proposes products by breaking and forming bonds, optimizes them, and repeats; `--connect` searches a path for every proposed reaction.
 - `mepd discovery nanoreactor`: reactions in a box of many molecules, from hot piston MD; each reaction is cut out as the small set of molecules it needs.
 - `mepd network-splits`: connect every pair of a set of minima into one network.
+- `mepd generate ts start.xyz end.xyz -m MODEL -n 8 -o out`: ask a generative ML model (a model file in `~/.config/mepd/generators/`; `mepd generate models` lists them, `geodesic` is built in) for TS guesses between two minima in one atom order. Each guess is TS-optimized, its IRC run and its ends compared with the pair (`out/check.json`). Profile `path_min_method = "MODEL-TS"` with `[path_min_inputs] model = "..."` uses a model's guess in place of FSM-TS's string inside any path search.
 - `mepd optimize`, `mepd conformers`, `mepd solvent`, `mepd qmmm ...`, `mepd retro`: minimize (`-H` checks the Hessian), conformer ensembles, solvent effects on a profile, QM/MM systems, retrosynthesis.
 - `mepd visualize OUTPUT --no-open`: a self-contained HTML viewer for any output folder or xyz path.
 - `mepd web`: the same operations in a browser, over a workspace of structures and reactions.

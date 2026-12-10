@@ -4313,5 +4313,38 @@
   "cli": "mepd reshiki setup",
   "refs": "Drawing (ReShiki)",
   "manual": "reshiki#send-to"
+ },
+ "op.generate-ts": {
+  "title": "TS guesses from an ML model",
+  "does": "Asks a generative model for TS guesses between the two structures, then optimizes each guess to a TS, requires one imaginary mode, runs its IRC and compares the minimized ends with the pair.",
+  "how": [
+   "Writes the pair as a request folder (both ends in one atom order, charge, multiplicity, SMILES) and runs the model named in its model file, in the model's own environment (mepd.generative.run).",
+   "Each guess: TS optimization at the job's profile, one imaginary mode, IRC, both ends minimized (mepd.generative.check.check_ts).",
+   "Each TS is sorted by what its IRC joins: the pair, the pair's mirror image, the same species on both sides, or other species."
+  ],
+  "default": "8 guesses from MolGEN when it is installed, each checked. Barriers are measured from the start as given.",
+  "swap": [
+   {
+    "option": "Another model (Drift-React, ReCurveflow, the geodesic baseline, or your own model file)",
+    "where": "Model in this form"
+   },
+   {
+    "option": "A model inside the recursive path search",
+    "where": "Settings › profile, path method ML model + TS check (MODEL-TS)"
+   }
+  ],
+  "caveats": [
+   "The models were trained on single steps of up to 7 heavy atoms. From the two ends of a reaction with several steps, a guess rarely lands on a TS of the known route.",
+   "The ends are not minimized first: optimize them at this profile for barriers from a minimum."
+  ],
+  "code": [
+   "mepd/web/operations.py:_build_generate_ts",
+   "mepd/cli_generate.py:ts_cmd",
+   "mepd/generative/check.py:check_ts",
+   "mepd/web/results.py:collect_generate_ts"
+  ],
+  "cli": "mepd generate ts start.xyz end.xyz -m molgen -n 8 -i profile.toml -o out",
+  "refs": "ML TS generators",
+  "manual": "generative-ts#the-check"
  }
 }
