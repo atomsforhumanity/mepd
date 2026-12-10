@@ -39,6 +39,9 @@ PATH_METHODS = [
     ("FSM-TS", "FSM + TS check", "Freezing string, then the TS optimized from its highest image and a pseudo-IRC (one "
                "Hessian, a push both ways along the imaginary mode, two minimizations) decides: one step, split at "
                "the new minima, or, when the TS does not join the pair, search it again with GSM (or NEB)."),
+    ("MODEL-TS", "ML model + TS check", "A generative model's TS guess in place of the freezing string (mepd generate's "
+                 "model files: Drift-React, MolGEN, ReCurveflow, …), then FSM-TS's TS optimization and pseudo-IRC. "
+                 "Guesses that do not join or split the pair are tried in turn, then the fallback searches the pair."),
     ("GSM", "GSM", "Growing string method (molecularGSM binary)."),
     ("SE-GSM", "Single-ended GSM", "One growing string from the start along the bond changes to the end (the atom "
                                    "mapping chosen again from every new minimum); where it stops, the path splits "
@@ -156,6 +159,8 @@ KEY_PATH_FIELDS = {
     "FNEB": ["max_grow_iter", "max_min_iter", "grad_tol", "min_images", "tangent", "distance_metric"],
     "FSM-TS": ["max_grow_iter", "grad_tol", "min_images", "pseudo_irc_amplitude", "pseudo_irc_hessian", "fallback",
                "gsm_inputs", "neb_inputs"],
+    "MODEL-TS": ["model", "n_guesses", "model_seed", "fallback", "pseudo_irc_amplitude", "pseudo_irc_hessian",
+                 "max_grow_iter", "grad_tol", "min_images"],
     "GSM": ["nnodes", "seed_with_geodesic_interpolation", "max_opt_iters", "conv_tol", "ts_final_type",
             "early_stop_on_minima", "executable"],
     "GEOMETRIC-NEB": ["max_steps", "rms_grad_thre", "max_rms_grad_thre", "climb", "nebk"],
@@ -169,7 +174,8 @@ KEY_PATH_FIELDS = {
 TYPE_HINTS = {"min_image": "int", "max_nebk": "float", "timeout": "float", "min_timestep": "float",
               "max_timestep": "float", "max_step_norm": "float", "executable": "text", "checkpoint": "text",
               "mlp_checkpoint": "text",
-              "chemcloud_queue": "text", "command": "text", "model_path": "text", "calculator": "text"}
+              "chemcloud_queue": "text", "command": "text", "model_path": "text", "calculator": "text",
+              "model": "text"}
 # Smallest sensible value per setting (else: >= 0 unless the default is negative).
 MINIMUMS = {"nimages": 3, "max_steps": 1, "nnodes": 3, "n_candidates": 1, "n_threads": 1, "batch_size": 1, "maxit": 1,
             "max_opt_iters": 1, "step_opt_iters": 1, "max_grow_iter": 1, "max_min_iter": 1, "min_images": 2,
@@ -279,6 +285,11 @@ HELP = {
     "fallback": "When the TS does not join the pair (both sides minimize to one end, or the TS search fails), "
                 "search the pair again with GSM (NEB when no GSM binary is installed) or NEB; none keeps the FSM "
                 "path and its usual check.",
+    "model": "The generative model: a name from mepd generate models (a .toml in ~/.config/mepd/generators), a "
+             "model .toml path, or pkg.mod:func. 'geodesic' is mepd's own baseline.",
+    "n_guesses": "Guesses asked for per piece; each is TS-optimized and checked in turn until one joins or splits "
+                 "the piece.",
+    "model_seed": "Random seed passed to the model (models that sample noise give other guesses per seed).",
     "gsm_inputs": "Settings for a GSM fallback (any GSM setting, e.g. {nnodes = 20, max_opt_iters = 80}).",
     "neb_inputs": "Settings for an NEB fallback (any NEB setting, e.g. {max_steps = 500, climb = true}).",
     "max_min_iter": "Minimization iterations per growth step.",
@@ -752,10 +763,36 @@ def form(text: str, allowed_engines: Optional[Iterable[str]] = None) -> dict:
     rest = [k for k in defaults if k not in keys and k not in HIDDEN_PATH_KEYS and k not in CLI_OWNED_PATH_KEYS
             and not isinstance(defaults[k], (dict, list))]
     title = dict((k, l) for k, l, _ in PATH_METHODS).get(method, method)
+    if method == "MODEL-TS":
+        try:
+            from mepd.generative.models import all_models
+
+            names = [m.name for m in all_models().values() if "ts" in m.tasks]
+        except Exception:   # a broken model file must not break the form
+            names = []
+        model_opts = [(n, n) for n in names]
+        cur = _get(data, "path_min_inputs.model")
+        if cur and cur not in names:
+            model_opts.append((cur, f"{cur} (not installed here)"))
+            issues.append(f"MODEL-TS: model {cur!r} is not among this machine's models ({', '.join(names) or 'none'}).")
+            path_issues.append(issues[-1])
+        elif not cur:
+            issues.append("MODEL-TS needs a model: pick one in its settings.")
+            path_issues.append(issues[-1])
+        model_opts.insert(0, ("", "choose a model"))
     groups.append({"id": "path", "title": f"{title} settings",
                    "note": "Hessian checks of minima and the same-pair split limit are set per calculation, in the calculation forms.",
                    "fields": [_field(data, f"path_min_inputs.{k}", defaults[k], key=True) for k in keys]
                    + [_field(data, f"path_min_inputs.{k}", defaults[k]) for k in rest]})
+    if method == "MODEL-TS":
+        for f in groups[-1]["fields"]:
+            if f["path"] == "path_min_inputs.model":
+                f.update(type="select", options=[{"value": v, "label": l} for v, l in model_opts])
+            elif f["path"] == "path_min_inputs.fallback":
+                f["options"] = [{"value": v, "label": l} for v, l in
+                                (("FSM-TS", "FSM-TS"), ("GSM", "GSM"), ("NEB", "NEB"), ("none", "none"))]
+                f["help"] = ("When no guess joins or splits the piece, search it with FSM-TS (default), GSM or NEB; "
+                             "none gives up on the piece.")
     if engine == "gxtb":
         gx = _table(data, "gxtb_engine_kwds")
         if str(gx.get("backend") or "xtb") == "axtb":

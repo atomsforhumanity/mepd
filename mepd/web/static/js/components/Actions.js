@@ -289,6 +289,8 @@ function OperationCard({ op, sel, fit, open, onToggle, fixed = null, embedded = 
     }
   }
   const levelNote = !offLevel.length || op.key === 'optimize' || op.key === 'channels' ? null
+    : op.key === 'generate-ts'
+      ? `${offLevel.length} endpoint(s) are not minima at ${levels[profile ?? '']?.label ?? 'this level'}. The model gets them as they are, and barriers are measured from the start as given: optimize them first for barriers from a minimum.`
     : op.target === 'pair'
       ? `${offLevel.length} endpoint(s) are not minima at ${levels[profile ?? '']?.label ?? 'this level'}; they will be re-minimized at this profile first, so the whole path is on one surface.`
       : op.key === 'tsopt' || op.structure_role === 'ts' ? null

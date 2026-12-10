@@ -2088,7 +2088,114 @@ def collect_segsm(out: Path, charge: int, multiplicity: int) -> dict:
                     {"label": "How runs ended", "value": "; ".join(f"{k}: {v}" for k, v in stops.items()) or None}])
 
 
+_GEN_STATUS = {"pass": "joins the pair", "other_ends": "joins other species", "irc_failed": "IRC failed",
+               "not_one_imaginary": "not one imaginary mode", "ts_failed": "no TS", "bad_answer": "unusable answer"}
+
+
+def _flat(smiles) -> str:
+    """A SMILES without its stereo marks (a mirror image's reads the same)."""
+    import re
+
+    return re.sub(r"[@/\\\\]", "", smiles or "")
+
+
+def collect_generate_ts(out: Path, charge: int, multiplicity: int) -> dict:
+    """A `mepd generate ts` folder: the model's guesses, the TS each optimized to, and each TS's IRC (check.json,
+    checked/ts_k.xyz, checked/irc_k.xyz with .energies sidecars; response/ holds the guesses)."""
+    import json as _json
+
+    out = Path(out)
+    try:
+        rows = _json.loads((out / "check.json").read_text())["rows"]
+    except (OSError, ValueError, KeyError):
+        rows = []
+    try:
+        resp = _json.loads((out / "response" / "response.json").read_text())
+    except (OSError, ValueError):
+        resp = {}
+    try:
+        run = _json.loads((out / "run.json").read_text())
+    except (OSError, ValueError):
+        run = {}
+    model = run.get("label") or run.get("model") or (resp.get("model") or {}).get("name") or "model"
+    try:
+        req = _json.loads((out / "request" / "request.json").read_text())
+        structs = [p for p in req.get("pieces", []) if p.get("kind") == "structure"]
+        pair_flat = {_flat(p.get("smiles")) for p in structs} - {""}
+        start_flat = next((_flat(p.get("smiles")) for p in structs if p.get("role") == "reactant"), "")
+    except (OSError, ValueError):
+        pair_flat, start_flat = set(), ""
+    answers = resp.get("answers") or []
+    # The zero: the pair's start as given (each row's barrier_kcal is measured from it).
+    e0 = next((r["ts_energy"] - r["barrier_kcal"] / HARTREE_TO_KCAL for r in rows
+               if r.get("ts_energy") is not None and r.get("barrier_kcal") is not None), None)
+    order = sorted(range(len(rows)), key=lambda k: (rows[k].get("status") != "pass",
+                                                     rows[k].get("status") != "other_ends",
+                                                     rows[k].get("barrier_kcal") if rows[k].get("barrier_kcal") is not None else 1e9))
+    ts_entries, irc_entries, guess_entries, whats = [], [], [], []
+    for k in order:
+        r = rows[k]
+        n = r.get("answer", k)
+        what = _GEN_STATUS.get(r.get("status"), r.get("status") or "")
+        ends = r.get("irc_ends")
+        if ends and start_flat and _flat(ends[0]) != start_flat and _flat(ends[1]) == start_flat:
+            ends = ends[::-1]                # the pair's start first, as the IRC is drawn
+        if r.get("status") == "other_ends" and ends and ends[0] == ends[1]:
+            what = "same species on both sides"
+        elif r.get("status") == "other_ends" and ends and {_flat(x) for x in ends} == pair_flat:
+            what = "joins the pair's mirror image"
+        ends_txt = f"{ends[0]}  ⇌  {ends[1]}" if ends and ends[0] != ends[1] else (
+            f"{ends[0]} (both ends same connectivity)" if ends else "")
+        whats.append(what)
+        ts_chain = _load_chain(out / "checked" / f"ts_{n}.xyz", charge, multiplicity)
+        if ts_chain is not None:
+            note = " · ".join(x for x in (what, ends_txt, f"{r['imaginary_cm']:.0f} cm⁻¹" if r.get("imaginary_cm") else "") if x)
+            ts_entries.append(_entry(f"guess{n}_ts", f"Guess {n + 1}: TS", [ts_chain[0]], e0,
+                                     barrier=r.get("barrier_kcal"), note=note))
+            irc = _load_chain(out / "checked" / f"irc_{n}.xyz", charge, multiplicity)
+            if irc is not None and start_flat and len(irc) > 1 \
+                    and _flat(_smiles(irc[0])) != start_flat and _flat(_smiles(irc[-1])) == start_flat:
+                irc = irc.copy()             # draw it from the pair's start
+                irc.nodes.reverse()
+            if irc is not None:
+                irc_entries.append(_entry(f"guess{n}_irc", f"Guess {n + 1}: IRC", irc.nodes, e0, note=ends_txt,
+                                          barrier=r.get("barrier_kcal")))
+        f = (answers[n].get("file") if n < len(answers) else None) or r.get("file")
+        g = _load_chain(out / "response" / f, charge, multiplicity) if f else None
+        if g is not None:
+            guess_entries.append(_entry(f"guess{n}", f"Guess {n + 1}: as the model gave it", [g[0]], None,
+                                        note=what + (f" ({r['problem'][:140]})" if r.get("problem") and
+                                                     r.get("status") not in ("pass", "other_ends") else "")))
+    n_pass = sum(r.get("status") == "pass" for r in rows)
+    n_ts = sum(r.get("status") in ("pass", "other_ends") for r in rows)
+    if rows:
+        headline = f"{model}: {n_pass} of {len(rows)} guesses give a TS that joins the pair"
+        n_mirror = whats.count("joins the pair's mirror image")
+        if n_mirror:
+            headline += f" · {n_mirror} its mirror image"
+        if n_ts > n_pass + n_mirror:
+            headline += f" · {n_ts - n_pass - n_mirror} other TSs"
+    else:
+        headline = f"{model}: {len(answers)} guesses collected (not checked)" if answers else f"{model}: no guesses"
+    timing = resp.get("model") or {}
+    t = next((timing[k] for k in ("forward_s", "sample_s", "run_s") if timing.get(k) is not None), None)
+    result = _result(headline, [_group("Transition states", "ts", ts_entries),
+                                _group("IRC paths", "irc", irc_entries),
+                                _group("Model guesses", "guess", guess_entries)],
+                     [{"label": "Model", "value": model},
+                      {"label": "Guesses", "value": str(len(rows) or len(answers))},
+                      {"label": "Join the pair", "value": str(n_pass) if rows else ""},
+                      {"label": "Model time per guess", "value": f"{t * 1000:.0f} ms" if t is not None and t < 1
+                       else (f"{t:.1f} s" if t is not None else "")},
+                      {"label": "Barrier reference", "value": "the start as given" if e0 is not None else ""}],
+                     min((r["barrier_kcal"] for r in rows if r.get("status") == "pass" and r.get("barrier_kcal") is not None),
+                         default=None))
+    result["barrier_floor_hartree"] = e0
+    return result
+
+
 COLLECTORS = {
+    "generate-ts": collect_generate_ts,
     "orbitals": collect_orbitals,
     "qmmm-build": collect_qmmm_build,
     "qmmm-protein-sites": collect_protein_sites,
@@ -2267,7 +2374,7 @@ def _log_warnings(log: Path, limit: int = 8) -> list[str]:
 
 
 # Bump when collectors change what they return, so cached results are rebuilt.
-RESULT_VERSION = 43   # 43: channels: a stitched route from the path searches when none is verified; 42: SE-GSM (segsm) results; 41: a --conformer-changes run keeps its steps apart (conformer_changes); 40: channel, off-target and alternate titles count from 1; 39: channels' entries list their distinct TS conformers (ts_conformers); 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
+RESULT_VERSION = 45   # 45: develop and main merged (generate-ts 42-44 and segsm/channels 42-43 both); 44: generate-ts names an IRC's ends from the start; 43 (main): channels: a stitched route from the path searches when none is verified; 42 (main): SE-GSM (segsm) results; 41: a --conformer-changes run keeps its steps apart (conformer_changes); 40: channel, off-target and alternate titles count from 1; 39: channels' entries list their distinct TS conformers (ts_conformers); 38: an expansion step's TS and IRC entries carry its subsystem; 37: multi-step routes as chains ("routes"), IRC entries say if they join the ends
 
 
 def collect_cached(job: dict, job_dir: Path) -> dict:

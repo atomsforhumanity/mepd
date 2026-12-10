@@ -47,6 +47,8 @@ def _normalized_path_method(path_min_method: str) -> str:
         "FSMTS": "FSM-TS",  # FSM, TS opt + pseudo-IRC check, GSM/NEB fallback
         "FNEB-TS": "FSM-TS",
         "FNEBTS": "FSM-TS",
+        "MODELTS": "MODEL-TS",  # a generative model's TS guess, then FSM-TS's TS + pseudo-IRC check
+        "GENERATE": "MODEL-TS",
         "MLP-GI": "MLPGI",
         "SEGSM": "SE-GSM",
         "SSM": "SE-GSM",
@@ -675,6 +677,10 @@ class RunInputs:
             from mepd.pathminimizers.fsm_ts import fsm_ts_defaults
 
             default_kwds = fsm_ts_defaults()
+        elif path_method == "MODEL-TS":
+            from mepd.pathminimizers.model_ts import model_ts_defaults
+
+            default_kwds = model_ts_defaults()
         elif path_method == "NEB-DLF":
             default_kwds = {
                 "nstep": 200,

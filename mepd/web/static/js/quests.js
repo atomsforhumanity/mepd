@@ -16,7 +16,7 @@ export const QUESTS = [
     // Done once a barrier is found (a TS whose IRC joins the ends), not when a search only ran.
     uses: ['tsopt', 'design-tsopt'],
     // Also everything else that makes a barrier: between two ends you pick, or from a reaction drawn in Design.
-    opens: { tabs: ['jobs'], ops: ['ts', 'tsopt', 'design-tsopt', 'complex'], features: ['connect', 'new-calculation', 'compose', 'design-reaction', 'complex'] },
+    opens: { tabs: ['jobs'], ops: ['ts', 'generate-ts', 'tsopt', 'design-tsopt', 'complex'], features: ['connect', 'new-calculation', 'compose', 'design-reaction', 'complex'] },
     start: { tab: 'jobs' } },
   // After a reaction, not its barrier: a reaction with none to find must not be a dead end.
   { id: 'network', short: 'Explore', title: 'Explore', blurb: 'Your molecules and reactions, as a graph.', after: ['reaction'], opens: { tabs: ['graph'], ops: ['optimize'] }, start: { tab: 'graph' } },

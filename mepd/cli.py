@@ -186,6 +186,19 @@ def _build_path_minimizer(initial_chain: Chain, run_inputs: RunInputs):
             neb_optimizer=copy.deepcopy(run_inputs.optimizer),
             gi_inputs=run_inputs.gi_inputs,
         )
+    if method == "MODEL-TS":
+        import copy
+
+        from mepd.pathminimizers.model_ts import ModelTS
+
+        return ModelTS(
+            initial_chain=initial_chain,
+            engine=run_inputs.engine,
+            parameters=run_inputs.path_min_inputs,
+            optimizer=run_inputs.optimizer,
+            neb_optimizer=copy.deepcopy(run_inputs.optimizer),
+            gi_inputs=run_inputs.gi_inputs,
+        )
     if method == "NEB-DLF":
         return DLFindNEB(
             initial_chain=initial_chain,
@@ -217,7 +230,7 @@ def _build_path_minimizer(initial_chain: Chain, run_inputs: RunInputs):
         )
     raise typer.BadParameter(
         f"Unsupported path_min_method '{run_inputs.path_min_method}'. "
-        "This build supports: NEB, FNEB, FSM-TS, NEB-DLF, GEOMETRIC-NEB, GSM, MLPGI."
+        "This build supports: NEB, FNEB, FSM-TS, MODEL-TS, NEB-DLF, GEOMETRIC-NEB, GSM, MLPGI."
     )
 
 
@@ -1778,7 +1791,7 @@ def optimize(
         raise typer.Exit(code=1)
 
 
-_DEFAULT_INPUTS_PATH_METHODS = ("NEB", "FNEB", "FSM-TS", "NEB-DLF", "GEOMETRIC-NEB", "GSM", "SE-GSM", "MLPGI")
+_DEFAULT_INPUTS_PATH_METHODS = ("NEB", "FNEB", "FSM-TS", "MODEL-TS", "NEB-DLF", "GEOMETRIC-NEB", "GSM", "SE-GSM", "MLPGI")
 
 
 @app.command("models")
@@ -1991,6 +2004,10 @@ app.command("minmax-more")(_minmax_more)
 from mepd.cli_retro import retro_app  # noqa: E402
 
 app.add_typer(retro_app, name="retro")
+
+from mepd.cli_generate import generate_app  # noqa: E402
+
+app.add_typer(generate_app, name="generate")
 
 from mepd.cli_reshiki import reshiki_app  # noqa: E402
 
