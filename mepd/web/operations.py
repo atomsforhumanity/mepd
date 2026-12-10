@@ -365,6 +365,68 @@ class ChannelsParams(Params):
         requires="validate_minima_with_hessian", gt=0)
 
 
+def _ts_models() -> tuple:
+    """The generative models on this machine that answer `ts` (mepd generate models), built-in first."""
+    try:
+        from mepd.generative.models import all_models
+
+        names = tuple(m.name for m in all_models().values() if "ts" in m.tasks)
+    except Exception:
+        names = ()
+    return names or ("geodesic",)
+
+
+_TS_MODELS = _ts_models()
+
+
+def _ts_model_labels() -> dict:
+    try:
+        from mepd.generative.models import all_models
+
+        return {m.name: m.label or m.name for m in all_models().values() if m.name in _TS_MODELS}
+    except Exception:
+        return {}
+
+
+class GenerateTsParams(Params):
+    model: Literal[_TS_MODELS] = P(
+        "molgen" if "molgen" in _TS_MODELS else _TS_MODELS[0], "Model",
+        "The generative model asked for TS guesses: a model file in ~/.config/mepd/generators (mepd generate "
+        "models lists them). 'geodesic' is mepd's own baseline, the highest frame of a geodesic interpolation.",
+        cli="--model", labels=_ts_model_labels())
+    n: int = P(8, "Guesses", "How many TS guesses to ask for. Each is optimized to a TS and checked by IRC.",
+               cli="-n", ge=1, le=100)
+    seed: int = P(0, "Seed", "Random seed passed to the model; sampling models give other guesses per seed.",
+                  cli="--seed", advanced=True)
+    options: str = P("", "Model options", "key=value pairs for the model, one per line or comma-separated "
+                     "(e.g. frames=20 for Drift-React, steps=50 for MolGEN).", kind="custom", advanced=True)
+    check: bool = P(True, "Check each guess", "Optimize each guess to a TS, require one imaginary mode, run an IRC "
+                    "and compare its minimized ends with the pair. Off: only collect the guesses.", kind="custom")
+    stereo: bool = P(True, "Compare stereochemistry", "A TS joins the pair only if its IRC ends match the pair's "
+                     "stereochemistry too. Off: bonds only.", kind="custom", advanced=True)
+
+
+def _build_generate_ts(ctx: JobContext, p: GenerateTsParams) -> list[str]:
+    a, b = ctx.structures
+    for key in ("charge", "multiplicity"):
+        if a[key] != b[key]:
+            raise WorkspaceError(f"endpoints disagree on {key}: {a['name']}={a[key]}, {b['name']}={b[key]}")
+    argv = ["generate", "ts", str(ctx.snapshot_structure(a, "start")), str(ctx.snapshot_structure(b, "end")),
+            *generic_flags(p), *ctx.common_flags()]
+    for item in re.split(r"[,\n]", p.options or ""):
+        item = item.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            raise WorkspaceError(f"model option {item!r} is not key=value")
+        argv += ["--option", item]
+    if not p.check:
+        argv.append("--no-check")
+    if not p.stereo:
+        argv.append("--no-stereo")
+    return argv + ["--output", str(ctx.output_dir)]
+
+
 class TsOptParams(Params):
     irc: bool = P(True, "Run IRC", cli="--irc", kind="switch")
 
@@ -2408,6 +2470,19 @@ OPERATIONS: dict[str, Operation] = {op.key: op for op in [
                        "once per mechanism, all those pairs are scored by the xtb peak of their interpolation, and "
                        "only the lowest is searched. A path that splits has each piece re-sampled, rebuilt and "
                        "rescored the same way. Then TS, IRC and channels as for Reaction channels. Experimental."})),
+    Operation(
+        "generate-ts", "TS guesses from an ML model", "Ask a generative model (Drift-React, MolGEN, ReCurveflow, "
+        "or any model file) for TS guesses between the two structures, then optimize each to a TS and check its "
+        "IRC against the pair. (`mepd generate ts`)",
+        "pair", PAIR, GenerateTsParams, _build_generate_ts, min_structures=2,
+        produces=["transition states from the model's guesses", "IRC paths"], cli_path=("generate", "ts"),
+        cli_extra_flags=("--charge", "--multiplicity", "--inputs", "--output", "--option", "--no-check",
+                         "--no-stereo"),
+        family=TS_FAMILY, methods=({
+            "label": "ML model guess", "rank": 3, "short": "A generative model's TS guesses, each checked",
+            "summary": "A generative model proposes TS geometries from the two ends. Each guess is optimized to a "
+                       "TS and its IRC compared with the pair. Works well on one step. From the ends of a multistep "
+                       "reaction the guesses usually reach other steps' saddles."},)),
     Operation(
         "optimize", "Optimize geometry", "Minimize the selected structures at the chosen profile's level of "
         "theory, replacing their geometry and energy in place. (`mepd optimize`)",

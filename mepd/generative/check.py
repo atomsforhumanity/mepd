@@ -33,6 +33,23 @@ def _label(node) -> str | None:
         return None
 
 
+def _write_energies(fp: Path, nodes, engine) -> None:
+    """One energy (Hartree) per frame beside an xyz file (mepd's `.energies` sidecar), so a reader of the file
+    gets the energy profile. Frames without a stored energy are computed; a failure leaves no file."""
+    from mepd.compute import energies
+
+    try:
+        vals = [getattr(n, "_cached_energy", None) for n in nodes]
+        missing = [i for i, v in enumerate(vals) if v is None]
+        if missing:
+            got = energies([nodes[i] for i in missing], engine)
+            for i, v in zip(missing, got):
+                vals[i] = float(v)
+        np.savetxt(fp, np.asarray(vals, dtype=float))
+    except Exception:
+        fp.unlink(missing_ok=True)
+
+
 def check_ts(request: Request, response: Response, engine, output: str | Path | None = None, *,
              stereo: bool = True) -> list[dict]:
     """TS optimization, one imaginary mode, IRC with minimized ends, and the ends on the request's pair, for every
@@ -98,6 +115,8 @@ def check_ts(request: Request, response: Response, engine, output: str | Path | 
             if out is not None:
                 write_xyz(out / "checked" / f"ts_{k}.xyz", ts)
                 write_xyz(out / "checked" / f"irc_{k}.xyz", path.nodes)
+                _write_energies(out / "checked" / f"ts_{k}.energies", [ts], engine)
+                _write_energies(out / "checked" / f"irc_{k}.energies", path.nodes, engine)
         finally:
             row["wall_s"] = round(time.time() - t0, 1)
             rows.append(row)

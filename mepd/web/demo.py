@@ -106,6 +106,9 @@ class DemoPolicy:
                           "qmmm-protein-build", "variant-fast", "variant-reopt",
                           # a few optimizations of one reaction's ends (its own small subsystem)
                           "reaction-retry",
+                          # ML TS guesses: only the server's installed model files can be named (the form's
+                          # choice), never an import path; a demo with no models offers the geodesic baseline
+                          "generate-ts",
                           # capped below: few workers, small combinations, two generations
                           "network-mixture",
                           # DFT single points along one path (linus, in process): capped below
