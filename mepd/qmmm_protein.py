@@ -39,6 +39,8 @@ from typing import Callable, Optional, Sequence
 import numpy as np
 from qcref.constants import ANGSTROM_TO_BOHR
 
+from mepd.addons import pip_install
+
 FORCEFIELD = ["amber14-all.xml", "amber14/tip3p.xml"]
 # Formal charge of a side chain cut at CA-CB in its usual state (see
 # side_chain_charge for the state a residue's hydrogens say it is in).
@@ -50,7 +52,7 @@ ION_MIN_DISTANCE = 10.0
 # atoms distance Å). The ion goes beyond the charged atoms' centre, away from the anchor.
 _ANION_GROUPS = {"ASP": ("CG", ("OD1", "OD2"), 2.3), "GLU": ("CD", ("OE1", "OE2"), 2.3)}
 _CATION_GROUPS = {"LYS": ("CE", ("NZ",), 3.0), "ARG": ("NE", ("CZ",), 3.4)}
-INSTALL = "pip install vina pdbfixer (or pip install 'mepd[qmmm]')"
+INSTALL = f"pip install vina pdbfixer (or {pip_install('qmmm')})"
 
 
 def _need(*mods):

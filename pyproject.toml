@@ -1,11 +1,26 @@
 [project]
 name = "mepd"
 version = "0.1.0"
-description = "Minimal NEB/MSMEP/transition-state-optimization/network-completion toolkit built on the qcdata/qccompute/chemcloud stack"
-authors = [{name = "Jan", email = "janestrada7@gmail.com"}]
+description = "Reaction paths, transition states and reaction networks: path searches, TS optimization with IRC checks, conformer channels and QM/MM"
+authors = [{name = "Jan Estrada Pabon"}]
+maintainers = [{name = "Atoms for Humanity"}]
 license = "MIT"
+license-files = ["LICENSE", "mepd/_vendor/slapmapper/LICENSE"]
 readme = "README.md"
-requires-python = ">=3.10,<3.15"
+requires-python = ">=3.11,<3.15"
+keywords = ["reaction path", "transition state", "IRC", "NEB", "reaction network", "computational chemistry", "g-xTB"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Science/Research",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Chemistry",
+]
 dependencies = [
     "chemcloud>=0.17.0",
     "geometric>=1.1",
@@ -16,12 +31,13 @@ dependencies = [
     "openbabel-wheel>=3.1.1.22",
     "pydantic>=2.8.2",
     "pysmiles>=2.0.0",
-    # [qcengine]: qccompute runs psi4, pyscf, etc. through QCEngine.
-    "qccompute[qcengine]>=0.14.0",
-    "qccodec>=0.12.0",
-    "qcinf>=0.4.1",
-    "qcdata>=0.19.0",
-    "qcref>=0.3.0",
+    # qc* stack: floors are the versions uv.lock tests, caps the minor after the newest tested
+    # (pre-1.0 minors have broken mepd before). Widen a cap in a patch release once the suite passes.
+    "qccompute>=0.22.0,<0.24",
+    "qccodec>=0.21.0,<0.23",
+    "qcinf>=0.5.1,<0.7",
+    "qcdata>=0.23.1,<0.25",
+    "qcref>=0.5.1,<0.6",
     "rdkit>=2025.3.6",
     "scipy>=1.15.3",
     "timeout-timer>=0.2.0",
@@ -43,15 +59,20 @@ dependencies = [
     "ase>=3.26.0",
     "sella>=2.3.4",
     "tblite>=0.4",
-    "qcopt>=0.2.0,<0.3; python_version >= '3.11'",
+    "qcopt>=0.2.0,<0.3",
     "axtb>=0.1.0,<0.2; sys_platform == 'linux' and platform_machine == 'x86_64'",
-    # Atom mapping (SLAPMapper; Koda, ChemRxiv 2025,
-    # https://chemrxiv.org/doi/10.26434/chemrxiv-2025-hthwn). Not on PyPI yet.
-    "slapmapper @ git+https://github.com/shin1koda/slap-mapper",
+    # Atom mapping: SLAPMapper (Koda, ChemRxiv 2025, doi:10.26434/chemrxiv-2025-hthwn) is not on
+    # PyPI, so it ships inside mepd (mepd/_vendor/slapmapper, MIT); it needs only numpy and scipy.
     # `mepd retro` with templates (rdchiral) ranked by AiZynthFinder's ONNX policy.
     "onnxruntime>=1.20",
     "rdchiral>=1.1",
 ]
+
+[project.urls]
+Homepage = "https://mepd.afh.org"
+Source = "https://github.com/atomsforhumanity/mepd"
+Issues = "https://github.com/atomsforhumanity/mepd/issues"
+Changelog = "https://github.com/atomsforhumanity/mepd/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # Add-ons. A plain install already holds the web app, g-xTB/GFN2-xTB, atom
@@ -130,6 +151,9 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["mepd"]
 
+[tool.hatch.build.targets.sdist]
+include = ["mepd", "tests", "docs", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml", "uv.lock"]
+
 [tool.uv]
 # fairchem-core (the `mlip` extra) declares numpy<2.5 as a not-yet-tested
 # cap, not a known incompatibility -- it raises the cap once its CI passes.
@@ -141,7 +165,3 @@ default-groups = ["dev", "app"]
 # 4 workers (~2 min instead of ~5); `-n 0` runs one test in-process to debug.
 addopts = "-n 4"
 
-[tool.hatch.metadata]
-# The `aam` optional-dependency group pins slapmapper via a git URL
-# (direct reference), which hatchling refuses to build without this.
-allow-direct-references = true

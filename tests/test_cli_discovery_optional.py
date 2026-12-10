@@ -73,7 +73,7 @@ def test_discovery_command_reports_friendly_error_without_mepd_discovery(mepd_cl
 
     assert result.exit_code == 1
     assert "mepd discovery is unavailable" in result.output
-    assert "pip install mepd[discovery]" in result.output
+    assert "come with a plain install; reinstall mepd" in result.output
 
 
 def test_mepd_cli_registers_real_discovery_app_when_available():

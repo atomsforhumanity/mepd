@@ -1,6 +1,6 @@
 """External programs mepd runs, found or (g-xTB) fetched on first use.
 
-g-xTB is not a Python package, so `pip install mepd[web]` cannot bring it;
+g-xTB is not a Python package, so pip cannot bring it;
 yet a new workspace's default level is g-xTB. So the first time mepd needs
 it and none is installed, it downloads the official release build
 (github.com/grimme-lab/g-xtb, GPL-3.0) for this platform, checks it against

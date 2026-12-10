@@ -63,8 +63,20 @@ def require_engine_addon(engine_name: str, kwds: Optional[dict] = None) -> None:
                                   f"{install_hint('ml')}", name=package)
 
 
+# Until mepd is on PyPI a by-name `pip install mepd` would fetch whatever holds the name there, so
+# every install command mepd prints comes from pip_install(). Set True in the release that publishes.
+ON_PYPI = False
+GIT_URL = "git+https://github.com/atomsforhumanity/mepd.git"
+
+
+def pip_install(addon: Optional[str] = None) -> str:
+    """The pip command that installs mepd (with `addon`)."""
+    target = f"mepd[{addon}]" if addon else "mepd"
+    return f'pip install "{target}"' if ON_PYPI else f'pip install "{target} @ {GIT_URL}"'
+
+
 def install_hint(addon: str) -> str:
-    return f'pip install "mepd[{addon}]"  (in a clone of the repository: uv sync)'
+    return f"{pip_install(addon)}  (in a clone of the repository: uv sync)"
 
 
 def missing_addon(exc: BaseException) -> Optional[str]:

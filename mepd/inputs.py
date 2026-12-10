@@ -954,9 +954,10 @@ class RunInputs:
             try:
                 from mepd.engines.ase import ASEEngine
             except ImportError as exc:
+                from mepd.addons import pip_install
+
                 raise ImportError(
-                    "engine_name='ase' requires the 'ase' extra "
-                    "(pip install mepd[ase])."
+                    f"engine_name='ase' needs ASE, which a plain install includes: {pip_install()}"
                 ) from exc
             ase_kwds = dict(self.ase_engine_kwds or {})
             for key in ("geometry_optimizer", "transition_state_optimizer"):
@@ -1000,9 +1001,10 @@ class RunInputs:
             try:
                 from mepd.engines.gxtb import GXTBCalculator
             except ImportError as exc:
+                from mepd.addons import pip_install
+
                 raise ImportError(
-                    "engine_name='gxtb' requires the 'gxtb' extra "
-                    "(pip install mepd[gxtb])."
+                    f"engine_name='gxtb' needs ASE and tblite, which a plain install includes: {pip_install()}"
                 ) from exc
             eng = GXTBCalculator(**dict(self.gxtb_engine_kwds or {}))
         else:

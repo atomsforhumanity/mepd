@@ -4,8 +4,6 @@ import numpy as np
 import pytest
 from qcdata.models.structure import Structure
 
-pytest.importorskip("slapmapper")
-
 from mepd.atom_mapping import suggest_atom_mapping_candidates  # noqa: E402
 from mepd.atom_mapping_selection import (  # noqa: E402
     METRICS,

@@ -103,7 +103,7 @@ built this way are marked `est.`.
 | A symmetric species (two equivalent carbons) | Every placement; distinct ones become separate reactions |
 | A constitution-only automorphism would give the wrong diastereomer | The placement is dropped (configurations are checked) |
 | Conformers or representatives numbered differently from the edge | Only TS-job frames or the edge's pinned conformers are used |
-| Ends from different sources, numbered differently | SLAPMapper renumbering (needs `mepd[aam]`) |
+| Ends from different sources, numbered differently | SLAPMapper renumbering |
 | An edited hydrogen is transferred | `blocked` |
 | A group squeezed against the rest | It is turned about its bond. The preview shows `crowded` below 1.2 Å |
 | A group that reacts while relaxing | Fast status `reacted`; re-optimization still runs |

@@ -711,7 +711,6 @@ def test_atom_mapping_relabels_symmetric_atoms_even_when_bonds_already_correspon
     """The methyl's three hydrogens have traded places: the bonds match the
     start's already (SLAPMapper: identity), but the right numbering puts
     every hydrogen back, so the end comes back as the start itself."""
-    pytest.importorskip("slapmapper")
     from mepd.cli import _check_endpoint_atom_mapping
 
     start = _propene_structure(range(9))
@@ -723,7 +722,6 @@ def test_atom_mapping_relabels_symmetric_atoms_even_when_bonds_already_correspon
 
 
 def test_atom_mapping_keeps_identity_when_mapping_scores_much_worse(monkeypatch):
-    pytest.importorskip("slapmapper")
     from mepd.cli import _check_endpoint_atom_mapping
 
     _patch_candidate_scores(monkeypatch, identity=0.0, mapping=60.0)
@@ -744,7 +742,6 @@ def test_atom_mapping_keeps_identity_even_when_mapping_only_slightly_worse(monke
     """Best-of-N with the default veto_margin=0.0 picks whichever option
     scores better, full stop -- there is no "reorder anyway if it's not too
     much worse" tolerance the old single-candidate veto had."""
-    pytest.importorskip("slapmapper")
     from mepd.cli import _check_endpoint_atom_mapping
 
     _patch_candidate_scores(monkeypatch, identity=0.0, mapping=10.0)
@@ -763,7 +760,6 @@ def test_atom_mapping_keeps_identity_even_when_mapping_only_slightly_worse(monke
 
 
 def test_atom_mapping_reindexes_when_mapping_scores_better(monkeypatch, capsys):
-    pytest.importorskip("slapmapper")
     from mepd.cli import _check_endpoint_atom_mapping
 
     _patch_candidate_scores(monkeypatch, identity=10.0, mapping=0.0)
@@ -783,7 +779,6 @@ def test_atom_mapping_says_how_many_numberings_slapmapper_found(monkeypatch, cap
     """The candidate budget (MAPPING_CANDIDATE_LIMIT) is filled with relabelings of
     symmetric atoms: the log tells those apart from what SLAPMapper found,
     instead of crediting SLAPMapper with the whole budget."""
-    pytest.importorskip("slapmapper")
     import dataclasses
     from itertools import permutations
 
@@ -812,7 +807,6 @@ def test_atom_mapping_veto_margin_keeps_identity_on_small_improvement(monkeypatc
     """--atom-mapping-veto-margin requires a non-identity candidate to beat
     identity by MORE than the margin -- a small improvement within the
     margin must not switch the ordering."""
-    pytest.importorskip("slapmapper")
     from mepd.cli import _check_endpoint_atom_mapping
 
     _patch_candidate_scores(monkeypatch, identity=10.0, mapping=9.0)
@@ -906,7 +900,6 @@ def test_check_endpoint_atom_mapping_debug_dump_writes_every_candidate(tmp_path,
     interpolated path to disk, with energies, plus a scores.txt comparing
     all three selection metrics per candidate -- for later inspection (e.g.
     via `mepd visualize`) and for comparing metrics against each other."""
-    pytest.importorskip("slapmapper")
     _install_fake_gxtb_with_coordinate_dependent_energy(monkeypatch)
     from mepd.cli import _check_endpoint_atom_mapping
 
@@ -936,7 +929,6 @@ def test_check_endpoint_atom_mapping_debug_dump_writes_every_candidate(tmp_path,
 
 
 def test_check_endpoint_atom_mapping_no_debug_dump_by_default(tmp_path, monkeypatch):
-    pytest.importorskip("slapmapper")
     _install_fake_gxtb_with_coordinate_dependent_energy(monkeypatch)
     from mepd.cli import _check_endpoint_atom_mapping
 
@@ -950,7 +942,6 @@ def test_check_endpoint_atom_mapping_no_debug_dump_by_default(tmp_path, monkeypa
 
 
 def test_cli_run_warns_on_atom_mapping_mismatch_but_does_not_reorder_by_default(tmp_path, monkeypatch, capsys):
-    pytest.importorskip("slapmapper")
     _install_fake_gxtb_with_coordinate_dependent_energy(monkeypatch)
 
     start_fp = tmp_path / "start.xyz"
@@ -980,7 +971,6 @@ def test_cli_run_warns_on_atom_mapping_mismatch_but_does_not_reorder_by_default(
 
 
 def test_cli_run_atom_mapping_reorders_end_to_match_mapping(tmp_path, monkeypatch, capsys):
-    pytest.importorskip("slapmapper")
     _install_fake_gxtb_with_coordinate_dependent_energy(monkeypatch)
 
     start_fp = tmp_path / "start.xyz"
@@ -1026,7 +1016,6 @@ def test_cli_run_atom_mapping_reorders_end_to_match_mapping(tmp_path, monkeypatc
 
 
 def test_cli_run_accepts_smiles_for_start_and_end(tmp_path, monkeypatch):
-    pytest.importorskip("slapmapper")
     _install_fake_gxtb_with_coordinate_dependent_energy(monkeypatch)
 
     seen_structures = []
@@ -1154,7 +1143,6 @@ def test_snap_metrics_compare_snap_placements_not_every_relabeling(capsys):
     """Snap places a mechanism's symmetric atoms itself, from any one of its
     numberings: the relabelings are not candidates (they gave the same picks
     from 200 starts as from one); the log says what is compared."""
-    pytest.importorskip("slapmapper")
     from mepd.atom_mapping import check_atom_mapping
     from mepd.cli import _check_endpoint_atom_mapping
     from mepd.cli_common import _candidate_atom_maps

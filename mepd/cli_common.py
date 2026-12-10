@@ -504,7 +504,7 @@ def _check_endpoint_atom_mapping(
     if not HAS_SLAPMAPPER:
         _say(
             "Note: skipping the --start/--end atom-mapping sanity check "
-            "('slapmapper' not installed; `pip install mepd[aam]` to enable it)."
+            "(the bundled SLAPMapper failed to import)."
         )
         return end_structure
 

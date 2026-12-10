@@ -23,6 +23,7 @@ from typing import List, Optional
 
 import typer
 
+from mepd.addons import pip_install
 from mepd.atom_mapping_selection import METRICS as _ATOM_MAPPING_METRICS
 from mepd.atom_mapping_metrics import HELP as _MAPPING_HELP, OFFERED as _OFFERED_METRICS
 from mepd.chain import Chain
@@ -1810,7 +1811,7 @@ def models() -> None:
         'Use one with engine_name = "mlip" and [mlip_engine_kwds] model = "<name>". '
         'A local file: add family = "aimnet2" | "orb" | "fairchem" | "mace" and checkpoint = "/path". '
         'Any other ASE calculator: calculator = "package.module:ClassOrFactory" (+ calculator_kwds). '
-        'FAIR-Chem, AIMNet2 and ANI come with the ml add-on: pip install "mepd[ml]" (a clone\'s plain `uv sync` has it); Orb and MACE go in an environment of their own (docs/mlip.md).'
+        f'FAIR-Chem, AIMNet2 and ANI come with the ml add-on: {pip_install("ml")} (a clone\'s plain `uv sync` has it); Orb and MACE go in an environment of their own (docs/mlip.md).'
     ))
 
 
@@ -1885,7 +1886,9 @@ def web(
 
         from mepd.web.app import create_app
     except ImportError as exc:
-        typer.echo(f"mepd web needs the `web` extra (pip install 'mepd[web]'): {exc}")
+        from mepd.addons import pip_install
+
+        typer.echo(f"mepd web needs FastAPI and uvicorn, which a plain install includes ({pip_install()}): {exc}")
         raise typer.Exit(code=1)
 
     local_only = host in ("127.0.0.1", "localhost", "::1")
@@ -2013,7 +2016,7 @@ else:
         """Structure-discovery tools (unavailable: mepd.discovery failed to import)."""
         typer.echo(
             "mepd discovery is unavailable: the mepd.discovery submodule could not be "
-            "imported. Install its dependencies (e.g. `pip install mepd[discovery]`) "
+            "imported. Its dependencies come with a plain install; reinstall mepd "
             "and try again."
         )
         raise typer.Exit(code=1)

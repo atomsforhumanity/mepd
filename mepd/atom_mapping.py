@@ -14,7 +14,7 @@ linear-assignment problems, to:
      reaction-endpoint SMILES strings, where no such correspondence exists
      until a mapping is computed (`map_smiles_pair`).
 
-Requires the optional `slapmapper` dependency (`pip install mepd[aam]`).
+SLAPMapper ships inside mepd (mepd/_vendor/slapmapper).
 """
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ from mepd.molecule import Molecule
 from mepd.qcdata_structure_helpers import molecule_to_structure, structure_to_molecule
 
 try:
-    from slapmapper.core import LabeledGraph, SlapMapper
+    from mepd._vendor.slapmapper.core import LabeledGraph, SlapMapper
 
     HAS_SLAPMAPPER = True
 except ImportError:  # pragma: no cover - exercised only without the optional dep
@@ -69,8 +69,8 @@ class AtomMapping:
 def _require_slapmapper() -> None:
     if not HAS_SLAPMAPPER:
         raise ImportError(
-            "Atom-to-atom mapping requires the optional 'slapmapper' package. "
-            "Install it with `pip install mepd[aam]`."
+            "Atom-to-atom mapping needs the bundled SLAPMapper (mepd/_vendor/slapmapper), "
+            "which failed to import."
         )
 
 
@@ -949,7 +949,7 @@ def map_smiles_pair(
     """
     _require_slapmapper()
     from rdkit import Chem
-    from slapmapper.aam import SlapAAM
+    from mepd._vendor.slapmapper.aam import SlapAAM
 
     for smi in (smi_start, smi_end):
         mol = Chem.MolFromSmiles(smi)

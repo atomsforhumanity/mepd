@@ -1,13 +1,9 @@
-# MEPD
+# mepd
 
-Minimum Energy Path Discovery tools for efficient reaction path calculations. 
-
-This repository contains:
-
-- NEB and related path minimizers
-- MLPGI path support
-- MSMEP recursive path splitting
-- elementary-step analysis utilities
+mepd finds reaction paths. Give it two structures or a reaction SMILES and it finds the elementary
+steps between them, optimizes each transition state and runs the IRC that shows the TS connects
+them. It also samples conformer channels, grows reaction networks, runs a nanoreactor, and runs
+QM/MM in solvent or in proteins. `mepd web` does all of this in the browser.
 
 ## Installation
 
@@ -19,9 +15,9 @@ mepd --help
 This is the default install, about 350 MB. It runs path searches, TS optimization and IRC, reaction
 channels, networks, the nanoreactor, `mepd web` and template retrosynthesis, at g-xTB or GFN2-xTB.
 No QM program needs installing: on Linux x86_64 g-xTB runs in process (axtb); elsewhere mepd
-downloads the official g-xTB program the first time it is needed. Python 3.10 to 3.14, and `git`
-(one dependency, SLAPMapper, installs from GitHub). Tested on Linux x86_64 with Python 3.12; on other
-platforms or Pythons a few dependencies (pynauty, Vina) compile from source.
+downloads the official g-xTB program the first time it is needed. Python 3.11 to 3.14 on Linux or
+macOS; on Windows, use WSL. Tested on Linux x86_64 with Python 3.12. Elsewhere one dependency,
+pynauty, compiles from source, so a C compiler is needed (on a Mac, `xcode-select --install`).
 
 Add-ons, when you need them:
 
@@ -40,7 +36,8 @@ A command that needs an add-on you don't have stops before any calculation and g
 
 pip takes the newest releases of mepd's dependencies, not the versions mepd is tested with
 (`uv.lock`), and that can change results: on 2026-12-09 a Claisen channel search found 2 channels
-and one failed search with them, against 4 and none at the tested versions. For the tested versions,
+and one failed search with them, against 4 and none at the tested versions. RDKit 2026.9 alone made
+the difference, because it embeds conformers differently. For the tested versions,
 install from a clone with uv (below).
 
 To work on mepd, clone it and use [uv](https://docs.astral.sh/uv/). A plain `uv sync` installs
@@ -91,7 +88,7 @@ if mepd.connects(mepd.irc(ts, eng), reactant, product):
     print(f"barrier {mepd.barrier_kcal(ts, reactant, eng):.1f} kcal/mol")
 ```
 
-The [Python API](docs/python-api.md) lists every public function, the units and
+The [Python API](https://github.com/atomsforhumanity/mepd/blob/main/docs/python-api.md) lists every public function, the units and
 error conventions, and how to add to it. A path minimizer can also be driven
 directly, e.g. NEB:
 
@@ -170,7 +167,7 @@ mepd web my_workspace
 A browser UI over the same commands. You build a structure library and reaction graph from SMILES,
 XYZ or earlier results. You then run TS searches, channel sampling, Hessian exploration or all-pairs
 networks on any selection of structures and edges. Jobs are queued, streamed live, resumable, and
-their results can be pulled back into the graph. See [docs/web.md](docs/web.md).
+their results can be pulled back into the graph. See [docs/web.md](https://github.com/atomsforhumanity/mepd/blob/main/docs/web.md).
 
 ### Third-party: ReShiki
 

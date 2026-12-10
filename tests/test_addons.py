@@ -2,7 +2,7 @@
 import pytest
 
 from mepd import cli
-from mepd.addons import ADDONS, addon_for_module, missing_addon
+from mepd.addons import pip_install, ADDONS, addon_for_module, missing_addon
 
 
 def _missing(name):
@@ -20,7 +20,16 @@ def test_addon_for_module(module, addon):
 
 def test_missing_module_names_the_addon_and_the_command():
     line = missing_addon(_missing("openmm"))
-    assert line is not None and "qmmm add-on" in line and 'pip install "mepd[qmmm]"' in line
+    assert line is not None and "qmmm add-on" in line and pip_install("qmmm") in line
+
+
+def test_install_commands_use_the_git_form_until_mepd_is_on_pypi(monkeypatch):
+    import mepd.addons as addons
+
+    monkeypatch.setattr(addons, "ON_PYPI", False)
+    assert addons.pip_install("ml") == 'pip install "mepd[ml] @ git+https://github.com/atomsforhumanity/mepd.git"'
+    monkeypatch.setattr(addons, "ON_PYPI", True)
+    assert addons.pip_install("ml") == 'pip install "mepd[ml]"' and addons.pip_install() == 'pip install "mepd"'
 
 
 def test_hint_raised_from_the_missing_module_is_followed():

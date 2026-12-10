@@ -6,8 +6,6 @@ import numpy as np
 import pytest
 from qcdata.models.structure import Structure
 
-pytest.importorskip("slapmapper")
-
 from mepd.atom_mapping import (  # noqa: E402
     AtomMapping,
     check_atom_mapping,
@@ -161,7 +159,7 @@ def test_suggest_atom_mapping_candidates_passes_break_sym_targets(monkeypatch):
     (`_remove_isomorphic_results`) and lets it explore genuinely distinct
     tied-cost orderings its un-branched default pass would miss -- see
     `mepd/atom_mapping.py::suggest_atom_mapping_candidates`."""
-    from slapmapper.core import SlapMapper
+    from mepd._vendor.slapmapper.core import SlapMapper
 
     captured = {}
     real_get_maps = SlapMapper.get_maps
@@ -183,7 +181,7 @@ def test_suggest_atom_mapping_candidates_survive_slapmapper_symmetry_branching_f
     """SLAPMapper's symmetry branching can prune every result and then take
     min() of none (a 50-atom pair did): the candidates then come from its
     un-branched pass, not from no mapping at all."""
-    from slapmapper.core import SlapMapper
+    from mepd._vendor.slapmapper.core import SlapMapper
 
     real_get_maps = SlapMapper.get_maps
 

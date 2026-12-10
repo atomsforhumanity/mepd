@@ -7,8 +7,6 @@ moving, not two)."""
 from __future__ import annotations
 
 import pytest
-
-pytest.importorskip("slapmapper")
 pytest.importorskip("rdkit")
 
 
