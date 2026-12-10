@@ -975,7 +975,8 @@ class MSMEP:
             return _empty_leaf(tree_node_index, status="attempted_elsewhere"), []
 
         identical_msg = "Endpoints are identical. Returning nothing"
-        if getattr(self.inputs.path_min_inputs, "skip_identical_graphs", True) and input_chain[0].has_molecular_graph:
+        if getattr(self.inputs.path_min_inputs, "skip_identical_graphs", True) and input_chain[0].has_molecular_graph \
+                and not _segsm_piece(input_chain):
             if not _get_verbose(self.inputs):
                 update_status(self._endpoint_connectivity_status(input_chain))
             if _is_connectivity_identical(
@@ -1029,7 +1030,8 @@ class MSMEP:
             kcal_mol_cutoff=self.inputs.chain_inputs.node_ene_thre,
             verbose=False,
             disregard_stereochem=_disregard_stereochem(self.inputs),
-        ) if cc_cutoff is None else _same_conformer(input_chain[0], input_chain[-1], cc_cutoff)):
+        ) if cc_cutoff is None else _same_conformer(input_chain[0], input_chain[-1], cc_cutoff)) \
+                and not _segsm_piece(input_chain):
             self._say(identical_msg)
             return _empty_leaf(tree_node_index, status="identical_endpoints"), []
 
@@ -1962,6 +1964,14 @@ def _parallel_recursive_step_worker_from_payload(
                 max_depth=max_depth,
                 attempted_pairs_payload=attempted_pairs_payload,
             )
+
+
+def _segsm_piece(chain) -> bool:
+    """A piece SE-GSM split off itself and kept its string for (mepd.pathminimizers.segsm.is_piece): searched even
+    when its ends are one molecule, as SE-GSM splits at a new conformer of its start."""
+    from mepd.pathminimizers.segsm import is_piece
+
+    return is_piece(chain[0], chain[-1])
 
 
 def _same_conformer(a, b, rmsd_cutoff: float) -> bool:

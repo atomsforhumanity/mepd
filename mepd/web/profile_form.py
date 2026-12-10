@@ -162,8 +162,8 @@ KEY_PATH_FIELDS = {
     "MLPGI": ["mlp_model", "mlp_device", "mlp_checkpoint", "fire_stage1_iter", "fire_stage2_iter", "climb",
               "refinement_step_interval"],
     "NEB-DLF": ["nstep", "min_nebk", "max_nebk", "min_image", "new_minimizer"],
-    "SE-GSM": ["ssm_dqmax", "nnodes", "remap", "max_opt_iters", "split_drop_kcal", "max_returns", "explore_mechanisms",
-               "executable"],
+    "SE-GSM": ["ssm_dqmax", "nnodes", "descent", "remap", "max_opt_iters", "split_drop_kcal", "max_returns",
+               "explore_mechanisms", "executable"],
 }
 # Types of settings whose mepd default is None (so the default says nothing).
 TYPE_HINTS = {"min_image": "int", "max_nebk": "float", "timeout": "float", "min_timestep": "float",
@@ -185,6 +185,7 @@ OPTIONS = {
     "path_min_inputs.distance_metric": [("GEODESIC", "geodesic"), ("RMSD", "RMSD"), ("LINEAR", "linear")],
     "path_min_inputs.new_minimizer": [("no", "no"), ("yes", "yes")],
     "path_min_inputs.ts_final_type": [(1, "1: bond breaking"), (0, "0: no bond breaking")],
+    "path_min_inputs.descent": [("irc", "TS + IRC"), ("gsm", "molecularGSM's optimization")],
     "geometry_optimizer_kwds.coordsys": [(c, c) for c in ("cart", "tric", "dlc", "hdlc", "prim")],
     "geometry_optimizer_kwds.convergence_set": [(c, c) for c in ("GAU_LOOSE", "GAU", "GAU_TIGHT", "GAU_VERYTIGHT",
                                                                   "NWCHEM_LOOSE", "TURBOMOLE", "INTERFRAG_TIGHT")],
@@ -319,6 +320,9 @@ HELP = {
     "ssm_dqmax": "Growing string step: how far each new node goes from the last (molecularGSM's SSM_DQMAX, its "
                  "internal coordinates; the smallest step is a quarter of it). Smaller: closer nodes, more of them "
                  "(raise nnodes with it).",
+    "descent": "Single-ended GSM, past the top: TS + IRC stops the string at its top, optimizes the TS there and "
+               "follows its IRC down to the next minimum, with steps as long as the climb's; a split there, also at "
+               "a new conformer. molecularGSM's optimization: molecularGSM optimizes the whole string itself.",
     "split_drop_kcal": "Single-ended GSM: a minimum along the string, at least this far (kcal/mol) below the images on "
                        "both sides, is where the path splits.",
     "max_returns": "Single-ended GSM: strings driven again when one ends back in its start's molecule.",
@@ -444,6 +448,46 @@ def method_defaults(method: str) -> dict:
         return dict(vars(RunInputs(path_min_method=method).path_min_inputs))
     finally:
         StructureNode.set_global_disable_molecular_graphs(saved)
+
+
+# Where the web runs a method differently from mepd's own default (options, not new defaults: mepd keeps
+# its own). A profile that does not set the key runs with these, and the form shows them as the default.
+WEB_PATH_DEFAULTS = {"SE-GSM": {"descent": "irc"}}
+
+
+def web_path_defaults(method: str) -> dict:
+    """`method_defaults` with the web's own choices over mepd's."""
+    return {**method_defaults(method), **WEB_PATH_DEFAULTS.get(method, {})}
+
+
+def web_profile_text(text: str) -> str:
+    """The profile a web job runs: the web's defaults added where the profile leaves them unset.
+
+    A profile switched to SE-GSM before the web chose TS + IRC has no `descent`; mepd alone would run
+    molecularGSM's own optimization, while the form shows TS + IRC. The key is inserted into the
+    [path_min_inputs] table, so the rest of the text (comments included) stays as it was."""
+    try:
+        data = _parse(text)
+    except WorkspaceError:
+        return text
+    method = normalized_method(data.get("path_min_method"))
+    table = _table(data, "path_min_inputs")
+    missing = {k: v for k, v in WEB_PATH_DEFAULTS.get(method, {}).items() if k not in table}
+    if not missing:
+        return text
+    lines = tomli_w.dumps(missing)
+    head = re.search(r"(?m)^[ \t]*\[path_min_inputs\][ \t]*(#.*)?$", text or "")
+    new = (text[:head.end()] + "\n" + lines.rstrip("\n") + text[head.end():] if head
+           else (text or "").rstrip("\n") + "\n\n[path_min_inputs]\n" + lines)
+    try:
+        ok = all(_get(_parse(new), f"path_min_inputs.{k}") == v for k, v in missing.items())
+    except WorkspaceError:
+        ok = False
+    if not ok:      # e.g. path_min_inputs written as dotted keys: rewrite the whole text
+        for k, v in missing.items():
+            _set(data, f"path_min_inputs.{k}", v)
+        new = _dump(data)
+    return new
 
 
 def _known_method(method: str) -> bool:
@@ -703,7 +747,7 @@ def form(text: str, allowed_engines: Optional[Iterable[str]] = None) -> dict:
                          "the images it starts with, more are added near barriers).")
 
     groups = []
-    defaults = method_defaults(method) if _known_method(method) else {}
+    defaults = web_path_defaults(method) if _known_method(method) else {}
     keys = [k for k in KEY_PATH_FIELDS.get(method, []) if k in defaults]
     rest = [k for k in defaults if k not in keys and k not in HIDDEN_PATH_KEYS and k not in CLI_OWNED_PATH_KEYS
             and not isinstance(defaults[k], (dict, list))]
@@ -1005,5 +1049,7 @@ def _apply_method(new: dict, value) -> None:
         if at_old_default and k not in new_used:
             continue    # an untouched setting only the old method reads
         kept[k] = v     # the user's value (settings the new method ignores show as unused)
+    for k, v in WEB_PATH_DEFAULTS.get(method, {}).items():
+        kept.setdefault(k, v)                 # the web's choice (mepd's own differs)
     new["path_min_method"] = method
     new["path_min_inputs"] = kept
