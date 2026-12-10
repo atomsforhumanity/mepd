@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -897,6 +898,7 @@ def _onto(nodes, ref):
 
 
 _WALKS: dict = {}     # live view: one walk per path search being reported (mepd.progress's live stream)
+_WALKS_LOCK = threading.Lock()
 _WALKS_MAX = 16       # walks kept; the oldest stream's is dropped (it stopped reporting long ago)
 
 
@@ -909,14 +911,15 @@ def _walk(start):
     if not progress.live_viewer_attached():
         return None
     name = str(getattr(progress, "_live_stream", None) or "main")
-    w = _WALKS.get(name)
-    if w is None:
-        e0 = getattr(start, "_cached_energy", None)
-        while len(_WALKS) >= _WALKS_MAX:
-            _WALKS.pop(next(iter(_WALKS)))
-        w = _WALKS[name] = LiveWalk(f"segsm_{name}", tag=name, direction="forward", mechanism=0,
-                                    symbols=list(start.structure.symbols), e_ref=e0, start_label="start",
-                                    target_label="end")
+    with _WALKS_LOCK:                       # MSMEP's branch threads share one walk per pair
+        w = _WALKS.get(name)
+        if w is None:
+            e0 = getattr(start, "_cached_energy", None)
+            while len(_WALKS) >= _WALKS_MAX:
+                _WALKS.pop(next(iter(_WALKS)))
+            w = _WALKS[name] = LiveWalk(f"segsm_{name}", tag=name, direction="forward", mechanism=0,
+                                        symbols=list(start.structure.symbols), e_ref=e0, start_label="start",
+                                        target_label="end")
     return w
 
 
@@ -1011,6 +1014,7 @@ class SEGSMPath(PathMinimizer):
         ssm = {k: v for k, v in vars(p).items()} if hasattr(p, "__dict__") else dict(p)
         ssm.setdefault("nnodes", 30)
         walk = _walk(start)
+        entry = None                  # this string's entry in the walk (branches run in threads, one walk per pair)
         node, returns = start, 0
         while True:
             drive_now = drive_toward(bonds(node.structure), bonds(target.structure))
@@ -1018,19 +1022,19 @@ class SEGSMPath(PathMinimizer):
                       drive=drive_now)
             if walk is not None:
                 self._energy(node)
-                walk.begin(len(walk.data["strings"]), drive_now, node, "returned" if returns else "piece")
-                s.on_live, s.keep_growth = walk.grow, True
+                entry = walk.begin(None, drive_now, node, "returned" if returns else "piece")
+                s.on_live, s.keep_growth = (lambda blocks, _w=walk, _e=entry: _w.grow(blocks, _e)), True
             try:
                 s.optimize_chain()
             except SSMFailed as exc:
                 self.grad_calls_made += int(exc.record.get("grad_calls") or 0)
                 self.segsm_record["failed"] = str(exc)
                 if walk is not None:
-                    walk.failed(f"no string ({exc}): double-ended GSM")
+                    walk.failed(f"no string ({exc}): double-ended GSM", entry)
                 return self._double_ended()
             except Exception as exc:  # noqa: BLE001   (the caller handles it; the live view must still see it end)
                 if walk is not None:
-                    walk.failed(f"stopped: {type(exc).__name__}: {exc}"[:200])
+                    walk.failed(f"stopped: {type(exc).__name__}: {exc}"[:200], entry)
                 raise
             self.grad_calls_made += s.grad_calls_made
             string = list(s.optimized.nodes)
@@ -1042,7 +1046,7 @@ class SEGSMPath(PathMinimizer):
                     {k: descent.get(k) for k in ("ts_kcal", "back", "down", "problem")})
             if walk is not None:
                 walk.string_done(e, string, s.record.get("stop"), s.record.pop("growth", None), arc=s.record.get("arc"),
-                                 jumps=descent.get("jumps"))
+                                 jumps=descent.get("jumps"), entry=entry)
             k = first_interior_minimum(e, float(getattr(p, "split_drop_kcal", 0.5)))
             y, cut = None, len(string) - 1
             if k is not None:
@@ -1066,7 +1070,7 @@ class SEGSMPath(PathMinimizer):
                 except Exception:  # noqa: BLE001
                     pass
                 walk.split(lab, cut, y._cached_energy, "another conformer" if conformer else
-                           {"A": "returned", "B": "reached the end"}.get(lab, "split"), smi)
+                           {"A": "returned", "B": "reached the end"}.get(lab, "split"), smi, entry=entry)
             if conformer:
                 break
             if same_molecule(y, node) and returns < int(getattr(p, "max_returns", 2)):
@@ -1089,26 +1093,26 @@ class SEGSMPath(PathMinimizer):
                 self.ts_node = s.ts_node
                 self.pseudo_irc = {"verdict": "elementary", "by": "SE-GSM: TS from the string's top, IRC both ways"}
                 self.segsm_record["step_check"] = {"verdict": "elementary", "by": "IRC"}
-                if walk is not None and walk.data["strings"]:
-                    walk.data["strings"][-1]["check"] = "elementary (IRC)"
+                if walk is not None:
+                    walk.note(entry, check="elementary (IRC)")
                 return ElemStepResults(is_elem_step=True, is_concave=None, splitting_criterion=None,
                                        minimization_results=None, number_grad_calls=0)
             if bool(getattr(p, "do_elem_step_checks", True)) and len(chain) > 2:
-                return self._step_check(chain, walk)
+                return self._step_check(chain, walk, entry)
             return ElemStepResults(is_elem_step=True, is_concave=None, splitting_criterion=None,
                                    minimization_results=None, number_grad_calls=0)
         seen = [n for pair in (getattr(self.initial_chain, "_split_ancestors", None) or []) for n in pair]
         if conformer and any(same_conformer(y, n, cutoff) for n in [start, *seen]):
             self.segsm_record["outcome"] = "repeats a conformer of this branch"
             if walk is not None:
-                walk.failed("conformer already on this branch: double-ended GSM")
+                walk.failed("conformer already on this branch: double-ended GSM", entry)
             return self._double_ended()
         if not conformer and any(same_molecule(y, n) for n in seen):
             # The string stopped at a molecule this branch has already split at: no progress single-ended. The
             # pair is searched double-ended instead (a loop of splits otherwise, until MSMEP's cycle guard).
             self.segsm_record["outcome"] = "repeats a species of this branch"
             if walk is not None:
-                walk.failed("split point already on this branch: double-ended GSM")
+                walk.failed("split point already on this branch: double-ended GSM", entry)
             return self._double_ended()
         while len(_DONE) >= _DONE_MAX:
             _DONE.pop(next(iter(_DONE)))
@@ -1122,7 +1126,7 @@ class SEGSMPath(PathMinimizer):
         return ElemStepResults(is_elem_step=False, is_concave=None, splitting_criterion="minima",
                                minimization_results=[y], number_grad_calls=0)
 
-    def _step_check(self, chain, walk=None):
+    def _step_check(self, chain, walk=None, entry=None):
         """FSM-TS's TS + pseudo-IRC check on this string (mepd.pathminimizers.fsm_ts.FSMTS._ts_and_pseudo_irc)."""
         from mepd.pathminimizers.fsm_ts import FSMTS, fsm_ts_defaults
 
@@ -1141,9 +1145,9 @@ class SEGSMPath(PathMinimizer):
         self.ts_node, self.pseudo_irc = check.ts_node, check.pseudo_irc
         self.segsm_record["step_check"] = {"verdict": (check.pseudo_irc or {}).get("verdict"),
                                            "fallback": check.fallback_reason}
-        if walk is not None and walk.data["strings"]:
+        if walk is not None:
             v = (check.pseudo_irc or {}).get("verdict")
-            walk.data["strings"][-1]["check"] = v or ("fallback: " + str(check.fallback_reason or "?"))
+            walk.note(entry, check=v or ("fallback: " + str(check.fallback_reason or "?")))
         return res
 
     def _double_ended(self):

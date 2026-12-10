@@ -133,7 +133,7 @@ def test_growth_snapshots_carry_the_path_length(tmp_path):
     assert len(snaps[0]["arc"]) == 1
 
 
-def test_live_walk_records_path_length_and_how_far_a_split_point_relaxed():
+def test_live_walk_records_path_length():
     from types import SimpleNamespace
 
     import numpy as np
@@ -152,8 +152,7 @@ def test_live_walk_records_path_length_and_how_far_a_split_point_relaxed():
     w.string_done([-1.0, -0.99, -0.98], nodes, "XTS", [{"energies": [-1.0], "tip": 0, "arc": [0.0]}])
     assert len(w.data["strings"][0]["arc"]) == 3 and w.data["strings"][0]["growth"][0]["arc"] == [0.0]
     w.split("new", 2, -0.985, "split")
-    w.begin(1, {"break": [], "add": [[0, 1]]}, node([[0, 0, 0], [3.0, 0, 0]]), "split point")
-    assert w.data["strings"][0]["split"]["relax"] == pytest.approx(1.0 / 2 ** 0.5, abs=1e-3)
+    assert w.data["strings"][0]["split"]["image"] == 2 and w.data["strings"][0]["outcome"] == "split"
 
 
 # ------------------------------------------------------------------ long strings: windows of molecularGSM runs
@@ -678,3 +677,34 @@ def test_web_turns_the_irc_descent_on_and_mepd_keeps_its_default():
     flags = generic_flags(SegsmParams())
     assert flags[flags.index("--descent") + 1] == "irc"
     assert RunInputs(path_min_method="SE-GSM").path_min_inputs.descent == "gsm"
+
+
+def test_live_walk_keeps_each_branchs_string_apart(monkeypatch):
+    # MSMEP searches split branches in threads that share one walk per pair. Each string writes to its own entry:
+    # before, all wrote to "the newest string", and one branch's growth overwrote another's finished string.
+    import threading
+
+    import mepd.progress as progress
+    from mepd.segsm_discover import LiveWalk
+
+    monkeypatch.setattr(progress, "live_viewer_attached", lambda: False)
+    walk = LiveWalk("segsm_t", tag="t", direction="forward", mechanism=0, symbols=["H", "H"], e_ref=-1.0,
+                    start_label="start", target_label="end")
+    start = _ethane()
+    done = threading.Barrier(2)
+
+    def branch(k):
+        st = walk.begin(None, {"break": [], "add": []}, start, "piece")
+        walk.grow([(float(k + i), [[0.0, 0.0, 0.0], [0.0, 0.0, 0.74 + i]]) for i in range(3 + k)], st)
+        done.wait()                                       # both strings exist before either finishes
+        walk.string_done([-1.0] * (5 + k), [start] * (5 + k), "TS + IRC", entry=st)
+        walk.grow([(99.0, [[0.0, 0.0, 0.0], [0.0, 0.0, 9.0]])], st)      # late growth: ignored
+        walk.split("B", 4 + k, -1.0, "reached the end", entry=st)
+
+    threads = [threading.Thread(target=branch, args=(k,)) for k in (0, 1)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    got = sorted((len(st["energies"]), st["split"]["image"], st["outcome"]) for st in walk.data["strings"])
+    assert got == [(5, 4, "reached the end"), (6, 5, "reached the end")]

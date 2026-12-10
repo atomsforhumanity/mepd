@@ -123,11 +123,24 @@ class LiveWalk:
                      "start_label": start_label, "target_label": target_label, "status": "starting", "stop": None,
                      "strings": []}
         self._t = 0.0
+        # MSMEP searches split branches in threads (up to 4, one walk per pair): each string is its own entry, and
+        # every change goes through this lock (before: all wrote to "the newest string", and one branch's growth
+        # overwrote another's finished string)
+        import threading
+
+        self._lock = threading.RLock()
+
+    def _entry(self, entry):
+        return entry if entry is not None else (self.data["strings"][-1] if self.data["strings"] else None)
 
     def _kcal(self, e_hartree):
         return None if e_hartree is None or self.e_ref is None else round((float(e_hartree) - self.e_ref) * KCAL, 3)
 
     def _write(self, force: bool = False) -> None:
+        with self._lock:
+            self._write_locked(force)
+
+    def _write_locked(self, force: bool) -> None:
         if not self.on or (not force and time.time() - self._t < 0.4):
             return
         from mepd.progress import write_live_state
@@ -163,44 +176,53 @@ class LiveWalk:
                 out[f"{i}-{j}"] = [round(math.dist(f[3 * i:3 * i + 3], f[3 * j:3 * j + 3]), 3) for f in frames_ang]
         return out
 
-    def begin(self, index: int, drive: dict, node, came: str) -> None:
+    def begin(self, index: Optional[int], drive: dict, node, came: str) -> dict:
+        """A new string: its entry, which the string's other calls pass back (`entry=`)."""
+        with self._lock:
+            return self._begin(index, drive, node, came)
+
+    def _begin(self, index, drive, node, came) -> dict:
         b = 0.529177210903
+        if index is None:
+            index = len(self.data["strings"])
         flat = [round(float(c) * b, 4) for r in node.structure.geometry for c in r]
         e0 = self._kcal(getattr(node, "_cached_energy", None))
-        prev = self.data["strings"][-1] if self.data["strings"] else None
-        if prev and prev.get("split") and prev.get("frames"):
-            # how far the split point moved when it was minimized (string node -> the next string's start)
-            k = min(int(prev["split"].get("image") or 0), len(prev["frames"]) - 1)
-            arc = self._arc([prev["frames"][k], flat])
-            if arc:
-                prev["split"]["relax"] = arc[-1]
         self.data["status"] = "growing"
-        self.data["strings"].append({"index": index, "came": came, "drive": {k: [list(p) for p in v] for k, v in drive.items()},
-                                     "e0": e0, "energies": [e0], "frames": [flat], "arc": [0.0],
-                                     "dist": self._dists(drive, [flat]), "split": None, "outcome": None, "gsm": None})
+        st = {"index": index, "came": came, "drive": {k: [list(p) for p in v] for k, v in drive.items()},
+              "e0": e0, "energies": [e0], "frames": [flat], "arc": [0.0],
+              "dist": self._dists(drive, [flat]), "split": None, "outcome": None, "gsm": None}
+        self.data["strings"].append(st)
         self._write(force=True)
+        return st
 
-    def grow(self, blocks) -> None:
-        st = self.data["strings"][-1]
-        if st.get("done"):          # a finished string keeps its final nodes (seen: one redrawn as a 34-node climb)
-            return
-        e0 = st["e0"] or 0.0
+    def grow(self, blocks, entry: Optional[dict] = None) -> None:
         frames = [[round(float(c), 4) for xyz in coords for c in xyz] for _, coords in blocks]
-        st["energies"] = [round(e0 + float(v), 3) for v, _ in blocks]
-        st["frames"] = frames
-        st["arc"] = self._arc(frames)
-        st["dist"] = self._dists(st["drive"], frames)
-        self._write()
+        arc = self._arc(frames)
+        with self._lock:
+            st = self._entry(entry)
+            if st is None or st.get("done"):     # a finished string keeps its final nodes
+                return
+            e0 = st["e0"] or 0.0
+            st["energies"] = [round(e0 + float(v), 3) for v, _ in blocks]
+            st["frames"] = frames
+            st["arc"] = arc
+            st["dist"] = self._dists(st["drive"], frames)
+            self._write()
 
     def string_done(self, energies_hartree: list, nodes, gsm_stop: Optional[str], growth: Optional[list] = None,
-                    arc: Optional[list] = None, jumps: Optional[list] = None) -> None:
+                    arc: Optional[list] = None, jumps: Optional[list] = None, entry: Optional[dict] = None) -> None:
         """`arc`: each node's path length when the string was thinned (a windowed string keeps a sample of its nodes;
         the lengths come from all of them), else measured from `nodes`. `jumps`: node i to i + 1 is not a computed
         path (a conformer change on the way up): the view draws a gap there."""
         b = 0.529177210903
-        st = self.data["strings"][-1]
         frames = [[round(float(c) * b, 4) for r in n.structure.geometry for c in r] for n in nodes]
         arc = list(arc) if arc is not None and len(arc) == len(frames) else self._arc(frames)
+        with self._lock:
+            self._string_done(self._entry(entry), energies_hartree, frames, arc, gsm_stop, growth, jumps)
+
+    def _string_done(self, st, energies_hartree, frames, arc, gsm_stop, growth, jumps) -> None:
+        if st is None:
+            return
         st.update(energies=[self._kcal(e) for e in energies_hartree], frames=frames, arc=arc,
                   dist=self._dists(st["drive"], frames), gsm=gsm_stop, done=True)
         st.pop("jumps", None)
@@ -212,18 +234,35 @@ class LiveWalk:
         self.data["status"] = "splitting"
         self._write(force=True)
 
-    def split(self, label: str, image: int, energy_hartree, outcome: str, smiles: str = "") -> None:
-        st = self.data["strings"][-1]
+    def split(self, label: str, image: int, energy_hartree, outcome: str, smiles: str = "",
+              entry: Optional[dict] = None) -> None:
+        with self._lock:
+            st = self._entry(entry)
+            if st is None:
+                return
+            self._split(st, label, image, energy_hartree, outcome, smiles)
+
+    def _split(self, st, label, image, energy_hartree, outcome, smiles) -> None:
         st["split"] = {"label": label, "image": int(image), "energy": self._kcal(energy_hartree), "smiles": smiles}
         if outcome == "another conformer":
             st["split"]["conformer"] = True       # the start's molecule, another conformer: a split, not a return
         st["outcome"] = outcome
         self._write(force=True)
 
-    def failed(self, why: str) -> None:
-        if self.data["strings"]:
-            self.data["strings"][-1]["outcome"] = why
-        self._write(force=True)
+    def failed(self, why: str, entry: Optional[dict] = None) -> None:
+        with self._lock:
+            st = self._entry(entry)
+            if st is not None:
+                st["outcome"] = why
+            self._write(force=True)
+
+    def note(self, entry: Optional[dict], **fields) -> None:
+        """Extra fields on a string's entry (e.g. its step check)."""
+        with self._lock:
+            st = self._entry(entry)
+            if st is not None:
+                st.update(fields)
+            self._write(force=True)
 
     def finish(self, stop: Optional[str], reached: bool) -> None:
         self.data.update(status="done", stop=stop, reached=bool(reached))
