@@ -16,8 +16,9 @@ This is the default install, about 350 MB. It runs path searches, TS optimizatio
 channels, networks, the nanoreactor, `mepd web` and template retrosynthesis, at g-xTB or GFN2-xTB.
 No QM program needs installing: on Linux x86_64 g-xTB runs in process (axtb); elsewhere mepd
 downloads the official g-xTB program the first time it is needed. Python 3.11 to 3.14 on Linux or
-macOS; on Windows, use WSL. Tested on Linux x86_64 with Python 3.12. Elsewhere one dependency,
-pynauty, compiles from source, so a C compiler is needed (on a Mac, `xcode-select --install`).
+macOS; on Windows, use WSL. Tested on Linux x86_64 with Python 3.12, where everything installs from
+wheels (glibc 2.39 or newer). Elsewhere one dependency, pynauty, compiles from source, so a C
+compiler is needed (on a Mac, `xcode-select --install`).
 
 Add-ons, when you need them:
 

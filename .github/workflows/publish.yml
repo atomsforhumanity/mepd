@@ -69,6 +69,10 @@ jobs:
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
           "$RUNNER_TEMP/venv/bin/pip" freeze
+      - name: Packages a user's pip builds from source (needs a compiler if not pure Python)
+        run: |
+          "$RUNNER_TEMP/venv/bin/pip" install --dry-run --ignore-installed --quiet --report "$RUNNER_TEMP/report.json" dist/*.whl
+          python -c "import json, sys; r = json.load(open(sys.argv[1])); print('\n'.join(i['metadata']['name'] + ' ' + i['metadata']['version'] for i in r['install'] if not i['download_info']['url'].endswith('.whl')) or 'none')" "$RUNNER_TEMP/report.json"
       - name: Smoke test
         run: |
           mkdir "$RUNNER_TEMP/work" && cd "$RUNNER_TEMP/work"
