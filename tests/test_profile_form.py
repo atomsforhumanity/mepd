@@ -294,3 +294,24 @@ def test_the_xtb_engine_has_a_backend_choice_and_gfn1_needs_the_program():
     gfn1 = 'engine_name = "xtb"\n[xtb_engine_kwds]\nmethod = "gfn1"\nbackend = "axtb"\n'
     assert any("GFN1" in i for i in pf.form(gfn1)["issues"])
     assert not any("GFN1" in i for i in pf.form(text)["issues"])
+
+
+def test_an_se_gsm_profile_without_descent_runs_and_shows_ts_plus_irc():
+    # Saved as SE-GSM before the web chose TS + IRC: no `descent`. mepd alone would run "gsm".
+    old = '# my comment\npath_min_method = "SE-GSM"\n\n[path_min_inputs]\nnnodes = 1000  # mine\nssm_dqmax = 0.05\n'
+    run = pf.web_profile_text(old)
+    assert tomllib.loads(run)["path_min_inputs"] == {"descent": "irc", "nnodes": 1000, "ssm_dqmax": 0.05}
+    assert "# my comment" in run and "# mine" in run and run.startswith(old.split("[path_min_inputs]")[0])
+    validate_profile_text(run)
+    field = pf._fields_by_path(pf.form(old))["path_min_inputs.descent"]
+    assert field["value"] is None and field["default"] == "irc"
+    # A choice made on the form stays, and other methods are left alone.
+    chosen = pf.apply(old, "path_min_inputs.descent", "gsm")["text"]
+    assert tomllib.loads(chosen)["path_min_inputs"]["descent"] == "gsm"
+    assert pf.web_profile_text(chosen) == chosen
+    neb = 'path_min_method = "NEB"\n'
+    assert pf.web_profile_text(neb) == neb
+    # No table, or dotted keys: still one valid profile with the key.
+    assert tomllib.loads(pf.web_profile_text('path_min_method = "SE-GSM"\n'))["path_min_inputs"]["descent"] == "irc"
+    dotted = tomllib.loads(pf.web_profile_text('path_min_method = "SE-GSM"\npath_min_inputs.nnodes = 40\n'))
+    assert dotted["path_min_inputs"] == {"nnodes": 40, "descent": "irc"}

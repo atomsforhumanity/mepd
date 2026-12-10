@@ -450,6 +450,46 @@ def method_defaults(method: str) -> dict:
         StructureNode.set_global_disable_molecular_graphs(saved)
 
 
+# Where the web runs a method differently from mepd's own default (options, not new defaults: mepd keeps
+# its own). A profile that does not set the key runs with these, and the form shows them as the default.
+WEB_PATH_DEFAULTS = {"SE-GSM": {"descent": "irc"}}
+
+
+def web_path_defaults(method: str) -> dict:
+    """`method_defaults` with the web's own choices over mepd's."""
+    return {**method_defaults(method), **WEB_PATH_DEFAULTS.get(method, {})}
+
+
+def web_profile_text(text: str) -> str:
+    """The profile a web job runs: the web's defaults added where the profile leaves them unset.
+
+    A profile switched to SE-GSM before the web chose TS + IRC has no `descent`; mepd alone would run
+    molecularGSM's own optimization, while the form shows TS + IRC. The key is inserted into the
+    [path_min_inputs] table, so the rest of the text (comments included) stays as it was."""
+    try:
+        data = _parse(text)
+    except WorkspaceError:
+        return text
+    method = normalized_method(data.get("path_min_method"))
+    table = _table(data, "path_min_inputs")
+    missing = {k: v for k, v in WEB_PATH_DEFAULTS.get(method, {}).items() if k not in table}
+    if not missing:
+        return text
+    lines = tomli_w.dumps(missing)
+    head = re.search(r"(?m)^[ \t]*\[path_min_inputs\][ \t]*(#.*)?$", text or "")
+    new = (text[:head.end()] + "\n" + lines.rstrip("\n") + text[head.end():] if head
+           else (text or "").rstrip("\n") + "\n\n[path_min_inputs]\n" + lines)
+    try:
+        ok = all(_get(_parse(new), f"path_min_inputs.{k}") == v for k, v in missing.items())
+    except WorkspaceError:
+        ok = False
+    if not ok:      # e.g. path_min_inputs written as dotted keys: rewrite the whole text
+        for k, v in missing.items():
+            _set(data, f"path_min_inputs.{k}", v)
+        new = _dump(data)
+    return new
+
+
 def _known_method(method: str) -> bool:
     return method in {k for k, _, _ in PATH_METHODS}
 
@@ -707,7 +747,7 @@ def form(text: str, allowed_engines: Optional[Iterable[str]] = None) -> dict:
                          "the images it starts with, more are added near barriers).")
 
     groups = []
-    defaults = method_defaults(method) if _known_method(method) else {}
+    defaults = web_path_defaults(method) if _known_method(method) else {}
     keys = [k for k in KEY_PATH_FIELDS.get(method, []) if k in defaults]
     rest = [k for k in defaults if k not in keys and k not in HIDDEN_PATH_KEYS and k not in CLI_OWNED_PATH_KEYS
             and not isinstance(defaults[k], (dict, list))]
@@ -1009,7 +1049,7 @@ def _apply_method(new: dict, value) -> None:
         if at_old_default and k not in new_used:
             continue    # an untouched setting only the old method reads
         kept[k] = v     # the user's value (settings the new method ignores show as unused)
-    if method == "SE-GSM":
-        kept.setdefault("descent", "irc")     # the web's choice (mepd's own default is "gsm")
+    for k, v in WEB_PATH_DEFAULTS.get(method, {}).items():
+        kept.setdefault(k, v)                 # the web's choice (mepd's own differs)
     new["path_min_method"] = method
     new["path_min_inputs"] = kept

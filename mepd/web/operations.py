@@ -787,6 +787,10 @@ class JobContext:
             prof = self.job_dir / "inputs" / "profile.toml"
             prof.parent.mkdir(parents=True, exist_ok=True)
             text = self.ws.read_profile(self.profile) if self.profile else ""
+            if text:
+                from mepd.web.profile_form import web_profile_text
+
+                text = web_profile_text(text)     # the web's defaults where the profile leaves them unset
             if qmmm:
                 # The profile is the QM level; the system's region embeds it.
                 import tomllib
