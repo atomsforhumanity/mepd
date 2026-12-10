@@ -181,8 +181,6 @@ data folder (`mepd reshiki setup` does so ahead of time; `MEPD_NO_DOWNLOAD=1` tu
 manual page `/manual/reshiki`. ReShiki's suggested acknowledgement: "Chemical structures and reaction
 schemes were drawn using ReShiki (https://reshiki.com/)."
 
-## Maintainers
+## Questions
 
-For questions, contact:
-
-- [Jan](mailto:jdep@stanford.edu)
+Questions and bug reports: [GitHub issues](https://github.com/atomsforhumanity/mepd/issues).
