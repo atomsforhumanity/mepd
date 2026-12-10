@@ -438,7 +438,7 @@ FURTHER_READING = {
 
 # Pages with no published work in references() to point at (yet): no button is shown.
 FURTHER_READING_NONE_YET = {
-    "draw": "ReShiki's editor; its credit and links are on the page and under References › Drawing (ReShiki)",
+    "draw": "mepd's own editor (Design), and ReShiki's behind a button: its credit and links show with it and under References › Drawing (ReShiki)",
     "jobs": "the list of calculations",
     "design": "molecule builder (RDKit); its orbital panels have their own References sections",
     "analyze:landscape": "mepd's own drawing of the kinetics run",
@@ -446,7 +446,7 @@ FURTHER_READING_NONE_YET = {
     "job:reaction-retry": "its \"?\" points at a References section (Solvation) that does not exist",
     **{f"job:{op}": "no References section for this operation" for op in [
         "tsopt", "design-tsopt", "optimize", "design-optimize", "hessian-sample", "hessian-global",
-        "mechanochem", "variant-fast", "variant-reopt", "orbitals"]},
+        "mechanochem", "variant-fast", "variant-reopt", "orbitals", "addmol-test"]},
 }
 
 

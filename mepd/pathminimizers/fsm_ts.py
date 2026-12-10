@@ -211,7 +211,9 @@ class FSMTS(PathMinimizer):
                      "split": "not elementary: splitting at the new species (step 4 of 4)",
                      "not connected": "this TS does not join the pair"}[verdict])
         if verdict in ("elementary", "split"):
-            self.search_converged = self._string_complete
+            # FSM's string, when this check follows one; a caller that checks its own string (MODEL-TS's guess,
+            # SE-GSM's step check) keeps the value it set
+            self.search_converged = getattr(self, "_string_complete", getattr(self, "search_converged", None))
         if verdict == "elementary":
             self.ts_node = ts
             self._end_on_ts(chain, ts)
