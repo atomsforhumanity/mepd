@@ -2,14 +2,13 @@
 // toward the other end. Each string grows node by node along its driving coordinates (bonds to break, solid
 // red; bonds to form, dashed blue), stops past one barrier, and splits at a minimum where the next string starts.
 //
-// One picture per question:
-//   the walk strip    which strings ran, how many bond changes each still had to make, where each one split;
-//   the molecule      the chosen node with its driven bonds and their lengths;
-//   the gauges        each driven bond of the chosen string: where it started, where it is now, where it is done;
-//   the profile       energy (top lane) and every driven bond's length (bottom lane) against the real path length
-//                     in Angstrom, summed node to node along the whole walk: a growing string pushes the axis out,
-//                     a node that moves far sits far from its neighbour, and each split point lies where its
-//                     minimization took it (the dotted drop).
+// One picture per question (Jan, 2026-12-10: the walk drawn end to end, with diamonds, dotted drops and dashed tails,
+// was too much; a recursive search put 81 strings in one walk):
+//   the strip         the strings, numbered, each with a mark for how it ended; pick one;
+//   the caption       the chosen string's bond changes and where it ended;
+//   the molecule      the chosen node with its driven bonds;
+//   the profile       the chosen string alone: energy (top) and its driven bond lengths (bottom) against its own
+//                     path length in Angstrom, up to where it split.
 // A finished string replays its growth once (not under prefers-reduced-motion); the replay rebuilds the walk.
 import { html, useEffect, useLayoutEffect, useMemo, useRef, useState } from '../lib.js';
 import { cssVar } from './ReactorLive.js';
@@ -21,6 +20,7 @@ const bondLength = (a, b) => 1.15 * ((RADII[a] || 1.0) + (RADII[b] || 1.0));
 const brokenAt = (a, b) => 1.3 * bondLength(a, b);
 
 const STEP_MS = 110;      // one growth snapshot in a replay
+const E_SPAN = 200;       // kcal/mol: the energy axis spans at most this above the walk's lowest point
 const HOLD_MS = 650;      // the finished string, before the next one starts
 
 function runsOf(progress) {
@@ -134,7 +134,11 @@ function layoutWalk(strings) {
     }
     // node n to n + 1 not computed (a conformer change before the climb): drawn as a gap, not as a path
     const jumps = new Set((st.jumps || []).filter((n) => n >= 0 && n < pts.length - 1));
-    out.push({ s, x0: off, pts, cut, endX, split: st.split, splitX, peak, dist, drive: st.drive, jumps });
+    // what the plot draws: up to the split (the rest is not part of the walk); a string that ended without one led
+    // nowhere (no string, or one that climbed out)
+    const shown = st.split ? pts.slice(0, cut + 1) : pts;
+    const failed = !st.split && !!st.outcome;
+    out.push({ s, x0: off, pts, shown, failed, cut, endX, split: st.split, splitX, peak, dist, drive: st.drive, jumps });
     off = st.split ? splitX : endX;
   });
   return out;
@@ -177,22 +181,30 @@ function Molecule({ symbols, frame, drive, runId }) {
 
 // ---------------------------------------------------------------- energy and bonds against the path length
 
-function WalkProfile({ run, strings, sel, onPick, growing, tip }) {
+function WalkProfile({ run, st, s: chosen, sel, onPick, growing, tip }) {
   const wrap = useRef(null);
   const W = useWidth(wrap, 560);
   const press = useRef(false);
   const phone = W < 480;
-  const L = 40, R = phone ? 12 : 48, T = 20, HE = phone ? 150 : 190, GAP = 14, HD = phone ? 64 : 84, B = 30;
-  const H = T + HE + GAP + HD + B;
   const sym = run.symbols || [];
-  const lay = useMemo(() => layoutWalk(strings), [strings]);
-  const pts = lay.flatMap((g) => g.pts);
-  const es = [...pts.map((p) => p.e), ...lay.map((g) => g.split?.energy)].filter((e) => e != null);
-  const ds = lay.flatMap((g) => Object.values(g.dist).flatMap((a) => a.map((q) => q.d)));
+  const lay = useMemo(() => layoutWalk([st]).map((g) => {
+    const re = (p) => ({ ...p, s: chosen });
+    return { ...g, s: chosen, pts: g.pts.map(re), shown: g.shown.map(re), peak: g.peak && re(g.peak) };
+  }), [st, chosen]);
+  const clipId = useMemo(() => `segsm-clip-${Math.random().toString(36).slice(2, 8)}`, []);
+  const pts = lay.flatMap((g) => g.shown);
+  const es = lay.flatMap((g) => g.shown.map((p) => p.e)).filter((e) => e != null);
   let lo = es.length ? Math.min(...es) : 0, hi = es.length ? Math.max(...es) : 10;
+  hi = Math.min(hi, lo + E_SPAN);        // above that, lines leave the top of the plot
   if (hi - lo < 10) { const m = (hi + lo) / 2; lo = m - 5; hi = m + 5; }
   const ep = (hi - lo) * 0.08;
-  const xEnd = Math.max(0.5, ...lay.map((g) => Math.max(g.splitX, g.pts.length ? g.pts[g.pts.length - 1].x : 0)));
+  const xEnd = Math.max(0.5, ...pts.map((p) => p.x));
+  const selS = chosen;
+  const lanes = Object.fromEntries(Object.entries(lay[0]?.dist || {}).map(([k, a]) => [k, a.slice(0, lay[0].shown.length)]));
+  const ds = Object.values(lanes).flatMap((a) => a.map((q) => q.d));
+  // the bond lane only when the string's bond lengths are kept (older strings keep energies only)
+  const L = 40, R = phone ? 12 : 48, T = 20, HE = phone ? 150 : 190, GAP = ds.length ? 14 : 0, HD = ds.length ? (phone ? 64 : 84) : 0, B = 30;
+  const H = T + HE + GAP + HD + B;
   const dlo = ds.length ? Math.max(0, Math.min(...ds) - 0.2) : 0.8, dhi = ds.length ? Math.max(...ds) + 0.2 : 3.5;
   const [xMax, eLo, eHi, dLo, dHi] = useEased([xEnd * 1.02, lo - ep, hi + ep * 2, dlo, dhi]);
   const X = (x) => L + (x / xMax) * (W - L - R);
@@ -234,11 +246,10 @@ function WalkProfile({ run, strings, sel, onPick, growing, tip }) {
     if (p) onPick({ s: p.s, n: p.n });
   };
   const line = (arr) => arr.filter((p) => p.e != null).map((p) => `${X(p.x).toFixed(1)},${Y(p.e).toFixed(1)}`).join(' ');
-  const selS = tipP ? tipP.s : selP ? selP.s : lay.length - 1;
   // the chosen string's bond names at the right end of their lines, pushed apart so they do not overlap
   const names = {};
-  if (!phone && lay[selS]) {
-    const ends = Object.entries(lay[selS].dist).map(([k, arr]) => arr.length && { k, x: X(arr[arr.length - 1].x) + 4, y: YD(arr[arr.length - 1].d) + 3.5 }).filter(Boolean)
+  if (!phone && lay[0]) {
+    const ends = Object.entries(lanes).map(([k, arr]) => arr.length && { k, x: X(arr[arr.length - 1].x) + 4, y: YD(arr[arr.length - 1].d) + 3.5 }).filter(Boolean)
       .sort((a, b) => a.y - b.y);
     for (let i = 1; i < ends.length; i += 1) if (ends[i].y - ends[i - 1].y < 11) ends[i].y = ends[i - 1].y + 11;
     for (const q of ends) names[q.k] = q;
@@ -248,25 +259,18 @@ function WalkProfile({ run, strings, sel, onPick, growing, tip }) {
     <svg viewBox=${`0 0 ${W} ${H}`} width=${W} height=${H} class="segsm-profile" tabIndex="0" role="img"
       aria-label=${`Energy and driven bond lengths along ${xEnd.toFixed(1)} Å of path. Arrow keys move between nodes.`}
       onPointerDown=${down} onPointerMove=${move} onPointerUp=${up} onPointerCancel=${up} onKeyDown=${key}>
-      ${lay.map((g) => {
-        const x0 = X(g.x0), x1 = X(Math.max(g.splitX, g.pts.length ? g.pts[g.pts.length - 1].x : g.x0));
-        return html`<g key=${`b${g.s}`}>
-          <rect x=${x0} y=${T - 16} width=${Math.max(0, x1 - x0)} height=${HE + GAP + HD + 16} class=${`segsm-band ${g.s % 2 ? 'odd' : ''} ${g.s === selS ? 'on' : ''} ${lay.length === 1 ? 'only' : ''}`} />
-          ${x1 - x0 > 12 && html`<text x=${(x0 + x1) / 2} y=${T - 5} text-anchor="middle" class=${`segsm-band-n ${g.s === selS ? 'on' : ''}`}>${g.s + 1}</text>`}
-        </g>`;
-      })}
       ${eTicks.map((v) => html`<g key=${`e${v}`}><line x1=${L} x2=${W - R} y1=${Y(v)} y2=${Y(v)} class="segsm-rule" />
         <text x=${L - 5} y=${Y(v) + 3.5} text-anchor="end" class="segsm-tick">${fmt(v, 0)}</text></g>`)}
       <text x=${4} y=${T - 5} class="segsm-unit">kcal/mol</text>
       ${dTicks.map((v) => html`<g key=${`d${v}`}><line x1=${L} x2=${W - R} y1=${YD(v)} y2=${YD(v)} class="segsm-rule" />
         <text x=${L - 5} y=${YD(v) + 3.5} text-anchor="end" class="segsm-tick">${v.toFixed(1)}</text></g>`)}
-      <text x=${4} y=${D0 - 3} class="segsm-unit"><title>length of each driven bond, Å</title>bond, Å</text>
+      ${ds.length > 0 && html`<text x=${4} y=${D0 - 3} class="segsm-unit"><title>length of each driven bond, Å</title>bond, Å</text>`}
       ${xTicks.map((v) => html`<g key=${`x${v}`}><line x1=${X(v)} x2=${X(v)} y1=${H - B} y2=${H - B + 4} class="segsm-axis" />
         <text x=${X(v)} y=${H - B + 15} text-anchor="middle" class="segsm-tick">${+v.toFixed(2)}</text></g>`)}
       <line x1=${L} x2=${W - R} y1=${H - B} y2=${H - B} class="segsm-axis" />
       <text x=${W - R} y=${H - 2} text-anchor="end" class="segsm-unit"><title>summed distance between consecutive nodes (all atoms, Cartesian, each pair superposed)</title>path length, Å</text>
 
-      ${lay.map((g) => Object.entries(g.dist).map(([k, arr]) => {
+      ${lay.map((g) => Object.entries(lanes).map(([k, arr]) => {
         const kind = (g.drive?.break || []).some(([i, j]) => `${i}-${j}` === k) ? 'break' : 'add';
         return html`<g key=${`dl${g.s}-${k}`} class=${`segsm-dl ${kind} ${g.s === selS ? 'on' : ''}`}>
           <title>${kind === 'break' ? 'break' : 'form'} ${pairName(sym, k)}</title>
@@ -275,30 +279,18 @@ function WalkProfile({ run, strings, sel, onPick, growing, tip }) {
         </g>`;
       }))}
 
+      <clipPath id=${clipId}><rect x=${L} y=${T - 2} width=${W - L - R} height=${HE + 4} /></clipPath>
+      <g clip-path=${`url(#${clipId})`}>
       ${lay.map((g) => {
-        const live = growing && g.s === lay.length - 1 && !g.split;
-        const kept = g.pts.slice(0, g.cut + 1), over = g.pts.slice(g.cut);
-        const last = g.pts[g.cut];
-        return html`<g key=${`l${g.s}`} class=${`segsm-e ${g.s === selS ? 'on' : ''} ${live ? 'live' : ''}`}>
-          ${over.length > 1 && pieces(over, g.jumps).map((r, i) => html`<polyline key=${`o${i}`} points=${line(r)} class="segsm-e-over" />`)}
-          ${pieces(kept, g.jumps).map((r, i) => html`<polyline key=${`k${i}`} points=${line(r)} class="segsm-e-line" />`)}
-          ${[...g.jumps].map((n) => {
-            const a = g.pts[n], b = g.pts[n + 1];
-            return a && b && a.e != null && b.e != null && html`<line key=${`j${n}`} x1=${X(a.x)} y1=${Y(a.e)} x2=${X(b.x)} y2=${Y(b.e)} class="segsm-e-jump"><title>not computed: another conformer of the start</title></line>`;
-          })}
-          ${g.pts.map((p) => p.e != null && html`<circle key=${p.n} cx=${X(p.x)} cy=${Y(p.e)} r=${g.s === selS ? 2.6 : 1.8} class="segsm-e-node" />`)}
-          ${g.peak && g.peak.n > 0 && g.peak.n < g.pts.length - 1 && X(g.endX) - X(g.x0) > 26 && html`<text x=${X(g.peak.x)} y=${Y(g.peak.e) - 8} text-anchor="middle" class="segsm-peak">${fmt(g.peak.e)}</text>`}
-          ${g.split && g.split.energy != null && last && last.e != null && html`<line x1=${X(g.endX)} y1=${Y(last.e)} x2=${X(g.splitX)} y2=${Y(g.split.energy)} class="segsm-relax" />`}
+        const live = growing && !g.split;
+        const on = true;
+        return html`<g key=${`l${g.s}`} class=${`segsm-e ${on ? 'on' : ''} ${live ? 'live' : ''} ${g.failed && !on ? 'failed' : ''}`}>
+          ${pieces(g.shown, g.jumps).map((r, i) => html`<polyline key=${i} points=${line(r)} class="segsm-e-line" />`)}
+          ${on && g.shown.map((p) => p.e != null && html`<circle key=${p.n} cx=${X(p.x)} cy=${Y(p.e)} r="2.4" class="segsm-e-node" />`)}
         </g>`;
       })}
-      ${pts[0] && pts[0].e != null && html`<rect x=${X(0) - 4} y=${Y(pts[0].e) - 4} width="8" height="8" class="segsm-start-mark"><title>${run.start_label}</title></rect>`}
-      ${lay.map((g) => {
-        if (!g.split || g.split.energy == null) return null;
-        const cx = X(g.splitX), cy = Y(g.split.energy), r = 6;
-        const cls = g.split.label === 'A' && !g.split.conformer ? 'ret' : g.split.label === 'B' ? 'end' : '';
-        return html`<g key=${`sp${g.s}`} class=${`segsm-split ${cls}`}><title>${splitWord(g.split, run)} · ${fmt(g.split.energy)} kcal/mol${g.split.relax ? ` · minimized ${g.split.relax.toFixed(2)} Å from the string's node` : ''}</title>
-          <polygon points=${`${cx},${cy - r} ${cx + r},${cy} ${cx},${cy + r} ${cx - r},${cy}`} /></g>`;
-      })}
+      </g>
+      ${lay.filter((g) => g.peak && g.peak.n > 0 && g.peak.n < g.shown.length - 1 && g.peak.e <= eHi).map((g) => html`<text key="pk" x=${X(g.peak.x)} y=${Y(g.peak.e) - 8} text-anchor="middle" class="segsm-peak">${fmt(g.peak.e)}</text>`)}
       ${tipP && tipP.e != null && html`<g class="segsm-tipg">
         <line x1=${X(tipP.x)} x2=${X(tipP.x)} y1=${T} y2=${D0 + HD} class="segsm-front" />
         <circle cx=${X(tipP.x)} cy=${Y(tipP.e)} r="9" class="segsm-tip-halo" />
@@ -356,43 +348,31 @@ function Gauges({ symbols, st, n }) {
 
 // ---------------------------------------------------------------- the walk strip
 
-function DriveGlyphs({ drive }) {
-  const b = (drive?.break || []).length, a = (drive?.add || []).length;
-  return html`<span class="segsm-dg" aria-hidden="true">${Array.from({ length: b }, (_, k) => html`<i key=${`b${k}`} class="b"></i>`)}${Array.from({ length: a }, (_, k) => html`<i key=${`a${k}`} class="a"></i>`)}</span>`;
-}
-
 function driveText(sym, drive) {
   const pr = ([i, j]) => `${atomName(sym, i)}–${atomName(sym, j)}`;
   const b = (drive?.break || []).map(pr), a = (drive?.add || []).map(pr);
   return [b.length && `break ${b.join(', ')}`, a.length && `form ${a.join(', ')}`].filter(Boolean).join(' · ');
 }
 
+// how a string ended, in a word (the strip's mark and the caption)
+function ending(x, run, growing) {
+  if (x.split) {
+    const cls = x.split.label === 'A' && !x.split.conformer ? 'ret' : x.split.label === 'B' ? 'end' : 'new';
+    return { cls, text: `${splitWord(x.split, run)}, ${fmt(x.split.energy)} kcal/mol` };
+  }
+  if (growing) return { cls: 'live', text: 'growing' };
+  return x.outcome ? { cls: 'failed', text: x.outcome } : { cls: 'pending', text: 'stopped' };
+}
+
 function Walk({ run, strings, s, live, onPick }) {
-  const sym = run.symbols || [];
   const last = strings.length - 1;
-  return html`<div class="segsm-walk" role="list" aria-label="The walk">
-    <span class="segsm-stop start" role="listitem">${run.start_label}</span>
+  return html`<div class="segsm-chips" role="list" aria-label="Strings">
     ${strings.map((x, k) => {
-      const peak = Math.max(...(x.energies || []).filter((e) => e != null));
-      const tip = `String ${k + 1}: ${driveText(sym, x.drive) || 'no bond change'}${Number.isFinite(peak) ? ` · highest ${fmt(peak)} kcal/mol` : ''}${x.gsm ? (x.gsm === 'TS + IRC' ? ' · down by TS + IRC' : ` · GSM ${x.gsm}`) : ''}${x.check ? ` · check: ${x.check}` : ''}${x.remap ? ' · re-mapped to the end after it' : ''}`;
-      const growing = k === last && live && !x.split;
-      const cls = x.split ? (x.split.label === 'A' && !x.split.conformer ? 'ret' : x.split.label === 'B' ? 'end' : 'new') : 'pending';
-      const chk = x.check ? (/elementary/.test(x.check) ? 'ok' : /not connected|fallback/.test(x.check) ? 'bad' : 'mid') : null;
-      return html`<span class="segsm-leg" key=${k} role="listitem">
-        <span class=${`segsm-wire ${growing ? 'live' : ''}`} aria-hidden="true"></span>
-        <button type="button" class=${`segsm-hop ${k === s ? 'on' : ''} ${growing ? 'live' : ''}`} title=${tip} aria-pressed=${k === s}
-          aria-label=${tip} onClick=${() => onPick({ s: k, n: (x.energies || []).length - 1 })}>
-          <span class="segsm-hop-n">${k + 1}</span><${DriveGlyphs} drive=${x.drive} />
-          ${chk && html`<span class=${`segsm-check ${chk}`} aria-hidden="true"></span>`}
-        </button>
-        <span class=${`segsm-wire ${growing ? 'live' : ''}`} aria-hidden="true"></span>
-        ${x.split
-          ? html`<span class=${`segsm-stop ${cls}`} title=${`${x.split.smiles || splitWord(x.split, run)} · ${fmt(x.split.energy)} kcal/mol`}>
-              <span class="segsm-stop-name">${splitWord(x.split, run)}</span><span class="segsm-stop-e">${fmt(x.split.energy)}</span></span>`
-          : html`<span class=${`segsm-stop pending ${growing ? 'live' : ''}`}>${growing ? 'growing' : (x.outcome || '…')}</span>`}
-      </span>`;
+      const end = ending(x, run, k === last && live);
+      const tip = `String ${k + 1} → ${end.text}`;
+      return html`<button type="button" key=${k} role="listitem" class=${`segsm-chip ${end.cls} ${k === s ? 'on' : ''}`}
+        title=${tip} aria-label=${tip} aria-pressed=${k === s} onClick=${() => onPick({ s: k, n: (x.energies || []).length - 1 })}>${k + 1}</button>`;
     })}
-    ${!(strings[last]?.split?.label === 'B') && html`<span class="segsm-leg ghost" role="listitem"><span class="segsm-wire ghost" aria-hidden="true"></span><span class="segsm-stop ghost" title="the other end">${run.target_label}</span></span>`}
   </div>`;
 }
 
@@ -471,9 +451,8 @@ export function SegsmLive({ job, progress }) {
   const n = snap ? snap.tip : pick ? Math.min(pick.n, Math.max(0, nNodes - 1)) : Math.max(0, nNodes - 1);
   const frame = frames[Math.min(n, frames.length - 1)] || null;
   const e = snap ? snap.e[snap.tip] : st.energies?.[n];
-  const lay = layoutWalk(shownStrings);
-  const xAt = lay[s]?.pts?.[n]?.x;
-  const total = lay.length ? Math.max(lay[lay.length - 1].splitX, lay[lay.length - 1].pts.at(-1)?.x || 0) : 0;
+  const shownSt = shownStrings[s] || st;
+  const xAt = layoutWalk([shownSt])[0]?.pts?.[n]?.x;
   const sym = run.symbols || [];
   const growing = live && !snap && !strings[last]?.split;
   const tip = snap ? { s, n: snap.tip } : growing ? { s: last, n: (strings[last]?.energies || []).length - 1 } : null;
@@ -493,13 +472,14 @@ export function SegsmLive({ job, progress }) {
             onClick=${() => setChosen(r.id)}><span class="segsm-run-dot"></span>${r.direction === 'forward' ? '→' : '←'} ${r.tag}</button>`)}
         </div>`}
         <div class=${`segsm-status ${snap ? 'replay' : live ? 'live' : reached ? 'ok' : 'short'}`} title=${run.stop || ''}>
-          <b>${headline}</b><span class="muted">${strings.length} string${strings.length === 1 ? '' : 's'} · ${total.toFixed(1)} Å</span>
+          <b>${headline}</b><span class="muted">${strings.length} string${strings.length === 1 ? '' : 's'}</span>
         </div>
       </div>
       <${Walk} run=${run} strings=${strings} s=${s} live=${live} onPick=${goTo} />
+      <div class="segsm-caption"><b>String ${s + 1}</b> ${driveText(sym, st.drive) || 'no bond change'} → ${ending(st, run, s === last && growing).text}${st.gsm === 'TS + IRC' ? ' · down by TS + IRC' : ''}</div>
       <div class="segsm-stage">
         <div class="segsm-left">
-          ${frame ? html`<${Molecule} symbols=${sym} frame=${frame} drive=${st.drive} runId=${`${run.id}/${s}`} />` : html`<div class="segsm-mol segsm-empty muted small">No geometry yet</div>`}
+          ${frame ? html`<${Molecule} symbols=${sym} frame=${frame} drive=${st.drive} runId=${`${run.id}/${s}`} />` : html`<div class="segsm-mol segsm-empty muted small">${(st.energies || []).length > 1 ? 'Structures kept for the last 4 strings only' : 'No structure yet'}</div>`}
           <div class="segsm-bar">
             ${snap
               ? html`<button type="button" class="segsm-key" onClick=${() => setReplay(null)} title="Stop the replay">■ Stop</button>`
@@ -514,14 +494,11 @@ export function SegsmLive({ job, progress }) {
           </div>
         </div>
         <div class="segsm-right">
-          <${WalkProfile} run=${run} strings=${shownStrings} sel=${snap ? null : { s, n }} tip=${tip} growing=${live}
+          <${WalkProfile} run=${run} st=${shownSt} s=${s} sel=${snap ? null : { s, n }} tip=${tip} growing=${(growing && s === last) || !!snap}
             onPick=${goTo} />
-          <div class="segsm-legend small muted">
+          ${Object.keys(st.dist || {}).length > 0 && html`<div class="segsm-legend small muted">
             <span><i class="lg-break"></i>break</span><span><i class="lg-form"></i>form</span>
-            <span title="the minimum where the next string starts"><i class="lg-split"></i>split</span>
-            <span title="the string's node, minimized to the split point"><i class="lg-relax"></i>minimized</span>
-            <span title="part of the string past its split point, not kept"><i class="lg-over"></i>not kept</span>
-          </div>
+          </div>`}
         </div>
       </div>
     </div>`;

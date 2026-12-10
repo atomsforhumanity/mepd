@@ -182,6 +182,8 @@ class LiveWalk:
 
     def grow(self, blocks) -> None:
         st = self.data["strings"][-1]
+        if st.get("done"):          # a finished string keeps its final nodes (seen: one redrawn as a 34-node climb)
+            return
         e0 = st["e0"] or 0.0
         frames = [[round(float(c), 4) for xyz in coords for c in xyz] for _, coords in blocks]
         st["energies"] = [round(e0 + float(v), 3) for v, _ in blocks]
@@ -200,7 +202,7 @@ class LiveWalk:
         frames = [[round(float(c) * b, 4) for r in n.structure.geometry for c in r] for n in nodes]
         arc = list(arc) if arc is not None and len(arc) == len(frames) else self._arc(frames)
         st.update(energies=[self._kcal(e) for e in energies_hartree], frames=frames, arc=arc,
-                  dist=self._dists(st["drive"], frames), gsm=gsm_stop)
+                  dist=self._dists(st["drive"], frames), gsm=gsm_stop, done=True)
         st.pop("jumps", None)
         if jumps:
             st["jumps"] = [int(j) for j in jumps if 0 <= int(j) < len(frames) - 1]

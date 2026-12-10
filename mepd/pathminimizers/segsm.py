@@ -1028,6 +1028,10 @@ class SEGSMPath(PathMinimizer):
                 if walk is not None:
                     walk.failed(f"no string ({exc}): double-ended GSM")
                 return self._double_ended()
+            except Exception as exc:  # noqa: BLE001   (the caller handles it; the live view must still see it end)
+                if walk is not None:
+                    walk.failed(f"stopped: {type(exc).__name__}: {exc}"[:200])
+                raise
             self.grad_calls_made += s.grad_calls_made
             string = list(s.optimized.nodes)
             e = [float(n.energy) for n in string]
