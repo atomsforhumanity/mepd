@@ -154,6 +154,18 @@ def test_ts_irc_and_connects_end_to_end(gxtb):
     assert 20 < barrier < 80
 
 
+def test_minimize_from_a_saddle_keeps_its_way_down(gxtb):
+    """From the HCN -> HNC TS the optimizer stops at once (no force), the frequency check finds the imaginary mode,
+    and the minimization goes on from a displacement along it. `path` holds all of that way, energies on it."""
+    ts = mepd.find_ts(_node(BENT), gxtb)
+    way: list = []
+    end = mepd.minimize(ts, gxtb, path=way)
+    assert way[-1] is end and end.saddle_escapes >= 1 and len(way) > 3
+    e = [float(n.energy) for n in way]
+    assert e[0] == pytest.approx(float(ts.energy), abs=1e-6) and e[-1] < e[0] - 0.02
+    assert mepd.minimize(ts, gxtb).energy == pytest.approx(end.energy, abs=1e-8)   # the same minimum without it
+
+
 def test_the_docs_quickstart_runs(gxtb, tmp_path):
     """docs/python-api.md's first example, on ethanal -> vinyl alcohol (a linear
     molecule like HCN is a poor test: its bending direction is a coin toss, so

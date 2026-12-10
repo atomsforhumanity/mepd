@@ -191,15 +191,19 @@ class LiveWalk:
         self._write()
 
     def string_done(self, energies_hartree: list, nodes, gsm_stop: Optional[str], growth: Optional[list] = None,
-                    arc: Optional[list] = None) -> None:
+                    arc: Optional[list] = None, jumps: Optional[list] = None) -> None:
         """`arc`: each node's path length when the string was thinned (a windowed string keeps a sample of its nodes;
-        the lengths come from all of them), else measured from `nodes`."""
+        the lengths come from all of them), else measured from `nodes`. `jumps`: node i to i + 1 is not a computed
+        path (a conformer change on the way up): the view draws a gap there."""
         b = 0.529177210903
         st = self.data["strings"][-1]
         frames = [[round(float(c) * b, 4) for r in n.structure.geometry for c in r] for n in nodes]
         arc = list(arc) if arc is not None and len(arc) == len(frames) else self._arc(frames)
         st.update(energies=[self._kcal(e) for e in energies_hartree], frames=frames, arc=arc,
                   dist=self._dists(st["drive"], frames), gsm=gsm_stop)
+        st.pop("jumps", None)
+        if jumps:
+            st["jumps"] = [int(j) for j in jumps if 0 <= int(j) < len(frames) - 1]
         if growth:
             st["growth"] = [{"e": [self._kcal(x) for x in g["energies"]], "tip": g["tip"],
                              **({"arc": [round(x, 2) for x in g["arc"]]} if g.get("arc") else {})} for g in growth]
@@ -319,7 +323,7 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
         e = [float(n.energy) for n in string.nodes]
         if live is not None:
             live.string_done(e, string.nodes, s.record.get("stop"), s.record.pop("growth", None),
-                             arc=s.record.get("arc"))
+                             arc=s.record.get("arc"), jumps=(s.record.get("descent") or {}).get("jumps"))
         rec["ssm"] = dict(s.record)
         grad_calls += int(s.record.get("grad_calls") or 0)
         irc_ok = "ts_kcal" in (s.record.get("descent") or {})      # down by the TS's IRC to a minimized end

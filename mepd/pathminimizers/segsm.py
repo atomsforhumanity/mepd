@@ -307,53 +307,22 @@ class SEGSM(GSM):
             return {"status": "done", "chain": chain, "rec": rec}
         return out
 
-    def _fill_gaps(self, nodes: list, joins: set, ceiling: Optional[float] = None, skipped: Optional[list] = None) -> tuple:
-        """(nodes, how many were added): a join (`joins`: index i, between nodes i and i + 1) more than three times
-        the string's median step apart gets geodesic nodes at that step, energies computed. An IRC stops short of
-        its minimum on soft modes (seen: 1.6 Angstrom and 1.5 kcal/mol short), and the way back can end at another
-        conformer of the start than the string's own. Geodesic nodes are a drawing, not a search: a fill that rises
-        above `ceiling` (Hartree; the TS) is left out and the join stays a jump (its length in Angstrom goes to
-        `skipped`)."""
-        from mepd.chainhelpers import run_geodesic
-
-        f = _frames(nodes)
-        steps = [arc_lengths([x.reshape(-1).tolist(), y.reshape(-1).tolist()])[1] for x, y in zip(f, f[1:])]
-        if not steps:
-            return nodes, 0
-        step = float(np.median(steps))
-        out, added = [nodes[0]], 0
-        for i, d in enumerate(steps):
-            if i in joins and step > 0 and d > 3 * step:
-                k = int(np.ceil(d / step)) - 1
-                try:
-                    mid = list(run_geodesic([nodes[i], nodes[i + 1]], nimages=k + 2, align=False).nodes)[1:-1]
-                    for n, en in zip(mid, self.engine.compute_energies(mid)):
-                        n._cached_energy = float(en)
-                    if ceiling is not None and max(float(n._cached_energy) for n in mid) > ceiling:
-                        if skipped is not None:
-                            skipped.append(round(float(d), 2))
-                    else:
-                        out.extend(mid)
-                        added += len(mid)
-                except Exception:  # noqa: BLE001   (a gap left as it is is still a string)
-                    pass
-            out.append(nodes[i + 1])
-        return out, added
-
     def _descend(self, nodes: list, dx: Optional[float] = None, at_top: bool = True) -> tuple:
         """The way down from the string's highest node by IRC: (nodes, info), or raises _NoDescent.
 
         The TS is optimized from the highest node (mepd.find_ts: one imaginary mode) and followed down both ways
-        (mepd.irc, ends minimized), with steps as long as the climb's (`dx`: Sella's mass-weighted step; default
-        the median of the climb's own steps), at most Sella's own 0.1. The branch whose end is the start's molecule is the way back; the
-        other is the way down. The new string is the IRC from end to end: with the start in the place of the way
-        back's end when that is the start's own conformer, else after the start in one jump (a conformer change on
-        the way up, not searched: `back` says which, `conformer_jump_A` how far; geodesic nodes there rose to 23
-        kcal/mol on the Claisen, far above a real conformer barrier). The climb is not kept: the TS optimization
+        (mepd.irc), with steps as long as the climb's (`dx`: Sella's mass-weighted step; default the median of the
+        climb's own steps), at most Sella's own 0.1; each IRC end is then minimized (mepd.minimize) and the
+        minimizer's frames are kept as the rest of the way down. The branch whose end is the start's molecule is the
+        way back; the other is the way down. The new string is that path from end to end, every node computed at the
+        engine's level: with the start in the place of the way back's end when that is the start's own conformer,
+        else after the start in one jump (a conformer change on the way up, not searched: `back` says which,
+        `conformer_jump_A` how far, info["jumps"] where; geodesic nodes there rose to 23 kcal/mol on the Claisen,
+        far above a real conformer barrier). The climb is not kept: the TS optimization
         can leave the top far below it (the Claisen: grown top 57.2 kcal/mol, chair TS 32.8), and nothing above
         the TS belongs in the string."""
         from mepd.compare import same_molecule
-        from mepd.compute import find_ts, irc
+        from mepd.compute import find_ts, irc, minimize
         from mepd.conformer_changes import same_conformer
         from mepd.errors import ConvergenceError
 
@@ -380,13 +349,51 @@ class SEGSM(GSM):
             ts = find_ts(nodes[top], self.engine)
         except ConvergenceError as exc:
             raise _NoDescent(f"no TS from the highest node: {exc}"[:300]) from exc
-        try:
-            kw = {"dx": dx, "maxiter": max(3000, int(round(3000 * 0.1 / dx)))} \
-                if callable(getattr(self.engine, "compute_irc_chain", None)) else {}
-            res = irc(ts, self.engine, **kw)
-        except ConvergenceError as exc:
-            raise _NoDescent(f"IRC from the TS failed: {exc}"[:300]) from exc
-        path = list(res.path.nodes)
+        sella = callable(getattr(self.engine, "compute_irc_chain", None))
+
+        def follow(step: float) -> list:
+            kw = {"dx": step, "maxiter": max(3000, int(round(3000 * 0.1 / step)))} if sella else {}
+            try:
+                nodes = list(irc(ts, self.engine, minimize_ends=False, **kw).irc_path.nodes)
+            except ConvergenceError as exc:
+                raise _NoDescent(f"IRC from the TS failed: {exc}"[:300]) from exc
+            todo = [n for n in nodes if getattr(n, "_cached_energy", None) is None]
+            if todo:
+                for n, en in zip(todo, self.engine.compute_energies(todo)):
+                    n._cached_energy = float(en)
+            return nodes
+
+        def stalled(nodes: list) -> bool:     # a side that ends less than IRC_STALL_KCAL below the TS
+            en = [float(n.energy) for n in nodes]
+            return (max(en) - max(en[0], en[-1])) * KCAL < IRC_STALL_KCAL
+
+        raw = follow(dx)
+        if sella and dx < 0.1 and stalled(raw):
+            # Sella stops a side when the force after a step is below fmax, so a tiny step (the climb's, at a small
+            # ssm_dqmax) can end it next to the TS: on a Claisen 1,3-shift TS, dx 0.005 gave 5 nodes over 0.01
+            # Angstrom, dx 0.01 to 0.1 went 6.1 to 6.3 Angstrom down both sides. Sella's own step then.
+            raw, info["dx"], info["dx_first"] = follow(0.1), 0.1, info["dx"]
+        # Each end minimized as mepd.irc does, keeping the minimizer's way down: an IRC can stop far short of its
+        # minimum (Sella stopped one side of a Claisen 1,3-shift TS at the TS itself, 91 kcal/mol above its
+        # minimum), and the string then dropped all of it in one step. These are computed structures, not a drawing.
+        ways = []
+        for side, end in (("first", raw[0]), ("last", raw[-1])):
+            way: list = []
+            try:
+                minimize(end, self.engine, path=way)
+            except ConvergenceError as exc:
+                raise _NoDescent(f"IRC done, but its {side} end could not be minimized: {exc}"[:300]) from exc
+            ways.append(way)
+        missing = [n for w in ways for n in w if getattr(n, "_cached_energy", None) is None]
+        if missing:
+            for n, en in zip(missing, self.engine.compute_energies(missing)):
+                n._cached_energy = float(en)
+
+        def starts_at(way, end) -> bool:      # the optimizer's first frame is the IRC's end itself
+            return bool(way) and np.allclose(np.asarray(way[0].coords), np.asarray(end.coords), atol=1e-6)
+
+        inner = raw[int(starts_at(ways[0], raw[0])):len(raw) - int(starts_at(ways[1], raw[-1]))]
+        path = [*ways[0][::-1], *inner, *ways[1]]
         its = max(range(len(path)), key=lambda i: float(path[i].energy))
         first, last = path[0], path[-1]
         back_first, back_last = same_molecule(first, start), same_molecule(last, start)
@@ -415,27 +422,24 @@ class SEGSM(GSM):
             # really climbed has its TS near the top (5.5 and 1.2 from another conformer).
             raise _NoDescent(f"the TS from the top ({(e[top] - e[0]) * KCAL:.1f} kcal/mol) is a conformer change "
                              f"{(e_ts - e[0]) * KCAL:.1f} kcal/mol high: not the string's barrier")
-        info.update(ts_kcal=round((e_ts - e[0]) * KCAL, 2), irc_nodes=len(path),
+        info.update(ts_kcal=round((e_ts - e[0]) * KCAL, 2), irc_nodes=len(raw), minimizer_frames=[len(w) for w in ways],
                     back="the start" if same_start else "another conformer of the start",
                     down=("another conformer of the start" if same_molecule(down, start) else "another molecule"),
                     down_kcal=round((float(down.energy) - e[0]) * KCAL, 2))
         if same_start:
-            new, joins = [start, *path[1:]], {0, len(path) - 2}
+            new, jumps = [start, *path[1:]], []
         else:
-            new, joins = [start, *path], {1, len(path) - 1}      # not 0: the conformer change stays a jump
+            new, jumps = [start, *path], [0]        # the conformer change on the way up: a jump, not searched
             info["conformer_jump_A"] = round(float(arc_lengths([f.reshape(-1).tolist() for f in _frames([start, back])])[1]), 2)
-        jumps: list = []
-        new, info["filled"] = self._fill_gaps(new, joins, ceiling=e_ts, skipped=jumps)
-        if jumps:
-            info["jumps_A"] = jumps          # joins left unfilled: their geodesic nodes rose above the TS
-        ts_at = next((i for i, n in enumerate(new) if n is path[its]), None)
         if len(new) > KEEP_NODES:
             arcs = arc_lengths([f.reshape(-1).tolist() for f in _frames(new)])
+            full = new
             new, _ = _thin(new, arcs, KEEP_NODES, drop_kcal=float(getattr(p, "split_drop_kcal", 0.5) or 0.5))
-            ts_at = next((i for i, n in enumerate(new) if n is path[its]), None)
+            jumps = _jumps_after_thinning(full, new, jumps)
+        ts_at = next((i for i, n in enumerate(new) if n is path[its]), None)
         info["ts_node"] = int(ts_at if ts_at is not None else max(range(len(new)), key=lambda i: float(new[i].energy)))
-        if not info["filled"]:
-            info.pop("filled")
+        if jumps:
+            info["jumps"] = jumps        # node i to i + 1 is not a computed path: a view draws it as a gap
         info["wall_s"] = round(time.time() - t0, 1)
         self.ts_node, self.irc_ends = ts, (back, down)       # find_ts's TS: its frequencies on it
         return new, info
@@ -713,6 +717,7 @@ class SEGSM(GSM):
 KCAL = 627.509474
 SINGLE_RUN_MAX = 150   # up to this many nodes a string is one molecularGSM run (its growth stops after 150 iterations)
 WINDOW_NODES = 50      # nodes per molecularGSM run of a longer string (memory per run; growth stops after 150 iterations)
+IRC_STALL_KCAL = 1.0  # an IRC side that ends less than this below its TS has stopped short: taken again at dx 0.1
 KEEP_NODES = 240       # nodes of a longer string kept in mepd: the ends, the peak and its neighbours, the rest by length
 FLAT_KCAL = 0.5        # a window molecularGSM called dissociative that rose less than this: the string ends there
 TOP_DROP_KCAL = 5.0    # a string whose tip is this far below its highest node has crossed its barrier
@@ -795,6 +800,19 @@ def _thin(nodes: list, arcs: list, budget: int, tail: int = 0, drop_kcal: float 
             must.add(j)
     keep = sorted(must)
     return [nodes[i] for i in keep], [arcs[i] for i in keep]
+
+
+def _jumps_after_thinning(full: list, kept: list, jumps: list) -> list:
+    """`jumps` (node i to i + 1 of `full` is a jump) as indices into `kept`, a thinned `full` (same node objects):
+    a jump stays a jump in the stretch of `kept` that spans it."""
+    at = {id(n): i for i, n in enumerate(full)}
+    pos = [at[id(n)] for n in kept]
+    out = []
+    for j in jumps:
+        k = next((k for k in range(len(pos) - 1) if pos[k] <= j < pos[k + 1]), None)
+        if k is not None and k not in out:
+            out.append(k)
+    return out
 
 
 def _thin_list(items: list, budget: int) -> list:
@@ -1019,7 +1037,8 @@ class SEGSMPath(PathMinimizer):
                 self.segsm_record.setdefault("descents", []).append(
                     {k: descent.get(k) for k in ("ts_kcal", "back", "down", "problem")})
             if walk is not None:
-                walk.string_done(e, string, s.record.get("stop"), s.record.pop("growth", None), arc=s.record.get("arc"))
+                walk.string_done(e, string, s.record.get("stop"), s.record.pop("growth", None), arc=s.record.get("arc"),
+                                 jumps=descent.get("jumps"))
             k = first_interior_minimum(e, float(getattr(p, "split_drop_kcal", 0.5)))
             y, cut = None, len(string) - 1
             if k is not None:

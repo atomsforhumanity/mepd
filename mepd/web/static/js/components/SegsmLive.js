@@ -99,7 +99,17 @@ const niceStep = (span, n) => {
 
 // ---------------------------------------------------------------- the walk laid out on the path length
 
-// strings (as shown) -> [{s, x0, pts:[{s, n, x, e}], cut, endX, split, splitX, peak, dist:{key: [{x, d}]}, drive}]
+// a polyline's points cut where node n to n + 1 is a jump (`jumps`, a Set of n): the computed pieces only
+const pieces = (arr, jumps) => {
+  const out = [[]];
+  for (const p of arr) {
+    out[out.length - 1].push(p);
+    if (jumps.has(p.n)) out.push([]);
+  }
+  return out.filter((r) => r.length > 1);
+};
+
+// strings (as shown) -> [{s, x0, pts:[{s, n, x, e}], cut, endX, split, splitX, peak, dist:{key: [{x, d, n}]}, drive, jumps}]
 function layoutWalk(strings) {
   const out = [];
   let off = 0;
@@ -120,9 +130,11 @@ function layoutWalk(strings) {
     for (const p of pts.slice(0, cut + 1)) if (p.e != null && (peak == null || p.e > peak.e)) peak = p;
     const dist = {};
     for (const [key, series] of Object.entries(st.dist || {})) {
-      dist[key] = series.slice(0, pts.length).map((d, n) => ({ x: pts[n].x, d }));
+      dist[key] = series.slice(0, pts.length).map((d, n) => ({ x: pts[n].x, d, n }));
     }
-    out.push({ s, x0: off, pts, cut, endX, split: st.split, splitX, peak, dist, drive: st.drive });
+    // node n to n + 1 not computed (a conformer change before the climb): drawn as a gap, not as a path
+    const jumps = new Set((st.jumps || []).filter((n) => n >= 0 && n < pts.length - 1));
+    out.push({ s, x0: off, pts, cut, endX, split: st.split, splitX, peak, dist, drive: st.drive, jumps });
     off = st.split ? splitX : endX;
   });
   return out;
@@ -258,7 +270,7 @@ function WalkProfile({ run, strings, sel, onPick, growing, tip }) {
         const kind = (g.drive?.break || []).some(([i, j]) => `${i}-${j}` === k) ? 'break' : 'add';
         return html`<g key=${`dl${g.s}-${k}`} class=${`segsm-dl ${kind} ${g.s === selS ? 'on' : ''}`}>
           <title>${kind === 'break' ? 'break' : 'form'} ${pairName(sym, k)}</title>
-          <polyline points=${arr.map((q) => `${X(q.x).toFixed(1)},${YD(q.d).toFixed(1)}`).join(' ')} />
+          ${pieces(arr, g.jumps).map((r, i) => html`<polyline key=${i} points=${r.map((q) => `${X(q.x).toFixed(1)},${YD(q.d).toFixed(1)}`).join(' ')} />`)}
           ${g.s === selS && names[k] && html`<text x=${names[k].x} y=${names[k].y} class="segsm-dl-name">${pairName(sym, k)}</text>`}
         </g>`;
       }))}
@@ -268,8 +280,12 @@ function WalkProfile({ run, strings, sel, onPick, growing, tip }) {
         const kept = g.pts.slice(0, g.cut + 1), over = g.pts.slice(g.cut);
         const last = g.pts[g.cut];
         return html`<g key=${`l${g.s}`} class=${`segsm-e ${g.s === selS ? 'on' : ''} ${live ? 'live' : ''}`}>
-          ${over.length > 1 && html`<polyline points=${line(over)} class="segsm-e-over" />`}
-          <polyline points=${line(kept)} class="segsm-e-line" />
+          ${over.length > 1 && pieces(over, g.jumps).map((r, i) => html`<polyline key=${`o${i}`} points=${line(r)} class="segsm-e-over" />`)}
+          ${pieces(kept, g.jumps).map((r, i) => html`<polyline key=${`k${i}`} points=${line(r)} class="segsm-e-line" />`)}
+          ${[...g.jumps].map((n) => {
+            const a = g.pts[n], b = g.pts[n + 1];
+            return a && b && a.e != null && b.e != null && html`<line key=${`j${n}`} x1=${X(a.x)} y1=${Y(a.e)} x2=${X(b.x)} y2=${Y(b.e)} class="segsm-e-jump"><title>not computed: another conformer of the start</title></line>`;
+          })}
           ${g.pts.map((p) => p.e != null && html`<circle key=${p.n} cx=${X(p.x)} cy=${Y(p.e)} r=${g.s === selS ? 2.6 : 1.8} class="segsm-e-node" />`)}
           ${g.peak && g.peak.n > 0 && g.peak.n < g.pts.length - 1 && X(g.endX) - X(g.x0) > 26 && html`<text x=${X(g.peak.x)} y=${Y(g.peak.e) - 8} text-anchor="middle" class="segsm-peak">${fmt(g.peak.e)}</text>`}
           ${g.split && g.split.energy != null && last && last.e != null && html`<line x1=${X(g.endX)} y1=${Y(last.e)} x2=${X(g.splitX)} y2=${Y(g.split.energy)} class="segsm-relax" />`}
@@ -444,7 +460,7 @@ export function SegsmLive({ job, progress }) {
   const rframes = useMemo(() => (replay ? replayFrames(strings[replay.s]) : []), [strings, replay?.s]);
   const snap = replay ? rframes[replay.k] || null : null;
   const shownStrings = useMemo(() => (snap
-    ? strings.slice(0, replay.s + 1).map((x, i) => (i === replay.s ? { ...x, energies: snap.e, arcShown: snap.arc || null, split: null } : x))
+    ? strings.slice(0, replay.s + 1).map((x, i) => (i === replay.s ? { ...x, energies: snap.e, arcShown: snap.arc || null, split: null, jumps: null } : x))
     : strings), [strings, snap, replay?.s]);
   if (!run) return null;
   const live = running && !run.finished && run.status !== 'done';
