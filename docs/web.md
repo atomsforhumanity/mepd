@@ -12,15 +12,18 @@ the package. g-xTB, the default level of a new workspace, is not a Python packag
 installed, mepd downloads the official release (about 40 MB) the first time it is needed.
 
 ```bash
-uv sync                      # dev checkout (installs everything, web app included)
-pip install "mepd[web] @ git+https://github.com/mtzgroup/mepd.git"   # or from git
+git clone https://github.com/atomsforhumanity/mepd.git && cd mepd
+uv sync                      # installs everything, web app included (see the README)
 mepd web my_workspace        # opens http://127.0.0.1:8765
 mepd web my_workspace --max-jobs 4 --port 9000 --no-open
 ```
 
 On a remote machine, run it there and use an SSH tunnel:
-`ssh -L 8765:localhost:8765 cluster`. There is no authentication. `--host 0.0.0.0` exposes job
-submission and file reading to anyone who can reach the port. The page's JavaScript libraries are
+`ssh -L 8765:localhost:8765 cluster`. On localhost there is no login by default. `--auth` requires
+a login token, printed at start; it is on by default when `--host` is not localhost, so
+`--host 0.0.0.0` asks anyone who reaches the port for the token. `--password` logs in with a
+password instead. `--demo` is a public demo: each visitor logs in (with `--demo-password`, a shared
+password) and gets private workspaces, without access to the server's files. The page's JavaScript libraries are
 vendored under `mepd/web/static/vendor/`, so it works without internet access.
 
 ## The Workbench

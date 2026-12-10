@@ -11,18 +11,19 @@ This repository contains:
 
 ## Installation
 
-```bash
-pip install "mepd[web] @ git+https://github.com/mtzgroup/mepd.git"   # everything, web app included
-pip install "git+https://github.com/mtzgroup/mepd.git"               # the core library and CLI only
-```
-
-For local development, a plain `uv sync` installs everything (the web app and every optional
-feature); `uv run` keeps it that way:
+mepd is not on PyPI. Install it from a clone with [uv](https://docs.astral.sh/uv/), which uses the
+lockfile: a plain `uv sync` installs everything (the web app and every optional feature), and
+`uv run` keeps it that way:
 
 ```bash
+git clone https://github.com/atomsforhumanity/mepd.git
+cd mepd
 uv sync
 uv run pytest
 ```
+
+A `pip install` from git does not pin the qc* and axtb versions and can install releases newer than
+the code supports, so use `uv sync`.
 
 Orb and MACE models are the exception: they can't share an environment with FAIR-Chem, so each
 goes in an environment of its own (see `docs/mlip.md`).
@@ -105,10 +106,7 @@ The public CLI exposes path minimization and NEB refinement commands:
 ```bash
 mepd run --start start.xyz --end end.xyz --inputs inputs.toml
 mepd channels --reaction "CC(=O)C>>CC(O)=C" --inputs inputs.toml   # both ends as one reaction SMILES
-mepd run-refine examples/oxycope.xyz -i expensive.toml -ci cheap.toml --mode neb
-mepd refine previous_result.xyz --inputs expensive.toml --mode neb
 mepd init --output inputs.toml
-mepd-elementarystep path.xyz
 ```
 
 Use the Python API for lower-level NEB, MLPGI, MSMEP, and elementary-step workflows.
@@ -137,7 +135,7 @@ a pair fell back to NEB.
 ## Web interface
 
 ```bash
-uv sync                      # or: pip install "mepd[web] @ git+https://github.com/mtzgroup/mepd.git"
+uv sync                      # in a clone, see Installation
 mepd web my_workspace
 ```
 

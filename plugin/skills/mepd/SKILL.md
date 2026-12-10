@@ -18,8 +18,9 @@ mepd is one implementation of it. Read [LESSONS.md](LESSONS.md) before a new kin
 
 ## Install and check
 
-`uv sync` in a clone (or `pip install mepd`) installs everything, g-xTB included (fetched on first
-use). `mepd --help` lists the commands; every command has `--help` with its defaults. `mepd web`
+`git clone https://github.com/atomsforhumanity/mepd.git`, then `uv sync` in the clone installs
+everything, g-xTB included (in process through axtb). mepd is not on PyPI, and a `pip install` from
+git does not pin the qc* and axtb versions, so use `uv sync`. `mepd --help` lists the commands; every command has `--help` with its defaults. `mepd web`
 starts the browser UI.
 
 ## Commands
@@ -27,7 +28,7 @@ starts the browser UI.
 | Command | What it does (defaults) |
 |---|---|
 | `mepd run --start A --end B -i profile.toml -o out` | One path search; `--recursive` (MSMEP: split at intermediates until every leaf is one elementary step), `--use-tsopt --irc` then optimizes each leaf's TS and runs its IRC. |
-| `mepd ts --guess X -i profile.toml --irc` | TS optimization (Sella, fmax 0.001 eV/Å, 1000 steps, exactly one imaginary mode < -10 cm⁻¹ required) and IRC (fmax 0.01). `--guess` may be an xyz, a tree dir, a channels dir or a network.json. |
+| `mepd ts --guess X -i profile.toml --irc` | TS optimization (qcopt at g-xTB, fmax 0.001 eV/Å, 1000 steps, exactly one imaginary mode < -10 cm⁻¹ required) and IRC (fmax 0.01). `--guess` may be an xyz, a tree dir, a channels dir or a network.json. |
 | `mepd channels --start A --end B` | Conformers of both ends (RDKit, or `--backend crest`), every pair searched with MSMEP, TS + IRC per leaf, then classified: `channels/` (one step A→B), `alternate-channels/` (via intermediates), `offtarget-exit-channels/`, `network.json`. |
 | `mepd optimize X` | Minimizations, Hessian-checked. |
 | `mepd network-build`, `network-splits` | Networks from trees / from a set of minima. |
