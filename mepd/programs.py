@@ -91,13 +91,37 @@ def standalone_gxtb(executable: str) -> bool:
     return not _is_xtb_build(str(resolved))
 
 
+# The g-xTB 2.0.1 macOS arm64 package ships libgfortran but not the libgcc_s.1.1.dylib that libgfortran
+# loads; the program looks for it only in Homebrew GCC's folders, so on a Mac without them macOS stops
+# it at launch (exit -6, before any output). mepd copies GCC's copy next to the others.
+_GCC_RUNTIME = "libgcc_s.1.1.dylib"
+_HOMEBREW_PREFIXES = (Path("/opt/homebrew"), Path("/usr/local"))
+
+
+def _ensure_macos_gcc_runtime(executable: str) -> None:
+    """For mepd's own g-xTB on macOS: put GCC's runtime library beside the package's libraries,
+    from Homebrew's `gcc`; without it, say how to get it instead of letting the program abort."""
+    lib = Path(executable).parent.parent / "lib"
+    if sys.platform != "darwin" or not (lib / "libgfortran.5.dylib").exists() or (lib / _GCC_RUNTIME).exists():
+        return
+    for prefix in _HOMEBREW_PREFIXES:
+        found = prefix / "opt" / "gcc" / "lib" / "gcc" / "current" / _GCC_RUNTIME
+        if found.exists():
+            shutil.copy2(found, lib / _GCC_RUNTIME)
+            return
+    raise RuntimeError(f"g-xTB's macOS build needs GCC's runtime library ({_GCC_RUNTIME}), which its package "
+                       f"leaves out: install it with `brew install gcc`, then run again.")
+
+
 def gxtb_executable(download: bool = True) -> Optional[str]:
     """g-xTB, downloading it the first time if it is not installed (unless
     `download` is False or MEPD_NO_DOWNLOAD is set). None if unavailable."""
     found = find_gxtb()
-    if found or not download or os.getenv("MEPD_NO_DOWNLOAD"):
-        return found
-    return str(install_gxtb())
+    if not found and download and not os.getenv("MEPD_NO_DOWNLOAD"):
+        found = str(install_gxtb())
+    if found and Path(found) == _own_gxtb():
+        _ensure_macos_gcc_runtime(found)
+    return found
 
 
 def xtb_executable(download: bool = True) -> Optional[str]:

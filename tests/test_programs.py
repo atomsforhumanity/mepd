@@ -71,3 +71,34 @@ def test_an_unwritable_data_dir_is_a_clear_error(monkeypatch, tmp_path):
     monkeypatch.setenv("MEPD_DATA_DIR", "/proc/no-such-dir/mepd")
     with pytest.raises(RuntimeError, match="could not download g-xTB"):
         programs.gxtb_executable()
+
+
+def _macos_package(tmp_path):
+    exe = tmp_path / "gxtb" / "bin" / "xtb"
+    (tmp_path / "gxtb" / "lib").mkdir(parents=True)
+    exe.parent.mkdir()
+    exe.write_text("")
+    (tmp_path / "gxtb" / "lib" / "libgfortran.5.dylib").write_text("")
+    return exe
+
+
+def test_macos_g_xtb_gets_gcc_runtime_from_homebrew(monkeypatch, tmp_path):
+    exe = _macos_package(tmp_path)
+    brew = tmp_path / "brew"
+    runtime = brew / "opt" / "gcc" / "lib" / "gcc" / "current" / "libgcc_s.1.1.dylib"
+    runtime.parent.mkdir(parents=True)
+    runtime.write_text("gcc runtime")
+    monkeypatch.setattr(programs.sys, "platform", "darwin")
+    monkeypatch.setattr(programs, "_HOMEBREW_PREFIXES", (tmp_path / "none", brew))
+    programs._ensure_macos_gcc_runtime(str(exe))
+    assert (tmp_path / "gxtb" / "lib" / "libgcc_s.1.1.dylib").read_text() == "gcc runtime"
+
+
+def test_macos_g_xtb_without_gcc_says_brew_install_gcc(monkeypatch, tmp_path):
+    exe = _macos_package(tmp_path)
+    monkeypatch.setattr(programs.sys, "platform", "darwin")
+    monkeypatch.setattr(programs, "_HOMEBREW_PREFIXES", (tmp_path / "none",))
+    with pytest.raises(RuntimeError, match="brew install gcc"):
+        programs._ensure_macos_gcc_runtime(str(exe))
+    monkeypatch.setattr(programs.sys, "platform", "linux")
+    programs._ensure_macos_gcc_runtime(str(exe))      # not macOS: nothing to do

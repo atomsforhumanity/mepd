@@ -67,6 +67,9 @@ jobs:
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
         with:
           python-version: ${{ matrix.python }}
+      - name: What the README asks of a Mac
+        if: runner.os == 'macOS'
+        run: brew install gcc
       - name: pip install the wheel
         run: |
           python -m venv "$RUNNER_TEMP/venv"

@@ -18,7 +18,8 @@ No QM program needs installing: on Linux x86_64 g-xTB runs in process (axtb); el
 downloads the official g-xTB program the first time it is needed. Python 3.11 to 3.14 on Linux or
 macOS; on Windows, use WSL. Tested on Linux x86_64 with Python 3.12, where everything installs from
 wheels (glibc 2.39 or newer). Elsewhere one dependency, pynauty, compiles from source, so a C
-compiler is needed (on a Mac, `xcode-select --install`).
+compiler is needed (on a Mac, `xcode-select --install`). On a Mac, g-xTB's program also needs GCC's
+runtime library: `brew install gcc`.
 
 Add-ons, when you need them:
 
