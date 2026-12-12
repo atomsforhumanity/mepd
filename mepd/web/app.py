@@ -252,6 +252,10 @@ class SandboxIn(BaseModel):
     method: Literal["auto", "gfn2", "uma"] = "auto"   # auto: UMA on a GPU for big boxes (sandbox.pick_method)
 
 
+class SandboxAddIn(BaseModel):
+    structures: list[str]             # species to put into a running interactive reactor, one of each
+
+
 class SpeciesPreviewIn(BaseModel):
     smiles: list[str]                 # the Nanoreactor setup's rows, read before anything is added
 
@@ -2018,6 +2022,65 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
                 profile=None, source_job_id=req["source_job"])
         return {"queued": [j["id"] for j in created], "edges": [r["edge"] for r in todo]}
 
+    @app.get("/api/flat-map")
+    async def flat_map_view(side: bool = False):
+        """The workspace's species and the reaction channels found between them, on one plane
+        (mepd/web/flat_map.py)."""
+        from mepd.web.flat_map import flat_map
+
+        runs = [{"id": j["id"], "out": j["output_dir"], "live": j.get("status") in ("running", "queued"),
+                 "targets": (j.get("targets") or {}).get("structures") or []}
+                for j in J().list() if j.get("op") in ("channels", "ts") and j.get("output_dir")]
+        ws, species = W(), []
+        for sid, rec in ws.snapshot()["structures"].items():
+            if rec.get("role") not in (None, "minimum", "complex") or rec.get("status") != "ready" or rec.get("qmmm"):
+                continue
+            try:
+                name = rec.get("name") or ""      # never a SMILES as a name: the formula then
+                if not name or name == rec.get("smiles") or any(ch in name for ch in "()=#[]@"):
+                    name = rec.get("formula") or ""
+                species.append({"id": sid, "name": name,
+                                "xyz": ws.structure_path(sid).read_text(), "energy": rec.get("energy"),
+                                "smiles": rec.get("smiles") or "", "role": rec.get("role") or "minimum"})
+            except OSError:
+                continue
+        return await run_in_threadpool(flat_map, runs, species, side)
+
+    @app.get("/api/flat-map/path")
+    async def flat_map_path(job: str, name: str):
+        """One channel's path through its TS, as xyz frames: what the map's card plays."""
+        import re
+
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or ".." in name:
+            raise HTTPException(400, "not a path name")
+        fp = Path(J().get(job)["output_dir"]) / "ts" / f"{name}_irc.xyz"
+        if not fp.is_file():
+            raise HTTPException(404, "no path of that name")
+        return {"xyz": fp.read_text()}
+
+    _ghosts: dict = {}
+
+    @app.post("/api/flat-map/ghost")
+    async def flat_map_ghost(body: dict):
+        """One channel's path as evenly spaced frames from reactant to product, turned onto the two molecules
+        the map draws (`a`, `b`): the faint molecule that travels between them."""
+        import re
+
+        from mepd.web.flat_map import ghost
+
+        name, job = str(body.get("name", "")), str(body.get("job", ""))
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", name) or ".." in name:
+            raise HTTPException(400, "not a path name")
+        fp = Path(J().get(job)["output_dir"]) / "ts" / f"{name}_irc.xyz"
+        if not fp.is_file():
+            raise HTTPException(404, "no path of that name")
+        key = (str(fp), fp.stat().st_mtime_ns, bool(body.get("rev")), body.get("a") or "", body.get("b") or "")
+        if key not in _ghosts:
+            if len(_ghosts) > 400:
+                _ghosts.clear()
+            _ghosts[key] = await asyncio.to_thread(ghost, fp, key[2], key[3], key[4])
+        return _ghosts[key]
+
     _channels_map_cache: dict = {}
 
     @app.get("/api/jobs/{jid}/channels-map")
@@ -2946,6 +3009,35 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
         except RuntimeError as exc:
             raise WorkspaceError(str(exc)) from None
         return {"ok": True}
+
+    @app.post("/api/sandbox/{sid}/add")
+    def sandbox_add(sid: str, body: SandboxAddIn):
+        """More molecules into a running interactive reactor: it goes on from its current frame with them set
+        beside what is there (a new reactor id; the old one stops)."""
+        from mepd.web import sandbox
+        from mepd.web.compose import species_structures
+        from mepd.web.workspace import new_id
+
+        box = _sandbox(sid)
+        f = box.frame(0, wait=0)
+        if not f.get("pos"):
+            raise WorkspaceError("no frame yet")
+        mols = species_structures(W(), body.structures)
+        if not mols:
+            raise WorkspaceError("pick at least one molecule")
+        limits = demo.sandbox_limits() if demo is not None else None
+        cap = sandbox.MAX_ATOMS
+        max_atoms = min(cap, demo.atom_limit() * 3) if demo is not None and demo.atom_limit() is not None else cap
+        natoms = len(box.symbols) + sum(len(m.symbols) for m in mols)
+        if natoms > max_atoms:
+            raise WorkspaceError(f"{natoms} atoms is more than the interactive reactor keeps up with (at most {max_atoms})")
+        names = " + ".join([box.names, *(W().structure(i)["name"] for i in body.structures)])
+        try:
+            new = sandbox.add_to(new_id("sb_"), box, f["pos"], mols, names=names, owner=str(W().root),
+                                 sources=[*box.sources, *body.structures], limits=limits, method=box.method)
+        except (ValueError, RuntimeError) as exc:
+            raise WorkspaceError(str(exc)) from None
+        return new.describe()
 
     @app.post("/api/sandbox/{sid}/snapshot")
     def sandbox_snapshot(sid: str):

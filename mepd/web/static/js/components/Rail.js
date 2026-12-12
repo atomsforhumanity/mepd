@@ -9,6 +9,8 @@ import { cls } from '../util.js';
 
 export const RailIcon = {
   home: html`<svg viewBox="0 0 32 32" aria-hidden="true"><polygon points="16,3 27,9.5 27,22.5 16,29 5,22.5 5,9.5" fill="none" stroke="currentColor" stroke-width="2.6"/><circle cx="16" cy="16" r="3.2" fill="currentColor"/></svg>`,
+  // a molecule on its way over a barrier
+  react: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2.5 18.5c4 0 4.5-11 9.5-11s5.5 11 9.5 11"/><circle cx="12" cy="7.5" r="2.2" fill="currentColor" stroke="none"/></svg>`,
   // a pencil on a ring
   draw: html`<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.5 4.5l4 4L9 19H5v-4z"/><path d="M13 7l4 4"/></svg>`,
   // two routes over different barriers between the same two wells
@@ -21,6 +23,8 @@ export const RailIcon = {
 };
 
 export const TOOLS = [
+  // the three steps in one window (Reactivity.js)
+  { key: 'react', name: 'Reactivity', short: 'React' },
   // ReShiki's editor (Ameyanagi and contributors): the tag credits it in the rail too.
   { key: 'draw', name: 'Draw', short: 'Draw', tag: 'ReShiki' },
   { key: 'channels', name: 'Reaction channels', short: 'Channels' },
@@ -41,7 +45,7 @@ export function openTool(key) {
 
 function useBusy() {
   return useStore((s) => {
-    const n = { draw: 0, channels: 0, nanoreactor: (s.sandboxes || []).length, networks: 0, workbench: 0 };
+    const n = { react: 0, draw: 0, channels: 0, nanoreactor: (s.sandboxes || []).length, networks: 0, workbench: 0 };
     for (const j of Object.values(s.jobs)) {
       if (j.status !== 'running' && j.status !== 'queued') continue;
       n[jobTool(j) || 'workbench'] += 1;
@@ -62,7 +66,8 @@ export function Rail() {
     if (here === 'home') return;
     lastView[here] = view.tab === 'analyze' ? { tab: 'analyze', analyze: { ...(analyze || {}) }, view: { ...view, drawer: null } } : { ...view, drawer: null };
   }, [here, formatHash(view)]);
-  const go = (key) => (e) => { e.preventDefault(); openTool(key); };
+  // On Reactivity, Draw opens its builder over the page instead of leaving it.
+  const go = (key) => (e) => { e.preventDefault(); if (key === 'draw' && here === 'react') set({ reactBuild: true }); else openTool(key); };
   const href = (key) => formatHash(toolStart(key));
   const manualOn = view.drawer === 'learn';
   const item = (key, label, icon, extra = null, title = '', short = '') => html`<a class=${cls('rail-item', here === key && 'on', extra?.cls)}

@@ -28,6 +28,9 @@ def segsm(
         "the bond changes between the two structures as given (same atom order: ends you mapped yourself)."),
     explore_mechanisms: int = typer.Option(
         5, "--explore-mechanisms", help="Mechanisms beyond SLAPMapper's fewest-edit ones (as `mepd channels`)."),
+    mapper: Optional[str] = typer.Option(None, "--mapper", help="Which atom mapper proposes the mechanisms: 'slap' (SLAPMapper "
+                               "plus --explore-mechanisms) or 'mappa' (MAPPA's mappings, one per mechanism; needs "
+                               "the optional mappa package). Default: the profile's [atom_mapping_inputs] mapper, else slap."),
     max_mechanisms: int = typer.Option(0, "--max-mechanisms", help="Use at most this many mechanisms, fewest "
                                        "edits first (0 = all)."),
     max_continuations: int = typer.Option(4, "--max-continuations", help="Most new intermediates one run goes on from."),
@@ -71,6 +74,10 @@ def segsm(
         raise typer.BadParameter("--directions must be 'both' or 'forward'")
     ri = RunInputs.open(inputs) if inputs else RunInputs()
     ri.atom_mapping_inputs.explore_mechanisms = int(explore_mechanisms)
+    if mapper is not None:
+        if mapper not in ("slap", "mappa"):
+            raise typer.BadParameter("--mapper is 'slap' or 'mappa'")
+        ri.atom_mapping_inputs.mapper = mapper
     output.mkdir(parents=True, exist_ok=True)
     a = StructureNode(structure=_load_structure_from_smiles_or_xyz(start, charge, multiplicity))
     b = StructureNode(structure=_load_structure_from_smiles_or_xyz(end, charge, multiplicity))

@@ -20,6 +20,7 @@ export function toolOf(view, jobs = {}, analyze = null) {
   switch (view?.tab) {
     case 'welcome': return 'home';
     case 'draw': return 'draw';
+    case 'react': return 'react';
     case 'channels-setup': return 'channels';
     case 'reactor-setup': case 'sandbox': return 'nanoreactor';
     case 'networks': case 'network': return 'networks';
@@ -33,6 +34,7 @@ export function toolOf(view, jobs = {}, analyze = null) {
 export function toolStart(tool) {
   switch (tool) {
     case 'draw': return { tab: 'draw', jobId: null };
+    case 'react': return { tab: 'react', jobId: null };
     case 'channels': return { tab: 'channels-setup', jobId: null, rx: '', job: null, cmp: null, chrun: null };
     case 'nanoreactor': return { tab: 'reactor-setup', jobId: null, mix: '' };
     case 'networks': return { tab: 'networks', jobId: null };

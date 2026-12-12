@@ -1022,6 +1022,11 @@ class SegsmParams(Params):
         "explore", "Atom mapping", "explore: every mechanism SLAPMapper and Explore mechanisms find, a run each. given: "
         "only the bond changes between the two structures as they are (same atom order: ends you mapped yourself).",
         cli="--mapping", labels={"explore": "Explore mechanisms", "given": "As given"})
+    atom_mapper: Literal["slap", "mappa"] = P(
+        "slap", "Atom mapper", "Which mapper proposes the mechanisms: SLAPMapper (plus Explore mechanisms), or MAPPA's "
+        "mappings, one per mechanism. MAPPA needs the optional mappa package on the server.", cli="--mapper",
+        requires="mapping=explore", labels={"slap": "SLAPMapper", "mappa": "MAPPA"},
+        option_modules={"mappa": ("mappa", "MAPPA-AAM: pip install it, or put its src on PYTHONPATH")})
     remap: bool = P(False, "Re-map at each intermediate", "Choose the fewest-edit atom mapping again from every new "
                     "intermediate to the other end before the next string. Off: each run keeps its mechanism's mapping "
                     "(for ends you mapped yourself, the bond changes you gave).", cli="--remap", kind="toggle")

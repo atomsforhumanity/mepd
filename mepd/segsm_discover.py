@@ -70,7 +70,16 @@ def mechanisms(start_structure, end_structure, run_inputs) -> list[dict]:
         return frozenset(a_bonds - mapped), frozenset(mapped - a_bonds)
 
     out: list[dict] = []
-    for m in _candidate_atom_maps(start_structure, end_structure, atom_map, run_inputs):
+    maps = None
+    if getattr(run_inputs.atom_mapping_inputs, "mapper", "slap") == "mappa":
+        # MAPPA's mappings, one per mechanism (as `mepd channels --atom-mapping-mapper mappa`); none: SLAPMapper's
+        from mepd.atom_mapping import _mappa_bases
+
+        maps = _mappa_bases(start_structure, end_structure,
+                            int(getattr(run_inputs.atom_mapping_inputs, "mappa_event_slack", 2)))
+    if not maps:
+        maps = _candidate_atom_maps(start_structure, end_structure, atom_map, run_inputs)
+    for m in maps:
         order = tuple(int(v) for v in m.as_order())
         same = getattr(ec, "same_mechanism", None)
         if any((same(e["order"], order) if same else edits(list(e["order"])) == edits(list(order))) for e in out):
@@ -418,6 +427,8 @@ def _run_job(job: dict) -> dict:
     ri = RunInputs.open(job["inputs"]) if job.get("inputs") else RunInputs()
     if job.get("explore_mechanisms") is not None:
         ri.atom_mapping_inputs.explore_mechanisms = int(job["explore_mechanisms"])
+    if job.get("mapper"):
+        ri.atom_mapping_inputs.mapper = str(job["mapper"])
     engine = ri.engine
     start, target, other = _node(job["start"]), _node(job["target"]), _node(job["other"])
     rec = {k: job[k] for k in ("tag", "direction", "conformer", "mechanism")}
@@ -505,7 +516,8 @@ def scan(start, end, run_inputs, *, output: Path, inputs_path: Optional[Path] = 
         back = _plain(reorder_structure(start.structure, inv))
         common = {"out": str(output), "inputs": str(inputs_path) if inputs_path else None, "ssm": ssm, "remap": remap,
                   "max_continuations": max_continuations, "max_returns": max_returns, "e_ref": e_ref, "mechanism": k,
-                  "explore_mechanisms": explore_mechanisms}
+                  "explore_mechanisms": explore_mechanisms,
+                  "mapper": getattr(run_inputs.atom_mapping_inputs, "mapper", "slap")}
         for c, conf in enumerate(pools[0]):
             jobs.append({**common, "tag": f"f{c}m{k}", "direction": "forward", "conformer": c,
                          "start": _plain(conf.structure), "target": fwd, "other": _plain(end.structure),

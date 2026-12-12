@@ -163,7 +163,8 @@ const handlers = {
     // (Not for the run on screen: its page already shows it.)
     const v = state.view;
     const onIt = (v.tab === 'job' && v.jobId === job.id) || (v.tab === 'channels-setup' && [v.job, v.cmp, v.chrun].includes(job.id));
-    if (prev && prev.status !== job.status && ['done', 'failed'].includes(job.status) && !onIt) {
+    const quiet = v.tab === 'react' && job.status === 'done';   // Reactivity shows its own runs: only a failure is announced there
+    if (prev && prev.status !== job.status && ['done', 'failed'].includes(job.status) && !onIt && !quiet) {
       // A tool's run opens in its tool (a guided channels run on its setup page); anything else is found in
       // Explore in one click.
       const show = job.status === 'done' && (jobTool(job) ? { label: 'Open', run: () => { const g = guideView(job); if (g) set({ view: g }); else openJob(job.id); } } : {

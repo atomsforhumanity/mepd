@@ -418,6 +418,7 @@ FURTHER_READING = {
 
 # Pages with no published work in references() to point at (yet): no button is shown.
 FURTHER_READING_NONE_YET = {
+    "react": "the three steps in one window: each step runs a tool that has its own reading (Nanoreactor, Single-ended GSM)",
     "draw": "ReShiki's editor; its credit and links are on the page and under References › Drawing (ReShiki)",
     "jobs": "the list of calculations",
     "design": "molecule builder (RDKit); its orbital panels have their own References sections",

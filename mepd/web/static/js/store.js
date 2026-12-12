@@ -232,6 +232,7 @@ export function formatHash(v, analyze = state.analyze) {
     case 'channels-setup': path = '/channels'; break;   // (+ ?rx=, below; #/channels/new still opens it)
     case 'networks': path = '/networks'; break;
     case 'draw': path = '/draw'; break;
+    case 'react': path = '/react'; break;
     default: path = '/explore';
   }
   const q = [];
@@ -278,6 +279,7 @@ export function parseHash(hash) {
     case 'nanoreactor': return { ...base, tab: 'reactor-setup', mix: q.mix || '' };
     case 'networks': return { ...base, tab: 'networks' };
     case 'draw': return { ...base, tab: 'draw' };
+    case 'react': return { ...base, tab: 'react' };
     default: return null;
   }
 }
@@ -312,7 +314,7 @@ export function upLevel() {
   if (v.tab === 'job') { set({ view: { tab: 'jobs', jobId: null } }); return; }
   if (v.tab === 'reaction') { goToPage(v.from); return; }
   if (v.tab === 'network') { set({ view: toolStart('networks') }); return; }
-  if (['welcome', 'draw', 'channels-setup', 'reactor-setup', 'networks'].includes(v.tab)) return;   // a tool's first screen: nothing above it
+  if (['welcome', 'react', 'draw', 'channels-setup', 'reactor-setup', 'networks'].includes(v.tab)) return;   // a tool's first screen: nothing above it
   if (v.tab !== 'graph') set({ view: { tab: 'graph', jobId: null } });
 }
 if (typeof window !== 'undefined' && window.history) {

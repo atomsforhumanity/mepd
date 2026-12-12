@@ -1,0 +1,274 @@
+/* Reactivity (Reactivity.js): a flask with the molecules in a sphere, example molecules down the left, the map
+   around it. Tokens from style.css. The sphere's place matches the flask drawing: centre (500, 760) and radius 250
+   in its 1000 x 1100 box. */
+.layout.tab-react .center { background: var(--bg); padding: 0; overflow: hidden; }
+.fl { position: relative; height: 100%; min-height: 0; display: flex; overflow: hidden; --map-bg: #07111c; }
+.fl .btn.key { box-shadow: var(--key-shadow); }
+.fl .btn.primary.key { box-shadow: var(--key-shadow-accent); }
+.fl button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* The page is dark like its map: the map shows behind the flask, dimmer. */
+.fl { background: var(--map-bg); color: #e6edf4; }
+.fl-map3d.backdrop { opacity: .55; pointer-events: none; }
+.fl-mapzone { position: absolute; inset: 0; border: 0; padding: 0; cursor: pointer; background: transparent; }
+.fl-mapzone:hover, .fl-mapzone:focus-visible { background: rgba(111, 182, 255, .07); }
+.fl-mapzone:disabled { cursor: default; background: transparent; }
+.fl-zone-label { position: absolute; font: 600 14px/1 var(--font-ui); letter-spacing: .04em; text-transform: uppercase; opacity: 0; pointer-events: none; color: #fff; }
+.fl-mapzone .fl-zone-label { right: 22px; top: 20px; }
+.fl-mapzone:hover .fl-zone-label, .fl-mapzone:focus-visible .fl-zone-label, .fl-open-label.on { opacity: 1; }
+@media (hover: none) { .fl-zone-label { opacity: .8; } }
+
+/* the shelf of examples */
+.fl-shelf { position: relative; z-index: 2; flex: none; width: 132px; padding: 14px 8px; display: flex; flex-direction: column; align-items: center; gap: 10px; overflow-y: auto; }
+.fl-glass { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; border: 0; background: transparent; cursor: pointer; color: inherit; font: 500 13px/1.2 var(--font-ui); }
+.fl-glass[draggable="true"] { cursor: grab; }
+.fl-disc { width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center; overflow: hidden;
+  background: rgba(244, 249, 255, .9); border: 1px solid rgba(160, 205, 255, .65);
+  box-shadow: inset 0 2px 0 #fff, inset 0 -12px 20px rgba(56, 130, 220, .2), 0 0 18px rgba(111, 182, 255, .28); }
+.fl-disc img { width: 70%; height: 70%; object-fit: contain; mix-blend-mode: multiply; pointer-events: none; }
+.fl-glass:hover .fl-disc { border-color: #fff; box-shadow: inset 0 2px 0 #fff, inset 0 -12px 20px rgba(56, 130, 220, .2), 0 0 26px rgba(111, 182, 255, .6); }
+.fl-glass:active .fl-disc { transform: translateY(1px); }
+.fl-glass.small .fl-disc { width: 56px; height: 56px; }
+.fl-glass.small { font-size: 12px; }
+.fl-label { max-width: 112px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fl-plus .fl-disc { font: 300 40px/1 var(--font-ui); color: #9fd0ff; background: rgba(111, 182, 255, .1); border-style: dashed; border-color: #9fd0ff; box-shadow: none; }
+
+/* the flask: round-bottomed, its bulb's centre (500, 700) and radius 330 in a 1000 x 1100 box */
+.fl-scene { position: relative; z-index: 1; flex: 1; min-width: 0; min-height: 0; display: flex; justify-content: center; align-items: flex-end; padding: 10px 132px 12px 0; pointer-events: none; }
+.fl-flask { position: relative; height: 100%; aspect-ratio: 10 / 11; max-width: 100%; max-height: 100%; pointer-events: none; }
+.fl-glassware { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.fl-body { fill: rgba(111, 182, 255, .1); stroke: rgba(190, 222, 255, .75); stroke-width: 5; stroke-linejoin: round; pointer-events: auto; cursor: pointer; outline: none; }
+.fl-glassware.hot .fl-body, .fl-body:focus-visible { fill: rgba(111, 182, 255, .2); stroke: #fff; }
+.fl-flask.over .fl-body { stroke: #ffb347; fill: rgba(255, 179, 71, .16); }
+.fl-open-label { left: 0; right: 0; top: 24%; text-align: center; }
+.fl-sphere { position: absolute; left: 21%; width: 58%; top: 37.27%; aspect-ratio: 1; border-radius: 50%; overflow: hidden; pointer-events: none;
+  background: radial-gradient(circle at 36% 28%, rgba(255, 255, 255, .95), rgba(214, 233, 255, .9) 55%, rgba(150, 196, 250, .85));
+  box-shadow: 0 0 60px rgba(111, 182, 255, .45), inset 0 0 0 1px rgba(255, 255, 255, .7); }
+.fl-3d { position: absolute; inset: 0; touch-action: none; }
+.fl-hud { position: absolute; left: 0; right: 0; top: 32%; text-align: center; font: 12.5px/1.3 var(--font-mono); color: #cfe3f8; font-variant-numeric: tabular-nums; }
+.fl-in { position: absolute; z-index: 2; right: 14px; bottom: 14px; margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+
+/* the reactor: everything else fades; the sphere takes the pointer */
+.fl.reactor .fl-shelf, .fl.reactor .fl-zone-label, .fl.reactor .fl-map3d.backdrop { opacity: 0; pointer-events: none; }
+.fl.reactor .fl-body { pointer-events: none; }
+.fl.reactor .fl-sphere { pointer-events: auto; }
+.fl-back { position: absolute; z-index: 3; left: 14px; top: 12px; }
+.rv-forces { color: var(--text); z-index: 3; position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); display: flex; align-items: center; gap: 14px; padding: 8px 12px; flex-wrap: wrap; justify-content: center;
+  width: max-content; max-width: calc(100% - 24px); background: color-mix(in srgb, var(--panel) 94%, transparent); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); }
+.rv-forces-h { font: 600 12px/1 var(--font-ui); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.rv-sw { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; cursor: pointer; }
+.rv-temp { display: inline-flex; align-items: center; gap: 8px; font: 13px/1 var(--font-mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+.rv-temp input { width: 110px; }
+
+
+/* the builder, over everything; its own ways out (to the old pages) are hidden: the bar's two buttons are the exits */
+.fl-build { color: var(--text); }
+.fl-build .design-actions, .fl-build .design-bar .phone-only { display: none; }
+.fl-build { position: fixed; inset: 0; z-index: 60; display: flex; flex-direction: column; background: var(--bg); }
+.fl-build-bar { display: flex; align-items: center; gap: 12px; padding: 8px 14px; border-bottom: 1px solid var(--border); background: var(--panel); font-size: 14px; }
+.fl-build-msg { flex: 1; color: var(--muted); }
+.fl-build-body { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; }
+.fl-build-body.rsk iframe { width: 100%; height: 100%; border: 0; }
+
+/* the map */
+.fl-mapview { position: relative; flex: 1; min-width: 0; }
+.fl-map3d { position: absolute; inset: 0; }
+.fl-map-top { position: absolute; left: 14px; right: 14px; top: 12px; display: flex; align-items: center; gap: 12px; pointer-events: none; }
+.fl-map-top > * { pointer-events: auto; }
+.fl-map-top .fl-back { position: static; margin-right: auto; }
+.fl-running { display: inline-flex; align-items: center; gap: 6px; color: #cfd9e4; font: 13px/1 var(--font-mono); }
+.fl-dot { width: 8px; height: 8px; border-radius: 50%; background: #ffd9a0; }
+.fl-map-empty { position: absolute; left: 0; right: 0; top: 46%; text-align: center; margin: 0; color: #7d8ea0; font: 15px/1.4 var(--font-ui); pointer-events: none; }
+.fl-mech { position: absolute; left: 14px; right: 14px; bottom: 12px; padding: 12px; display: flex; flex-direction: column; gap: 10px;
+  background: color-mix(in srgb, var(--panel) 96%, transparent); border: 1px solid var(--border-strong); border-radius: var(--radius); box-shadow: var(--shadow); }
+.fl-mech-row { display: flex; align-items: stretch; gap: 10px; }
+.fl-mech-row > .btn { align-self: center; height: 40px; }
+.fl-arrow { align-self: center; font-size: 22px; color: var(--muted); }
+.fl-zone { flex: 1; min-width: 0; min-height: 96px; padding: 6px 8px; border: 1.5px dashed var(--border-strong); border-radius: var(--radius); background: var(--bg); }
+.fl-zone.on { border-color: var(--accent); border-style: solid; }
+.fl-zone-h { border: 0; background: transparent; padding: 2px 0 6px; cursor: pointer; font: 600 12px/1 var(--font-ui); letter-spacing: .04em; text-transform: uppercase; color: var(--muted); }
+.fl-zone.on .fl-zone-h { color: var(--accent); }
+.fl-zone-mols, .fl-tray { display: flex; flex-wrap: wrap; gap: 8px; }
+.fl-tray { max-height: 150px; overflow-y: auto; padding-top: 2px; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .fl-shelf, .fl-glassware, .fl-zone-label,   .fl-dot { animation: rv-pulse 1.4s var(--ease) infinite; }
+}
+@keyframes rv-pulse { 50% { opacity: .35; } }
+@media (max-width: 760px) {
+  .fl { flex-direction: column; }
+  .fl-shelf { width: auto; flex-direction: row; padding: 8px; overflow-x: auto; overflow-y: hidden; align-items: flex-start; }
+  .fl-shelf .fl-disc { width: 60px; height: 60px; }
+  .fl-scene { padding: 0 8px 8px; }
+  .fl-in { right: 8px; bottom: 8px; }
+  .fl-mech-row { flex-wrap: wrap; }
+}
+
+.fl-mech { color: var(--text); }
+.fl-tray.ideas { padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+
+/* the map's own gestures and view buttons */
+.fl-map-pad { position: absolute; inset: 0; touch-action: none; cursor: grab; outline: none; }
+.fl-map-pad:active { cursor: grabbing; }
+.fl-map-pad:focus-visible { box-shadow: inset 0 0 0 2px #6fb6ff; }
+.fl-map-nav { position: absolute; right: 14px; bottom: 12px; display: flex; gap: 6px; }
+.fl-map-nav .btn { min-width: 40px; height: 40px; padding: 0 10px; background: #16283a; border-color: #35506b; color: #e6edf4; box-shadow: 0 2px 0 #060c12; font-size: 16px; }
+.fl-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; padding: 0; list-style: none; }
+.fl-running { padding: 8px 12px; background: #0f2233; border: 1px solid #7af4ff; border-radius: var(--radius); color: #e9fbff; font: 600 14px/1 var(--font-ui); }
+.fl-dot { background: #7af4ff; }
+.fl-mech { bottom: 64px; }
+
+/* 3D | 2D, Propose, proposals and what the reactor made */
+.fl-top { position: absolute; z-index: 3; right: 150px; top: 12px; display: flex; gap: 10px; align-items: center; }
+.fl-dim button { min-width: 40px; }
+.fl-map-top .fl-dim, .fl-top .fl-dim { background: #16283a; border-color: #35506b; }
+.fl .fl-dim button { color: #cfe3f8; }
+.fl .fl-dim button.on { background: #6fb6ff; color: #07111c; }
+.fl-ideas { position: absolute; z-index: 2; right: 96px; top: 64px; bottom: 14px; width: 150px; padding: 6px 4px; overflow-y: auto; display: grid; grid-template-columns: 1fr 1fr; gap: 10px 4px; align-content: start; }
+.fl-ideas.found { width: 76px; grid-template-columns: 1fr; right: 14px; bottom: auto; max-height: 60%; }
+.fl-flat { position: absolute; inset: 12%; display: flex; flex-wrap: wrap; gap: 4%; align-items: center; justify-content: center; }
+.fl-flat-mol { position: relative; flex: 0 1 40%; max-width: 46%; display: grid; place-items: center; }
+.fl-flat-mol img { width: 100%; mix-blend-mode: multiply; }
+.fl-flat-mol b { position: absolute; right: 0; bottom: 0; font: 600 14px/1 var(--font-mono); color: #16283a; }
+.fl-map2d { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.fl-map2d .fl-disc { position: absolute; width: 68px; height: 68px; margin: -34px 0 0 -34px; }
+.fl-map2d .fl-disc.on { outline: 3px solid #fff; outline-offset: 2px; }
+@media (max-width: 760px) {
+  .fl-top { right: 8px; top: auto; bottom: 8px; left: 8px; justify-content: flex-start; }
+  .fl-ideas { right: 8px; top: 96px; bottom: 60px; width: 68px; grid-template-columns: 1fr; }
+  .fl-map-nav .btn { min-width: 36px; padding: 0 6px; }
+    .fl-map-top { flex-wrap: wrap; }
+}
+.fl-map2d .fl-disc { width: 54px; height: 54px; margin: -27px 0 0 -27px; }
+@media (max-width: 760px) {
+  .fl { min-height: calc(100dvh - 56px); }
+  .fl-mapzone .fl-zone-label { display: none; }      /* the Map button says it */
+  .fl-top { flex-wrap: wrap; right: 84px; }
+}
+/* the flask keeps its shape in any space: as big as fits both ways */
+.fl-scene { container-type: size; }
+.fl-flask { width: min(100cqw, 100cqh * 10 / 11); height: auto; max-height: none; flex: none; }
+
+/* the map, simplified: a card for what was tapped */
+.fl-card { position: absolute; left: 14px; bottom: 12px; width: 220px; padding: 12px; display: flex; flex-direction: column; gap: 8px; align-items: flex-start;
+  background: #0f2233; border: 1px solid #35506b; border-radius: var(--radius); color: #e6edf4; box-shadow: 0 8px 30px rgba(0, 0, 0, .45); }
+.fl-card.wide { width: 250px; }
+.fl-card h3 { margin: 0; font: 600 15px/1.25 var(--font-ui); color: #fff; }
+.fl-card p { margin: 0; font: 13px/1.35 var(--font-ui); color: #cfe3f8; }
+.fl-card .fl-tip { color: #8fa6bd; font-size: 12.5px; }
+.fl-card .fl-disc { width: 96px; height: 96px; align-self: center; }
+.fl-mini { width: 100%; height: 150px; position: relative; border-radius: var(--radius); overflow: hidden; }
+.fl-chans { margin: 0; padding: 0; list-style: none; width: 100%; display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow-y: auto; }
+.fl-chans button { width: 100%; display: flex; align-items: center; gap: 8px; padding: 5px 8px; border: 1px solid transparent; border-radius: var(--radius); background: transparent; color: #e6edf4; cursor: pointer; font: 13px/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.fl-chans button:hover { background: #16283a; }
+.fl-chans button.on { border-color: #ffcf7a; background: #1d2c3a; }
+.fl-chans b { min-width: 44px; text-align: right; color: #ffcf7a; font-weight: 600; }
+.fl-chans i { height: 6px; border-radius: 3px; background: #6fb6ff; min-width: 3px; }
+.fl-chans span { color: #8fa6bd; }
+.fl-map2d .fl-disc.minor { width: 34px; height: 34px; margin: -17px 0 0 -17px; opacity: .7; }
+.fl-map-nav .btn { min-width: 44px; height: 44px; }
+@media (max-width: 760px) { .fl-card { left: 8px; bottom: 60px; width: 200px; } .fl-mech { bottom: 60px; } }
+
+/* ---- round 2 (design team): one dark recipe, cards that never cover what was tapped, touch sizes */
+.fl { --ring: #9fd0ff; }
+.fl button:focus-visible, .fl-map-pad:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.fl-chans button:focus-visible, .fl-dim button:focus-visible { outline-offset: -2px; }
+.fl .btn:not(.primary), .fl .btn-icon { background: #16283a; border-color: #35506b; color: #e6edf4; box-shadow: 0 2px 0 #060c12; }
+.fl-build .btn:not(.primary), .fl-build .btn-icon { background: var(--panel); border-color: var(--border-strong); color: var(--text); box-shadow: var(--key-shadow); }
+@media (hover: hover) { .fl .btn:not(.primary):hover { background: #1d3248; } .fl-build .btn:not(.primary):hover { background: var(--panel-2); } }
+/* the map's panels are dark like the map */
+.fl-mapview { --bg: #0f1d2a; --panel: #132434; --panel-2: #1a2e41; --text: #e6edf4; --heading: #fff; --muted: #8fa6bd; --border: #2a425a; --border-strong: #35506b; --accent: #7fa6df; }
+.fl-mapview .btn.primary { background: #3868b8; border-color: #3868b8; color: #fff; }
+.fl-mech { background: #0f2233; border-color: #35506b; color: #e6edf4; bottom: 12px; right: 190px; }
+.fl-zone { background: #132434; }
+.fl-zone-h { white-space: nowrap; }
+.fl-card { max-height: calc(100% - 96px); overflow-y: auto; }
+.fl-card.wide { width: 270px; }
+.fl-ts { margin: 0; width: 100%; }
+.fl-ts figcaption { font: 12.5px/1.3 var(--font-ui); color: #8fa6bd; padding-top: 4px; }
+.fl-mini { height: 130px; }
+.fl-card-foot { width: 100%; display: flex; justify-content: space-between; align-items: center; }
+.fl-chans { max-height: 220px; }
+.fl-chans button { min-height: 30px; }
+.fl-chans span { white-space: nowrap; }
+.fl-map2d .fl-disc { width: 76px; height: 76px; margin: -38px 0 0 -38px; }
+/* the flask page: the flask first, the map quiet behind it and never through it */
+.fl-map3d.backdrop { opacity: .42; }
+.fl-body { fill: #0c1c2c; }
+.fl-glassware.hot .fl-body, .fl-body:focus-visible { fill: #12283c; }
+@media (hover: none) { .fl-mapzone { pointer-events: none; } }      /* no stray tap opens the map: the Map button does */
+@media (pointer: coarse) {
+  .fl .btn, .fl-dim button, .fl .btn-icon { min-height: 44px; }
+  .fl-dim button { min-width: 48px; }
+  .fl-chans button { min-height: 44px; }
+}
+@media (max-width: 760px) {
+  .fl-card, .fl-card.wide { left: 0; right: 0; bottom: 0; width: auto; max-height: 46dvh; border-radius: var(--radius) var(--radius) 0 0; border-width: 1px 0 0; z-index: 4; }
+  .fl-card.wide { display: grid; grid-template-columns: 1fr 120px; gap: 6px 10px; align-items: start; }
+  .fl-card.wide h3, .fl-card.wide > p, .fl-card-foot { grid-column: 1 / -1; }
+  .fl-card.wide .fl-mini { height: 110px; }
+  .fl-mech { left: 0; right: 0; bottom: 0; z-index: 4; }
+  .fl-shelf { -webkit-mask-image: linear-gradient(90deg, #000 86%, transparent); mask-image: linear-gradient(90deg, #000 86%, transparent); }
+  .fl-map-nav { bottom: 8px; right: 8px; }
+}
+
+/* ---- round 3: the path plays in the card; the flask page's map quieter */
+.fl-ts { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; }
+.fl-ts .fl-mini { grid-column: 1 / -1; }
+.fl-more { align-self: flex-start; }
+.fl-chans { max-height: none; }
+.fl-map3d.backdrop { opacity: .3; }
+@media (hover: none) { .fl-mapzone .fl-zone-label { display: none; } }
+@media (max-width: 760px) { .fl-card.wide .fl-ts { grid-template-columns: 1fr; } .fl-card.wide .fl-more { grid-column: 1; } }
+@media (pointer: coarse) { .fl-card-foot .btn-icon { min-width: 44px; } }
+.fl-focus { position: absolute; width: 72px; height: 72px; margin: -36px 0 0 -36px; border: 2px solid #9fd0ff; border-radius: 50%; pointer-events: none; z-index: 2; }
+@media (max-width: 760px) { .fl-mapview:has(.fl-card) .fl-map-nav, .fl-mapview:has(.fl-mech) .fl-map-nav { bottom: auto; top: 64px; } }
+@media (max-width: 760px) { .fl-card.wide { grid-template-columns: 1fr; } .fl-card.wide .fl-mini { height: 130px; } }
+
+/* ---- round 4: a card's head and foot stay put; the flask page's map is a glimpse under the Map button */
+.fl-card { position: absolute; }
+.fl-card.wide { display: flex; flex-direction: column; overflow: hidden; }
+.fl-card-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; width: 100%; }
+.fl-card-foot { flex: none; gap: 8px; }
+.fl-card-foot .btn-icon { margin-left: auto; }
+.fl-ts { display: block; }
+.fl-x { position: absolute; top: 6px; right: 6px; }
+.fl-map3d.backdrop { opacity: .7; }
+.fl:has(.fl-ideas) .fl-map3d.backdrop { opacity: 0; }
+@media (max-width: 760px) {
+  .fl-map3d.backdrop { display: none; }
+  .fl-card.wide { display: flex; }
+  .fl-card-body { display: grid; grid-template-columns: 1fr 116px; gap: 6px 10px; align-items: start; }
+  .fl-card-body .fl-more { grid-column: 1; }
+  .fl-card-body .fl-ts { grid-column: 2; grid-row: 1 / span 2; }
+  .fl-card.wide .fl-mini { height: 104px; }
+}
+@media (pointer: coarse) { .fl .btn-icon { min-width: 44px; } }
+.fl-side { position: absolute; z-index: 3; left: 14px; bottom: 12px; }
+.fl-mapview:has(.fl-card) .fl-side, .fl-mapview:has(.fl-mech) .fl-side { display: none; }
+.fl-side[aria-pressed="true"] { background: #2b4a6b; border-color: #9fd0ff; }
+@media (max-height: 520px) { .fl-card .fl-disc { display: none; } .fl-card, .fl-card.wide { max-height: 40dvh; } }
+.fl-route { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 2px 0 6px; font-size: 13px; color: #c9d6e2; }
+.fl-route span { flex: 1 1 100%; font-weight: 600; color: #e6edf4; }
+.fl-route .btn.on { background: #2b4a6b; border-color: #9fd0ff; }
+@media (max-width: 760px) { .fl-mapview .fl-map3d:not(.backdrop) canvas { -webkit-mask-image: linear-gradient(to bottom, transparent 56px, #000 112px); mask-image: linear-gradient(to bottom, transparent 56px, #000 112px); } }
+/* a short, wide screen (a phone on its side): the card stands at the left, the reaction beside it */
+@media (max-width: 760px) and (max-height: 520px) and (min-width: 520px) {
+  .fl-mapview .fl-card, .fl-mapview .fl-card.wide { left: 8px; right: auto; top: 112px; bottom: 8px; width: min(48vw, 330px); max-height: none; overflow: auto; }
+  .fl-mapview:has(.fl-card) .fl-map-nav { top: auto; bottom: 12px; }
+  .fl-card-body { grid-template-columns: 1fr; }
+  .fl-card-body .fl-ts { display: none; }
+}
+@media (max-width: 360px) { .fl-mapview .fl-map3d:not(.backdrop) canvas { -webkit-mask-image: linear-gradient(to bottom, transparent 124px, #000 176px); mask-image: linear-gradient(to bottom, transparent 124px, #000 176px); } }
+
+/* the flask's glass: a Blender render on the flask's own box; the outline under it shows only when it is the target */
+.fl-glass-img { position: absolute; inset: 0; z-index: 2; width: 100%; height: 100%; pointer-events: none; user-select: none; }
+.fl-body { stroke: transparent; }
+.fl-glassware.hot .fl-body { stroke: transparent; }
+.fl-body:focus-visible { stroke: #fff; }
+.fl-open-label { z-index: 3; }
+.fl-flask.over .fl-body { stroke: #ffb347; }
+/* nothing behind the molecules but the glass: no disc inside the bulb */
+.fl-sphere { background: none; box-shadow: none; }
+.fl-flat-mol img { mix-blend-mode: screen; filter: invert(1) hue-rotate(180deg); }
+.fl-flat-mol b { color: #e6edf4; }
