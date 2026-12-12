@@ -130,6 +130,86 @@ def _partial_charges(symbols, coords_angstrom, charge: int):
                                      electronic_temperature=300.0, workdir=Path(tmp), executable=exe)
 
 
+# Small molecules a reaction commonly gives off or takes up: what an unbalanced pair is completed with.
+# [name, SMILES, atoms]; tried in this order, so water before hydrogen.
+BALANCERS = [
+    ("Water", "O", {"H": 2, "O": 1}), ("Hydrogen", "[H][H]", {"H": 2}), ("Hydrogen chloride", "Cl", {"H": 1, "Cl": 1}),
+    ("Hydrogen bromide", "Br", {"H": 1, "Br": 1}), ("Carbon dioxide", "O=C=O", {"C": 1, "O": 2}),
+    ("Ammonia", "N", {"N": 1, "H": 3}), ("Methanol", "CO", {"C": 1, "H": 4, "O": 1}), ("Nitrogen", "N#N", {"N": 2}),
+    ("Carbon monoxide", "[C-]#[O+]", {"C": 1, "O": 1}), ("Hydrogen fluoride", "F", {"H": 1, "F": 1}),
+    ("Oxygen", "O=O", {"O": 2}),
+]
+
+
+def balance_atoms(reactants: list[tuple], products: list[tuple], *, most: int = 4, limit: int = 20000) -> Optional[dict]:
+    """Balance a reaction. Each side is [(key, atoms: {element: n}, charge, at least)], one entry per molecule
+    kind. Returns {"reactants": {key: n}, "products": {key: n}, "add": [(side, balancer index, n)]}: the fewest
+    molecules with every count at least what was given and at most `most` more, completed with one of BALANCERS
+    on one side when the kinds given cannot balance alone; None when neither works."""
+    from itertools import product as every
+
+    kinds = [("R", *r) for r in reactants] + [("P", *p) for p in products]
+    if not reactants or not products:
+        return None
+    spans = [range(int(k[4]), int(k[4]) + most) for k in kinds]
+    size = 1
+    for sp in spans:
+        size *= len(sp)
+    if size > limit:      # many kinds: only the counts given, and a balancer
+        spans = [range(int(k[4]), int(k[4]) + 1) for k in kinds]
+    best = None
+    for counts in every(*spans):
+        d: Counter = Counter()
+        q = 0
+        for (side, _key, atoms, charge, _n), n in zip(kinds, counts):
+            sign = n if side == "R" else -n
+            for el, m in atoms.items():
+                d[el] += sign * m
+            q += sign * int(charge)
+        if q:
+            continue
+        d = {el: m for el, m in d.items() if m}
+        add = []
+        if d:
+            for bi, (_name, _smi, atoms) in enumerate(BALANCERS):
+                for n in range(1, most + 1):
+                    if d == {el: n * m for el, m in atoms.items()}:
+                        add = [("P", bi, n)]      # atoms left over on the reactants' side: given off
+                    elif d == {el: -n * m for el, m in atoms.items()}:
+                        add = [("R", bi, n)]
+                    if add:
+                        break
+                if add:
+                    break
+            if not add:
+                continue
+        cost = (len(add), sum(counts) + sum(n for _s, _b, n in add), add[0][1] if add else -1)      # the molecules given first: a balancer only when they cannot
+        if best is None or cost < best[0]:
+            best = (cost, counts, add)
+    if best is None:
+        return None
+    _cost, counts, add = best
+    out: dict = {"reactants": {}, "products": {}, "add": add}
+    for (side, key, *_rest), n in zip(kinds, counts):
+        out["reactants" if side == "R" else "products"][key] = n
+    return out
+
+
+def balance(ws: Workspace, reactants: list[str], products: list[str]) -> dict:
+    """What `reactants` -> `products` (structure ids, a molecule taken twice listed twice) needs to balance:
+    {"ok", "changed", "reactants": {id: n}, "products": {id: n}, "add": [{"side", "name", "smiles", "n"}]}."""
+    def side(ids):
+        n = Counter(ids)
+        return [(sid, dict(_elements([s])), int(s.charge), n[sid]) for sid, s in zip(n, species_structures(ws, list(n)))]
+
+    found = balance_atoms(side(reactants), side(products))
+    if found is None:
+        return {"ok": False, "changed": False, "reactants": dict(Counter(reactants)), "products": dict(Counter(products)), "add": []}
+    add = [{"side": s, "name": BALANCERS[b][0], "smiles": BALANCERS[b][1], "n": n} for s, b, n in found["add"]]
+    changed = bool(add) or found["reactants"] != dict(Counter(reactants)) or found["products"] != dict(Counter(products))
+    return {"ok": True, "changed": changed, "reactants": found["reactants"], "products": found["products"], "add": add}
+
+
 def compose(ws: Workspace, reactants: list[str], *, products: Optional[list[str]] = None,
             proposal: Optional[dict] = None, level: Optional[dict] = None) -> dict:
     """A new workspace reaction. Returns {"reaction", "optimize": structure

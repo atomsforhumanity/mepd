@@ -271,3 +271,8 @@
 .fl-sphere { background: none; box-shadow: none; }
 .fl-flat-mol img { mix-blend-mode: screen; filter: invert(1) hue-rotate(180deg); }
 .fl-flat-mol b { color: #e6edf4; }
+
+/* a molecule the page added to balance a reaction: there, but not the user's own */
+.fl-auto { opacity: .6; pointer-events: none; }
+.fl-auto .fl-disc { border-style: dashed; }
+.fl-mech-note { font: 500 12.5px/1.2 var(--font-ui); color: #ffb347; align-self: center; }

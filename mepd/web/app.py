@@ -2858,6 +2858,14 @@ def create_app(workspace_root: Path, *, max_concurrent: int = 2, auth_token: Opt
 
         return await run_in_threadpool(propose, W(), body.reactants, n_break=body.n_break, n_form=body.n_form)
 
+    @app.post("/api/reactions/balance")
+    async def reactions_balance(body: ComposeIn):
+        """What a reaction needs to balance: how many of each molecule, and the small molecule (water,
+        hydrogen, ...) that completes it when the ones given cannot. Changes nothing."""
+        from mepd.web.compose import balance
+
+        return await run_in_threadpool(balance, W(), body.reactants, body.products)
+
     @app.post("/api/reactions/compose")
     async def reactions_compose(body: ComposeIn):
         """A new reaction from species in the graph; its complexes (and new

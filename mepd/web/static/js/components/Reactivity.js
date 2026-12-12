@@ -834,6 +834,23 @@ function Mechanism({ mech, onClose }) {
   const [ideas, setIdeas] = useState(null);
   const rKey = [...mech.R].sort().join();
   useEffect(() => { setIdeas(null); if (mech.idea) put((s) => ({ mech: { ...s.mech, idea: null } })); }, [rKey]);
+  // What the two sides need to balance, worked out as they are filled: more of a molecule, or the small one given
+  // off or taken up (water, hydrogen, ...). Shown faint in its box; Find mechanism searches with it.
+  const [bal, setBal] = useState(null);
+  const pKey = [...mech.P].sort().join();
+  useEffect(() => {
+    setBal(null);
+    if (!mech.R.length || !mech.P.length || mech.idea) return undefined;
+    let live = true;
+    api.post('/api/reactions/balance', { reactants: mech.R, products: mech.P }).then((d) => { if (live) setBal(d); }).catch(() => {});
+    return () => { live = false; };
+  }, [rKey, pKey, !!mech.idea]);
+  const extra = (to) => {
+    if (!bal?.ok || !bal.changed) return [];
+    const given = counts(mech[to]), want = bal[to === 'R' ? 'reactants' : 'products'];
+    return [...Object.entries(want).flatMap(([id, n]) => Array(Math.max(0, n - (given[id] || 0))).fill({ smiles: structures[id]?.smiles, name: nameOf(structures[id] || {}) })),
+      ...bal.add.filter((a) => a.side === to).flatMap((a) => Array(a.n).fill({ smiles: a.smiles, name: a.name }))];
+  };
   const propose = async () => {
     setBusy(true);
     const d = await attempt(() => api.post('/api/reactions/propose', { reactants: mech.R }));
@@ -845,7 +862,17 @@ function Mechanism({ mech, onClose }) {
   };
   const find = async () => {
     setBusy(true);
-    const r = await attempt(() => api.post('/api/reactions/compose', mech.idea ? { reactants: mech.R, proposal: mech.idea } : { reactants: mech.R, products: mech.P }));
+    let R = mech.R, P = mech.P;
+    if (!mech.idea && bal?.ok && bal.changed) {      // balanced: the counts worked out, and the small molecule added
+      const all = (want) => Object.entries(want).flatMap(([id, n]) => Array(n).fill(id));
+      R = all(bal.reactants); P = all(bal.products);
+      for (const a of bal.add) {
+        const ids = await addText(a.smiles, a.name);
+        if (!ids.length) { setBusy(false); return; }
+        (a.side === 'R' ? R : P).push(...Array(a.n).fill(ids[0]));
+      }
+    }
+    const r = await attempt(() => api.post('/api/reactions/compose', mech.idea ? { reactants: mech.R, proposal: mech.idea } : { reactants: R, products: P }));
     const made = r && await search(r.edge, r.label);
     setBusy(false);
     if (made) put({ mech: null });
@@ -855,11 +882,13 @@ function Mechanism({ mech, onClose }) {
     <button class="fl-zone-h" aria-pressed=${side === to} onClick=${() => setSide(to)}>${label}</button>
     <div class="fl-zone-mols">${mech[to].map((id, i) => html`<${Glass} key=${`${id}${i}`} small=${true} smiles=${structures[id]?.smiles} name=${nameOf(structures[id] || {})}
       title="Take out" onPick=${() => put((s) => ({ mech: { ...s.mech, [to]: s.mech[to].filter((_, k) => k !== i) } }))} />`)}
-      ${to === 'P' && mech.idea && html`<${Glass} small=${true} smiles=${mech.idea.smiles} name="proposed" title="Take out" onPick=${() => put((s) => ({ mech: { ...s.mech, idea: null } }))} />`}</div></div>`;
+      ${to === 'P' && mech.idea && html`<${Glass} small=${true} smiles=${mech.idea.smiles} name="proposed" title="Take out" onPick=${() => put((s) => ({ mech: { ...s.mech, idea: null } }))} />`}
+      ${extra(to).map((x, i) => html`<span key=${`auto${i}`} class="fl-auto" title="Added to balance the atoms"><${Glass} small=${true} smiles=${x.smiles} name=${x.name} onPick=${() => {}} /></span>`)}</div></div>`;
   return html`<div class="fl-mech" role="group" aria-label="Find a mechanism">
     <div class="fl-mech-row">${zone('R', 'Reactants')}<span class="fl-arrow" aria-hidden="true">→</span>${zone('P', 'Products')}
       <button class="btn key" disabled=${busy || !mech.R.length} onClick=${propose} title="What the reactants could become: up to two bonds broken and two formed">Propose</button>
-      <button class="btn primary key" disabled=${busy || !mech.R.length || !(mech.P.length || mech.idea)} onClick=${find}>${busy ? 'Starting…' : 'Find mechanism'}</button>
+      <button class="btn primary key" disabled=${busy || !mech.R.length || !(mech.P.length || mech.idea) || (bal && !bal.ok)} onClick=${find}>${busy ? 'Starting…' : 'Find mechanism'}</button>
+      ${bal && !bal.ok && html`<span class="fl-mech-note" role="status">Atoms do not balance</span>`}
       <button class="btn-icon" aria-label="Close" title="Close" onClick=${onClose}>×</button></div>
     ${ideas && ideas.length > 0 && html`<div class="fl-tray ideas" aria-label="Proposed products">
       ${ideas.map((x) => html`<${Glass} key=${x.smiles} small=${true} smiles=${x.smiles} name=${`−${x.broken.length} +${x.formed.length}`}
