@@ -196,7 +196,6 @@
 .fl-map3d.backdrop { opacity: .42; }
 .fl-body { fill: #0c1c2c; }
 .fl-glassware.hot .fl-body, .fl-body:focus-visible { fill: #12283c; }
-@media (hover: none) { .fl-mapzone { pointer-events: none; } }      /* no stray tap opens the map: the Map button does */
 @media (pointer: coarse) {
   .fl .btn, .fl-dim button, .fl .btn-icon { min-height: 44px; }
   .fl-dim button { min-width: 48px; }
