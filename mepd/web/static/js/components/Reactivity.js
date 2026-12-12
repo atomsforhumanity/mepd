@@ -490,8 +490,10 @@ function MapStage({ data, picked, sel, chan = 0, focus = null, onFocusItem, onPi
     const t = 170, b = el.clientHeight - 120, dx = x < 70 ? 70 - x : x > el.clientWidth - 70 ? el.clientWidth - 70 - x : 0, dy = y < t ? t - y : y > b ? b - y : 0;
     if (dx || dy) { touched.current = true; shift(dx, dy); words(); v.render(); again(); }
   }, [focus]);
-  const zoom = (f) => { touched.current = true; viewer.current?.zoom(f); words(); viewer.current?.render(); again(); };
   const settle = useRef(0);
+  // the words are laid out again once the map rests: doing it at every step of a gesture is what made it stutter
+  const rest = () => { clearTimeout(settle.current); settle.current = setTimeout(() => { words(); viewer.current?.render(); again(); }, 140); };
+  const zoom = (f) => { touched.current = true; viewer.current?.zoom(f); viewer.current?.render(); again(); rest(); };
   const pan = (dx, dy) => { touched.current = true; if (viewer.current) { shift(dx, dy); const v = viewer.current, el = host.current, box = el.getBoundingClientRect(), q = where.current.map((w) => v.modelToScreen({ x: w.x, y: w.y, z: w.z })); if (q.length) { const xs = q.map((p) => p.x - window.scrollX - box.left), ys = q.map((p) => p.y - window.scrollY - box.top), W = el.clientWidth, H = el.clientHeight, m = 140; const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys), bar = document.querySelector('.fl-map-top')?.getBoundingClientRect(), top = Math.max(150, bar ? bar.bottom - box.top + 60 : 0), bot = H - 110;      // below the top bar, also when it wraps
       // what fits is held in place; what does not stops at its first and last edge
       const bx = x1 - x0 <= W - 60 ? (W - x0 - x1) / 2 : x0 > 40 ? 40 - x0 : x1 < W - 40 ? W - 40 - x1 : 0;
@@ -718,17 +720,45 @@ function MapStage({ data, picked, sel, chan = 0, focus = null, onFocusItem, onPi
   }, [data, picked.join(), sel, chan, focus, flat2, live, pending, narrow, came]);
   // the pad over the picture: every gesture is the map's own
   const drag = useRef(null), fingers = useRef(new Map());
-  const down = (e) => { e.currentTarget.setPointerCapture(e.pointerId); fingers.current.set(e.pointerId, [e.clientX, e.clientY]); if (fingers.current.size === 1) drag.current = { far: 0 }; };
+  // A gesture's steps are gathered and applied once a frame; a swipe let go of glides on and slows down.
+  const todo = useRef({ dx: 0, dy: 0, f: 1, at: null, raf: 0 }), glide = useRef(0);
+  const flush = () => {
+    const q = todo.current, { dx, dy, f, at } = q;
+    q.dx = 0; q.dy = 0; q.f = 1; q.at = null; q.raf = 0;
+    if (!viewer.current) return;
+    let ex = 0, ey = 0;
+    if (f !== 1) {      // a pinch grows the map about the fingers, not about the middle of the screen
+      viewer.current.zoom(f);
+      const b = host.current.getBoundingClientRect();
+      if (at) { ex = (at[0] - b.left - b.width / 2) * (1 - f); ey = (at[1] - b.top - b.height / 2) * (1 - f); }
+    }
+    pan(dx + ex, dy + ey);
+  };
+  const nudge = (dx, dy, f = 1, at = null) => { const q = todo.current; q.dx += dx; q.dy += dy; q.f *= f; if (at) q.at = at; if (!q.raf) q.raf = requestAnimationFrame(flush); };
+  const down = (e) => {
+    cancelAnimationFrame(glide.current);
+    e.currentTarget.setPointerCapture(e.pointerId); fingers.current.set(e.pointerId, [e.clientX, e.clientY]);
+    if (fingers.current.size === 1) drag.current = { x: e.clientX, y: e.clientY, far: 0, vx: 0, vy: 0, t: e.timeStamp };
+    else if (drag.current) drag.current.far = 99;      // a second finger: no tap
+  };
   const move = (e) => {
     if (!fingers.current.has(e.pointerId) || !drag.current) return;
-    const was = fingers.current.get(e.pointerId), dx = e.clientX - was[0], dy = e.clientY - was[1];
+    const d = drag.current, was = fingers.current.get(e.pointerId), dx = e.clientX - was[0], dy = e.clientY - was[1];
     if (fingers.current.size === 2) {
       const other = [...fingers.current.entries()].find(([id]) => id !== e.pointerId)[1];
       const d0 = Math.hypot(was[0] - other[0], was[1] - other[1]), d1 = Math.hypot(e.clientX - other[0], e.clientY - other[1]);
-      if (d0 > 0) zoom(d1 / d0);
-    } else pan(dx, dy);
-    drag.current.far += Math.abs(dx) + Math.abs(dy);
-    fingers.current.set(e.pointerId, [e.clientX, e.clientY]);
+      nudge(dx / 2, dy / 2, d0 > 20 && d1 > 20 ? d1 / d0 : 1, [(e.clientX + other[0]) / 2, (e.clientY + other[1]) / 2]);      // the point between the fingers stays under them
+      d.vx = 0; d.vy = 0;
+    } else if (fingers.current.size === 1) {
+      d.far = Math.max(d.far, Math.hypot(e.clientX - d.x, e.clientY - d.y));      // how far from where it was put down: a finger that only trembles is a tap
+      if (d.far > 8) {
+        nudge(dx, dy);
+        const dt = Math.max(1, e.timeStamp - d.t);
+        d.vx = 0.7 * d.vx + 0.3 * (dx / dt); d.vy = 0.7 * d.vy + 0.3 * (dy / dt);
+      }
+      d.t = e.timeStamp;
+    }
+    if (d.far > 8 || fingers.current.size === 2) fingers.current.set(e.pointerId, [e.clientX, e.clientY]);
   };
   const screen = (w) => { const q = viewer.current.modelToScreen({ x: w.x, y: w.y, z: w.z }); return { x: q.x - window.scrollX, y: q.y - window.scrollY }; };      // page -> window
   const up = (e) => {
@@ -736,7 +766,17 @@ function MapStage({ data, picked, sel, chan = 0, focus = null, onFocusItem, onPi
     const d = drag.current, v = viewer.current;
     if (!d || fingers.current.size) return;
     drag.current = null;
-    if (d.far > 10 || !v) return;
+    if (d.far > 8 && e.type !== 'pointercancel' && e.timeStamp - d.t < 80 && Math.hypot(d.vx, d.vy) > 0.25 && !still()) {      // let go while moving: it glides on
+      let vx = d.vx, vy = d.vy, then = performance.now();
+      const step = (now) => {
+        const dt = Math.min(40, now - then); then = now;
+        pan(vx * dt, vy * dt);
+        const k = 0.994 ** dt; vx *= k; vy *= k;
+        if (Math.hypot(vx, vy) > 0.03) glide.current = requestAnimationFrame(step);
+      };
+      glide.current = requestAnimationFrame(step);
+    }
+    if (d.far > 8 || !v || e.type === 'pointercancel') return;
     const word = handles.current.find((k) => e.pageX >= k.x - 4 && e.pageX <= k.x + k.w + 4 && e.pageY >= k.y - 6 && e.pageY <= k.y + k.h + 6);
     if (word) { onPick(word.pick); return; }
     let best = null;
