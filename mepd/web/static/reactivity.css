@@ -92,7 +92,7 @@
 .fl-tray { max-height: 150px; overflow-y: auto; padding-top: 2px; }
 
 @media (prefers-reduced-motion: no-preference) {
-  .fl-shelf, .fl-glassware, .fl-zone-label,   .fl-dot { animation: rv-pulse 1.4s var(--ease) infinite; }
+  .fl-dot { animation: rv-pulse 1.4s var(--ease) infinite; }
 }
 @keyframes rv-pulse { 50% { opacity: .35; } }
 @media (max-width: 760px) {
