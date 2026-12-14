@@ -567,7 +567,7 @@ def channels(
         end_structure = _load_structure_from_smiles_or_xyz(end, charge, multiplicity)
     start_node = StructureNode(structure=start_structure)
     end_node = StructureNode(structure=end_structure)
-    identity = _reaction_identity(start, end, reaction, start_structure)
+    identity = _reaction_identity(start, end, reaction, start_structure, options, args["inputs"])
     output = Path(args["output"]) if explicit_output else _default_output(start, end, reaction, identity)
     _claim_output(output, identity)
 
@@ -645,16 +645,39 @@ def _input_identity(text: str) -> dict:
     return {"smiles": Chem.MolToSmiles(mol) if mol is not None else text}
 
 
-def _reaction_identity(start, end, reaction, start_structure) -> dict:
+# Settings that decide the conformer pools and their numbering. A rerun into a folder finds its finished
+# pairs by their pair_i_j names, so a run with other values here would attach them to other pairs.
+# (--keep-conformers has its own check; how many pairs are searched is free to change between runs.)
+POOL_SETTINGS = ("method", "backend", "crest_method", "crest_ewin", "crest_nci", "complex_energy_tol",
+                 "n_conformers", "n_embed", "rdkit_torsion_prefs", "rdkit_ewin", "pair_from", "rmsd_cutoff",
+                 "random_seed", "minimize_ends", "atom_mapping", "conformer_changes")
+
+
+def _reaction_identity(start, end, reaction, start_structure, options=None, inputs=None) -> dict:
+    import hashlib
+
     a, b = _reaction_sides(start, end, reaction)
+    settings = {k: getattr(options, k) for k in POOL_SETTINGS if options is not None and hasattr(options, k)}
+    for side in ("start_pool", "end_pool"):
+        fp = getattr(options, side, None) if options is not None else None
+        if isinstance(fp, (str, Path)) and Path(fp).is_file():
+            settings[side] = hashlib.sha256(Path(fp).read_bytes()).hexdigest()
+    if inputs is not None and Path(inputs).is_file():
+        settings["profile"] = hashlib.sha256(Path(inputs).read_bytes()).hexdigest()
     return {"start": _input_identity(a), "end": _input_identity(b),
             "charge": int(start_structure.charge), "multiplicity": int(start_structure.multiplicity),
-            "given": {"start": a, "end": b}}
+            "settings": settings, "given": {"start": a, "end": b}}
 
 
 def _same_reaction(a: dict, b: dict) -> bool:
     keys = ("start", "end", "charge", "multiplicity")
     return all(a.get(k) == b.get(k) for k in keys)
+
+
+def _same_run(a: dict, b: dict) -> bool:
+    """The same reaction with the same pool settings (a folder from before settings were recorded has none:
+    taken as the same)."""
+    return _same_reaction(a, b) and ("settings" not in a or a.get("settings") == b.get("settings"))
 
 
 def _side_name(text: str) -> str:
@@ -692,7 +715,7 @@ def _default_output(start, end, reaction, identity: dict) -> Path:
         if not folder.exists() or not any(folder.iterdir()):
             return folder
         held = _read_identity(folder)
-        if held is not None and _same_reaction(held, identity):
+        if held is not None and _same_run(held, identity):
             return folder
     raise InputsError(f"No free output folder named {base}_<n>; give one with --output.")
 
@@ -707,6 +730,13 @@ def _claim_output(output: Path, identity: dict) -> None:
             f"{output} holds the results of {g.get('start', '?')} → {g.get('end', '?')} (reaction.json); "
             f"this run is {identity['given']['start']} → {identity['given']['end']}. "
             "Use another --output, or delete that folder.")
+    if held is not None and not _same_run(held, identity):
+        old, new = held.get("settings") or {}, identity.get("settings") or {}
+        diff = ", ".join(f"{k} {old.get(k)!r} → {new.get(k)!r}" for k in sorted(set(old) | set(new))
+                         if old.get(k) != new.get(k))
+        raise InputsError(
+            f"{output} holds a run of this reaction with other conformer settings ({diff}); its pair folders "
+            "would be read as this run's pairs. Use another --output, or delete that folder.")
     output.mkdir(parents=True, exist_ok=True)
     if held is None:
         (output / "reaction.json").write_text(json.dumps(identity, indent=2) + "\n")
@@ -748,7 +778,7 @@ def _run_with_view(start_node, end_node, run_inputs, options, output: Path, gues
         with view:
             _echo_run_inputs_summary(run_inputs)       # into mepd.log
             try:
-                early = run_channels(start_node, end_node, run_inputs, options, output,
+                run_channels(start_node, end_node, run_inputs, options, output,
                                      endpoints_are_guesses=guesses)
             except ChannelSearchError as exc:
                 error = str(exc)
@@ -758,6 +788,7 @@ def _run_with_view(start_node, end_node, run_inputs, options, output: Path, gues
                 traceback.print_exc()
                 error = f"failed: {type(exc).__name__}: {exc}"
             result = None
+            early = options.pools_only or options.conformers_only    # stopped before any path search
             if error is None and not early:
                 try:
                     result = mepd.read_channels(output)

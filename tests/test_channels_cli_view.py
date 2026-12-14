@@ -53,6 +53,25 @@ def test_default_folder_is_named_after_the_reaction_and_holds_one_reaction(tmp_p
         _claim_output(out, other)
 
 
+def test_other_conformer_settings_get_their_own_folder(tmp_path, monkeypatch):
+    """Rerun with another --n-conformers: the pools are numbered differently, so the earlier folder's
+    pair_i_j folders would be read as other pairs. A new default folder; an explicit one is refused."""
+    from mepd.channel_search import ChannelsOptions
+
+    monkeypatch.chdir(tmp_path)
+    a = _reaction_identity("C=CCOC=C", "O=CCCC=C", None, _S(), ChannelsOptions(n_conformers=3))
+    b = _reaction_identity("C=CCOC=C", "O=CCCC=C", None, _S(), ChannelsOptions())
+    more = _reaction_identity("C=CCOC=C", "O=CCCC=C", None, _S(), ChannelsOptions(n_conformers=3,
+                                                                                   pairs_per_mechanism=10))
+    out = _default_output("C=CCOC=C", "O=CCCC=C", None, a)
+    _claim_output(out, a)
+    (out / "stats.json").write_text("{}")
+    assert _default_output("C=CCOC=C", "O=CCCC=C", None, more) == out      # more pairs: same pools, same folder
+    assert _default_output("C=CCOC=C", "O=CCCC=C", None, b) == Path("C5H8O_to_C5H8O_2")
+    with pytest.raises(InputsError, match="other conformer settings .*n_conformers 3 → "):
+        _claim_output(out, b)
+
+
 def test_an_xyz_end_is_its_own_structure(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     a, b = tmp_path / "reactant.xyz", tmp_path / "reactant_b.xyz"

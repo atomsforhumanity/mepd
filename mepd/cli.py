@@ -101,9 +101,13 @@ class _MepdApp(typer.Typer):
 
         started, code = _dt.datetime.now(_dt.timezone.utc), 1
         set_orbitals = _keep_orbitals(kwargs.get("args") or (args[0] if args else sys.argv[1:]))
+        import os
+
         import mepd.cli_channels
 
-        mepd.cli_channels.COMMAND_LINE = True     # `mepd channels` shows its stage view
+        # `mepd channels` shows its stage view, except under mepd web: its jobs read the full stream from
+        # stdout (warnings among it) and set $MEPD_DRIVE_PROGRESS_LOG.
+        mepd.cli_channels.COMMAND_LINE = not os.environ.get("MEPD_DRIVE_PROGRESS_LOG")
         try:
             result = super().__call__(*args, **kwargs)
             code = 0
