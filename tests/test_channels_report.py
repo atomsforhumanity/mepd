@@ -49,10 +49,11 @@ def test_report_has_every_section(run, capsys):
     assert not list(run.glob(".report-*"))                     # no temporary file left behind
     assert said[0] == "reading the channel search" and said[-1].startswith("report written")
     page = fp.read_text()
-    for anchor in ("reaction", "conformers", "channels", "detail", "files"):
+    for anchor in ("reaction", "conformers", "pairs", "channels", "detail", "files"):
         assert f'<section id="{anchor}">' in page
     assert "could not be built" not in page
-    assert "Level of theory: <b>g-xTB</b>" in page
+    assert "<b>g-xTB</b>" in page
+    assert page.index('id="conformers"') < page.index('id="pairs"') < page.index('id="channels"')
     assert page.count('class="viewer"') == 3                  # conformers + one per channel
     assert "$3Dmol" in page and "<script src" not in page and "<link" not in page   # opens with no network
     # Both channels break the C3-O4 bond, whichever way their IRC was written.
@@ -91,8 +92,8 @@ def test_arrows_2d_and_3d_agree(run):
 def test_zero_channels(run):
     shutil.rmtree(run / "channels")
     page = channels_report.write_report(run).read_text()
-    assert "The search found no channel" in page
-    assert "No channel has an IRC to show." in page
+    assert "No channel found" in page
+    assert "No channel has an IRC." in page
     assert '<section id="conformers">' in page and "could not be built" not in page
 
 
@@ -100,8 +101,8 @@ def test_missing_pieces_say_so(run):
     (run / "stats.json").unlink()
     (run / "channels" / "channel_0" / "irc.energies").unlink()
     page = channels_report.write_report(run).read_text()
-    assert "search statistics (stats.json) are missing" in page
-    assert "This IRC has no energies." in page
+    assert "Not available" not in page and "could not be built" not in page
+    assert "No IRC energies." in page
 
 
 def test_unreadable_irc_is_reported_not_raised(run):
@@ -109,7 +110,7 @@ def test_unreadable_irc_is_reported_not_raised(run):
     text = fp.read_text()
     fp.write_text(text[: len(text) // 2 + 7])                 # cut mid-frame
     page = channels_report.write_report(run).read_text()
-    assert "its files could not be read" in page
+    assert "unreadable (" in page
     assert 'id="direct-2-1"' in page                          # the other channel is still drawn in full
 
 
@@ -134,7 +135,7 @@ def test_multistep_route_listed(run):
     lines = (route / "step_0" / "members.txt").read_text()
     (route / "step_0" / "members.txt").write_text("connects: C=CCOC=C <-> C=CCCC=O\n" + lines)
     page = channels_report.write_report(run).read_text()
-    assert "Route 1" in page and "via" in page and "1 step<" in page
+    assert "Route 1" in page and "1 step<" in page
     assert 'id="multistep-1-1"' in page
 
 
@@ -143,3 +144,40 @@ def test_not_a_channels_folder(tmp_path):
         channels_report.write_report(tmp_path)
     with pytest.raises(channels_report.ChannelsReportError):
         channels_report.write_report(tmp_path / "missing")
+
+
+def test_pairs_figure_data(run):
+    """Every searched pair (pair_mechanisms.json) is a dot of its mechanism, best first, colored by the channel
+    its search reached (members.txt); mechanisms are named with atom numbers from 1."""
+    page = channels_report.write_report(run).read_text()
+    section = page.split('<section id="pairs">', 1)[1].split("</section>", 1)[0]
+    assert "<b>6</b> of 238 conformer pairs searched: the best 3 per mechanism by" in section
+    rows = json.loads((run / "pair_mechanisms.json").read_text())
+    dots = re.findall(r'<circle class="pair-dot"[^>]*><title>(pair_\d+_\d+): ([0-9.]+) → ([^<]+)</title>', section)
+    assert sorted(d[0] for d in dots) == sorted(r["pair"] for r in rows)
+    members = {m.split("_leaf")[0].removeprefix("ts_") for m in (run / "channels" / "channel_1" / "members.txt")
+               .read_text().split()}
+    assert all(route == "Channel 2" for pair, _, route in dots if pair in members - {
+        m.split("_leaf")[0].removeprefix("ts_") for m in (run / "channels" / "channel_0" / "members.txt").read_text().split()})
+    assert "break C3–O4 · form C1–C6" in section and "break C3–O4 · form C3–C6" in section
+    # within each mechanism the dots run best (lowest score) first
+    data = channels_report._pairs_data(rows, [], {"start": None}, 0, lambda r: None)
+    for g in data["groups"]:
+        scores = [d["score"] for d in g["dots"]]
+        assert scores == sorted(scores)
+
+
+@pytest.mark.skipif(not _have_axtb(), reason="axtb (in-process g-xTB) is not installed")
+def test_orbital_cubes_for_every_arrow(run):
+    import base64
+
+    page = channels_report.write_report(run).read_text()
+    for step in _data(page)["steps"]:
+        surf = step["surf"]
+        assert surf and len(surf["cubes"]) == len(step["arrows"]) > 0
+        assert step["ts_pos"] in surf["pos"] and 0 in surf["pos"] and len(step["xyz"]) - 1 in surf["pos"]
+        for cubes in surf["cubes"]:
+            assert len(cubes) == len(surf["pos"]) == len(surf["grid"])
+            for c, g in zip(cubes, surf["grid"]):
+                assert len(base64.b64decode(c["q"])) == g[4] * g[5] * g[6]
+                assert c["iso"] > 0 and c["s"] > 0

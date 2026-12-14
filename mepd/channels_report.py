@@ -50,6 +50,12 @@ MAX_DETAIL = 8              # channels (and multistep steps) drawn in full: 3D v
 MAX_ARROWS = 6              # arrows drawn per channel, as mepd web draws at most six
 MAX_CONFORMERS_3D = 60      # conformers per end carried into the 3D viewer
 WORKERS = 4                 # frames whose bond orbitals are built at once
+SURFACE_POINTS = 28 ** 3    # grid points per orbital surface (coarser than mepd web's LIVE_POINTS: many are stored)
+SURFACE_MARGIN_BOHR = 4.0   # grid beyond the outermost atoms
+SURFACE_FRAMES = 21         # frames per channel with orbital surfaces (ends and TS always among them)
+SURFACE_MIN_FRAMES = 7
+SURFACE_BUDGET = 6_000_000  # bytes of surface data per report (base64); fewer frames per channel past it
+DENSITY_PCT = 85            # a surface encloses this share of the orbital's density (mepd web's default)
 
 _e = html.escape
 
@@ -414,7 +420,48 @@ def _orbital_paths(output: Path, step: _Step, charge: int, multiplicity: int, me
                        == _orbital_label(o["end"], o["spin"], step.symbols)})
     return {"picked": picked, "arrows": arrows, "n_active": len(F["active"]), "n_orbitals": len(F["orbitals"]),
             "failed": [picked[i] for i, b in enumerate(built) if b is None],
-            "kept": sources.count("kept"), "single_points": sources.count("single point")}
+            "kept": sources.count("kept"), "single_points": sources.count("single point"),
+            "_built": built, "_F": F}
+
+
+def _surfaces(step: _Step, orb: dict, count: int) -> dict:
+    """The arrows' orbitals as grids for isosurfaces, at `count` of the followed frames (spread along the
+    path; both ends and the TS kept): per frame its grid (bohr: origin, spacing, points per axis), per arrow
+    and frame its values as int8 (base64) with their scale, the sign that keeps its phase along the path
+    (as followed), and the |psi| enclosing DENSITY_PCT % of its density (as mepd web draws it)."""
+    import base64
+
+    from mepd import orbitals as om
+    from mepd.orbital_path import pick_frames
+
+    built, F = orb.pop("_built"), orb.pop("_F")
+    picked = orb["picked"]
+    ts_pos = picked.index(step.ts_index) if step.ts_index in picked else None
+    positions = [p for p in pick_frames([step.frames[i] for i in picked], count, ts_pos) if built[p] is not None]
+    grids, cubes = [], [[] for _ in orb["arrows"]]
+    for p in positions:
+        B = built[p]
+        xyz = np.array([q for _, q in B.mol["atoms"]], dtype=float)
+        origin, h, n = om.grid_for(xyz, margin=SURFACE_MARGIN_BOHR, max_points=SURFACE_POINTS)
+        axes = [origin[i] + h * np.arange(n[i]) for i in range(3)]
+        pts = np.stack(np.meshgrid(*axes, indexing="ij"), axis=-1).reshape(-1, 3)
+        coefs, signs = [], []
+        for a in orb["arrows"]:
+            o = F["orbitals"][a["id"]]
+            j = o["local"][p]
+            coefs.append(B.C[j] if j is not None else np.zeros(B.C.shape[1]))
+            signs.append(o["sign"][p] or 1)
+        vals = om.evaluate(B.mol, coefs, pts, om.D_NORM[B.method], om.NORMALIZED_PRIMS[B.method])
+        grids.append([round(float(x), 5) for x in origin] + [round(float(h), 6)] + [int(x) for x in n])
+        for k, (v, sg) in enumerate(zip(vals, signs)):
+            v = np.asarray(v, dtype=np.float64) * sg
+            top = float(np.abs(v).max()) or 1.0
+            q = np.clip(np.round(v / top * 127), -127, 127).astype(np.int8)
+            d = np.sort(v ** 2)[::-1]
+            c = np.cumsum(d)
+            iso = float(np.sqrt(d[min(int(np.searchsorted(c, DENSITY_PCT / 100 * c[-1])), len(d) - 1)]))
+            cubes[k].append({"q": base64.b64encode(q.tobytes()).decode(), "s": top / 127, "iso": round(iso, 5)})
+    return {"pos": positions, "grid": grids, "cubes": cubes}
 
 
 # ------------------------------------------------------------------ 2D curly arrows
@@ -749,6 +796,18 @@ button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .missing{color:var(--muted);font-style:italic}dl.files dt{font-family:ui-monospace,Menlo,monospace;font-size:.82rem;margin-top:6px}
 dl.files dd{margin:0 0 0 18px;font-size:.85rem;color:var(--muted)}footer{margin-top:28px;font-size:.75rem;color:var(--muted)}
 .term{font-weight:600}
+.tip{border-bottom:1px dotted var(--muted);cursor:help}.q{display:inline-block;width:15px;height:15px;line-height:15px;
+  text-align:center;border-radius:50%;background:var(--chip);color:var(--muted);font-size:.7rem;cursor:help;margin-left:4px}
+.lead{margin:4px 0 6px}h3 .sub{font-weight:400;color:var(--muted);font-size:.8rem;margin-left:6px}
+.keys{display:flex;flex-wrap:wrap;gap:4px 14px;font-size:.8rem;color:var(--muted);margin-top:4px}
+.keys svg{display:inline;width:12px;height:12px;vertical-align:-1px}table.small{font-size:.8rem;margin-bottom:6px}table.small td,table.small th{padding:3px 6px}
+.legend button.pick{border:1px solid transparent;background:none;padding:1px 6px;text-align:left;font-size:.85rem}
+.legend button.pick.on{border-color:var(--line);background:var(--chip);color:var(--ink)}
+.bar label{font-size:.8rem;color:var(--muted);white-space:nowrap}
+ul.files{list-style:none;padding:0;margin:0;columns:2;column-gap:24px;font-size:.82rem;color:var(--muted)}
+ul.files li{margin:2px 0;break-inside:avoid}ul.files code{color:var(--ink)}
+@media (max-width:700px){ul.files{columns:1}}
+details.method{margin-top:22px;font-size:.85rem;color:var(--muted)}details.method summary{cursor:pointer}
 @media print{body{background:#fff}main{max-width:none;padding:0}.bar,.noprint{display:none!important}
   .card,section.ch{break-inside:avoid}.viewer{height:260px}.viewer:empty{display:none}h2{break-after:avoid}}
 """
@@ -796,21 +855,47 @@ if (have3d && cv && C) lazily(cv, () => {
   new ResizeObserver(() => { v.resize(); v.render(); }).observe(cv);
   show(true);
 });
-// Channels: the IRC frame by frame, the arrows (paths of the changing orbitals' centres) over it.
+// Channels: the IRC frame by frame; the arrows (paths of the changing orbitals' centers) and the chosen
+// orbital's lobes (blue +, red -) over it. The lobes come from the nearest frame with a stored grid.
+function cubeText(g, c){
+  const [ox, oy, oz, h, nx, ny, nz] = g, b = atob(c.q), out = [];
+  out.push('mepd', 'bond orbital', `1 ${ox} ${oy} ${oz}`, `${nx} ${h} 0 0`, `${ny} 0 ${h} 0`, `${nz} 0 0 ${h}`, `1 0 ${ox} ${oy} ${oz}`);
+  let row = [];
+  for (let i = 0; i < b.length; i += 1) {
+    row.push(((b.charCodeAt(i) << 24 >> 24) * c.s).toPrecision(3));
+    if (row.length === 6 || (i + 1) % nz === 0) { out.push(row.join(' ')); row = []; }
+  }
+  return out.join('\n') + '\n';
+}
 for (const S of D.steps) {
   const el = document.getElementById(S.uid + '-viewer');
   if (!have3d || !el) continue;
   lazily(el, () => {
     const v = $3Dmol.createViewer(el, {backgroundAlpha:0});
     const slider = document.getElementById(S.uid + '-slider'), label = document.getElementById(S.uid + '-label');
-    const play = document.getElementById(S.uid + '-play'), arrowsBox = document.getElementById(S.uid + '-arrows');
+    const play = document.getElementById(S.uid + '-play');
+    const arrowsBox = document.getElementById(S.uid + '-arrows'), orbBox = document.getElementById(S.uid + '-orbitals');
     const marks = ['emark', 'mmark'].map((m) => document.getElementById(S.uid + '-' + m)).filter(Boolean);
-    let k = S.ts_pos, timer = null, shapes = [];
+    const picks = [...document.querySelectorAll(`.pick[data-uid="${S.uid}"]`)];
+    const texts = new Map();
+    let k = S.ts_pos, sel = 0, timer = null, shapes = [], lobes = [];
     slider.max = S.xyz.length - 1;
+    function surfaces(){
+      lobes.forEach((s) => { try { v.removeShape(s); } catch (e) {} }); lobes = [];
+      const F = S.surf;
+      if (!F || !F.pos.length || !orbBox || !orbBox.checked || !F.cubes[sel]) return;
+      let best = 0;
+      F.pos.forEach((p, i) => { if (Math.abs(S.frame[p] - S.frame[k]) < Math.abs(S.frame[F.pos[best]] - S.frame[k])) best = i; });
+      const key = `${sel}|${best}`, c = F.cubes[sel][best];
+      if (!texts.has(key)) texts.set(key, cubeText(F.grid[best], c));
+      const look = {wireframe:true, linewidth:1, opacity:0.9, smoothness:1};
+      lobes.push(v.addVolumetricData(texts.get(key), 'cube', {...look, isoval:c.iso, color:'#1f4fd1'}));
+      lobes.push(v.addVolumetricData(texts.get(key), 'cube', {...look, isoval:-c.iso, color:'#d42a2a'}));
+    }
     function arrows(){
       shapes.forEach((s) => { try { v.removeShape(s); } catch (e) {} }); shapes = [];
       if (!arrowsBox || !arrowsBox.checked) return;
-      for (const a of S.arrows) {
+      S.arrows.forEach((a, i) => {
         const pts = [];
         for (const c of a.centre) { if (!c) continue; const p = {x:c[0], y:c[1], z:c[2]}, q = pts[pts.length - 1];
           if (!q || Math.hypot(p.x - q.x, p.y - q.y, p.z - q.z) >= 0.08) pts.push(p); }
@@ -818,31 +903,35 @@ for (const S of D.steps) {
         if (end && last && (end[0] !== last.x || end[1] !== last.y || end[2] !== last.z)) {
           if (pts.length > 1 && Math.hypot(end[0] - last.x, end[1] - last.y, end[2] - last.z) < 0.04) pts.pop();
           pts.push({x:end[0], y:end[1], z:end[2]}); }
-        if (pts.length < 2) continue;
+        if (pts.length < 2) return;
         if (pts.length === 2) pts.splice(1, 0, {x:(pts[0].x + pts[1].x) / 2, y:(pts[0].y + pts[1].y) / 2, z:(pts[0].z + pts[1].z) / 2});
         try {
-          shapes.push(v.addCurve({points:pts, radius:0.05, color:a.color, toArrow:true, smooth:4}));
+          shapes.push(v.addCurve({points:pts, radius:i === sel ? 0.07 : 0.045, color:a.color, toArrow:true, smooth:4}));
           const at = a.centre[k];
-          if (at) shapes.push(v.addSphere({center:{x:at[0], y:at[1], z:at[2]}, radius:0.11, color:a.color}));
+          if (at) shapes.push(v.addSphere({center:{x:at[0], y:at[1], z:at[2]}, radius:i === sel ? 0.15 : 0.1, color:a.color}));
         } catch (e) { /* a degenerate curve */ }
-      }
+      });
     }
     function draw(refit){
-      v.removeAllModels(); v.addModel(S.xyz[k], 'xyz'); v.setStyle({}, style); arrows();
+      v.removeAllModels(); v.addModel(S.xyz[k], 'xyz'); v.setStyle({}, style); surfaces(); arrows();
       if (refit) { v.zoomTo(); v.zoom(1.35); } v.render();
       slider.value = k;
       const e = S.kcal[k];
-      label.textContent = `IRC frame ${S.frame[k] + 1} of ${S.n_frames}` + (e != null ? ` · ${e >= 0 ? '+' : ''}${e.toFixed(1)} kcal/mol` : '') + (k === S.ts_pos ? ' · TS' : '');
+      label.textContent = `frame ${S.frame[k] + 1}/${S.n_frames}` + (e != null ? ` · ${e >= 0 ? '+' : '−'}${Math.abs(e).toFixed(1)}` : '') + (k === S.ts_pos ? ' · TS' : '');
       for (const m of marks) { const x0 = +m.dataset.x0, x1 = +m.dataset.x1, n = +m.dataset.n;
         const x = (x0 + (x1 - x0) * S.frame[k] / Math.max(1, n - 1)).toFixed(1); m.setAttribute('x1', x); m.setAttribute('x2', x); }
     }
-    function stop(){ clearInterval(timer); timer = null; play.textContent = 'Play'; }
+    function choose(i){ sel = i; picks.forEach((b) => b.classList.toggle('on', +b.dataset.k === sel)); draw(false); }
+    function stop(){ clearInterval(timer); timer = null; play.textContent = '▶'; }
     slider.oninput = () => { stop(); k = +slider.value; draw(false); };
-    play.onclick = () => { if (timer) { stop(); return; } play.textContent = 'Pause';
+    play.onclick = () => { if (timer) { stop(); return; } play.textContent = '❚❚';
       timer = setInterval(() => { k = (k + 1) % S.xyz.length; draw(false); }, 110); };
     document.getElementById(S.uid + '-ts').onclick = () => { stop(); k = S.ts_pos; draw(false); };
     if (arrowsBox) arrowsBox.onchange = () => draw(false);
+    if (orbBox) orbBox.onchange = () => draw(false);
+    picks.forEach((b) => { b.onclick = () => choose(+b.dataset.k); });
     new ResizeObserver(() => { v.resize(); v.render(); }).observe(el);
+    picks.forEach((b) => b.classList.toggle('on', +b.dataset.k === sel));
     draw(true);
   });
 }
@@ -878,6 +967,158 @@ def _section(title: str, anchor: str, build: Callable[[], str]) -> str:
         log.warning("report section %r failed: %s", title, exc, exc_info=True)
         body = f'<p class="missing">This section could not be built ({_e(type(exc).__name__)}: {_e(str(exc)[:200])}).</p>'
     return f'<section id="{anchor}"><h2>{_e(title)}</h2>{body}</section>'
+
+
+DEF_CHANNEL = ("Channel: a transition state (TS) joining start and end, found from a path search between a start "
+               "and an end conformer, and checked by its IRC (the steepest-descent path from the TS down to each side)")
+DEF_ARROW = ("Each arrow is one electron pair (an intrinsic bond orbital) that changes along the IRC: the path of its "
+             "charge center from the reactant end (tail) to the product end (head); the dot is where it is at this frame")
+DEF_MOVED = "Moved: the share of each electron pair now on other atoms, along the IRC"
+
+
+def _title(text: str) -> str:
+    return f' title="{_e(text, quote=True)}"' if text else ""
+
+
+def _tip(html_text: str, tip: str) -> str:
+    return f'<span class="tip"{_title(tip)}>{html_text}</span>'
+
+
+def _q(tip: str) -> str:
+    return f' <span class="q"{_title(tip)}>?</span>'
+
+
+def _guard(build: Callable[[], str]) -> str:
+    try:
+        return build()
+    except Exception as exc:
+        log.warning("report part failed: %s", exc, exc_info=True)
+        return f'<p class="missing">Not available ({_e(type(exc).__name__)}: {_e(str(exc)[:160])}).</p>'
+
+
+_METRIC_WORDS = {
+    "snap-gi-xtb": ("start–end RMSD after alignment", "RMSD, Å"),
+    "snap": ("start–end RMSD after alignment", "RMSD, Å"),
+    "endpoint-rmsd": ("start–end RMSD after alignment", "RMSD, Å"),
+    "rmsd-geodesic": ("geodesic path length", "path score"),
+}
+
+
+def _metric_words(prov: dict) -> tuple[str, str]:
+    """(how the pairs were ranked, in plain words; the axis label) from the run's atom-mapping metric."""
+    metric = None
+    try:
+        from mepd.inputs import RunInputs
+
+        text = (prov or {}).get("profile_text")
+        if text:
+            with tempfile.TemporaryDirectory(prefix="mepd-report-") as tmp:
+                fp = Path(tmp) / "profile.toml"
+                fp.write_text(text)
+                ri = RunInputs.open(fp)
+        else:
+            ri = RunInputs()
+        metric = str(ri.atom_mapping_inputs.metric)
+    except Exception as exc:
+        log.info("no atom-mapping metric: %s", exc)
+    return _METRIC_WORDS.get(metric, (f"score ({metric or 'not recorded'})", "score"))
+
+
+def _pairs_data(rows: list, routes: list, pools: dict, charge: int, hue_of) -> dict:
+    """The searched pairs per mechanism: each a dot {pair, score, route, color}, best first; each mechanism
+    named by its bond changes with atom numbers (from 1) on its first pair's start conformer."""
+    from mepd.web.channel_guide import mechanism_atoms
+
+    reached = {}
+    for r in sorted(routes, key=lambda r: (r.kind == "offtarget", r.ts_energy if r.ts_energy is not None else 1e9)):
+        for p in r.pairs:
+            reached.setdefault(p, r)
+    groups = {}
+    for row in rows:
+        groups.setdefault(row["mechanism"], []).append(row)
+    out = []
+    start = pools.get("start")
+    for key, mine in groups.items():
+        mine.sort(key=lambda r: (r.get("score") is None, r.get("score") or 0.0))
+        name = "no atom mapping" if key == "unmapped" else key
+        if key != "unmapped" and start is not None:
+            try:
+                k = int(mine[0].get("start_conformer", 0))
+                xyz = start.frames[k if k < len(start.frames) else 0]
+                atoms = mechanism_atoms(list(start.symbols), xyz.tolist(), key, charge)
+                parts = [f"{verb} " + ", ".join(_bond_name(start.symbols, b) for b in atoms[verb])
+                         for verb in ("break", "form") if atoms[verb]]
+                name = " · ".join(parts) or name
+            except Exception as exc:
+                log.info("no atom numbers for mechanism %s: %s", key, exc)
+        dots = []
+        for row in mine:
+            r = reached.get(row["pair"])
+            color = (hue_of(r) if r is not None and r.kind != "offtarget" else None)
+            dots.append({"pair": row["pair"], "score": row.get("score"), "route": r.name if r is not None else None,
+                         "color": color, "offtarget": bool(r is not None and r.kind == "offtarget")})
+        out.append({"key": key, "name": name, "dots": dots})
+    out.sort(key=lambda g: min([d["score"] for d in g["dots"] if d["score"] is not None] or [1e9]))
+    return {"groups": out}
+
+
+def _pairs_svg(data: dict, axis: str, width: int = 680) -> str:
+    """One row per mechanism: its searched pairs as dots along the score axis (lower is better), colored by
+    the channel or route each reached (a ring: an off-target exit; grey: no route)."""
+    groups = data["groups"]
+    scores = [d["score"] for g in groups for d in g["dots"] if d["score"] is not None]
+    ranked = bool(scores)
+    lo, hi = (min(scores), max(scores)) if scores else (0.0, 1.0)
+    ticks = _ticks(lo, hi, 4)
+    step = ticks[1] - ticks[0] if len(ticks) > 1 else 1.0
+    lo, hi = math.floor(lo / step) * step, math.ceil(hi / step) * step
+    if hi <= lo:
+        hi = lo + step
+    ticks = [round(lo + k * step, 6) for k in range(int(round((hi - lo) / step)) + 1)]
+    x0, x1, rh, top = 250, width - 24, 30, 10
+    x = lambda v: x0 + (x1 - x0) * ((v - lo) / ((hi - lo) or 1))
+    height = top + rh * len(groups) + 34
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="Searched '
+           f'conformer pairs per mechanism by {_e(axis)}" font-family="system-ui, sans-serif" font-size="11">']
+    yb = top + rh * len(groups)
+    for t in ticks if ranked else []:
+        out.append(f'<line x1="{x(t):.1f}" x2="{x(t):.1f}" y1="{top}" y2="{yb}" stroke="currentColor" stroke-opacity="0.12"/>'
+                   f'<text x="{x(t):.1f}" y="{yb + 13}" text-anchor="middle" {_INK} fill-opacity="0.7">{t:g}</text>')
+    if ranked:
+        out.append(f'<text x="{x0}" y="{yb + 28}" {_INK} fill-opacity="0.7">← better</text>'
+                   f'<text x="{x1}" y="{yb + 28}" text-anchor="end" {_INK} fill-opacity="0.7">{_e(axis)}</text>')
+    for i, g in enumerate(groups):
+        y = top + rh * i + rh / 2
+        label = g["name"] if len(g["name"]) <= 38 else g["name"][:37] + "…"
+        out.append(f'<text x="{x0 - 12}" y="{y + 4:.1f}" text-anchor="end" {_INK}><title>{_e(g["name"])}</title>'
+                   f'{_e(label)}</text><line x1="{x0}" x2="{x1}" y1="{y:.1f}" y2="{y:.1f}" stroke="currentColor" '
+                   f'stroke-opacity="0.15"/>')
+        for j, d in enumerate(g["dots"]):
+            if d["score"] is None and ranked:
+                continue
+            cx = x(d["score"]) if ranked else x0 + 14 + 22 * j
+            tip = (f'{d["pair"]}: {d["score"]:.3g}' if ranked else d["pair"]) + f' → {d["route"] or "no route"}'
+            if d["color"]:
+                mark = f'fill="{d["color"]}" stroke="var(--card, #fff)" stroke-width="1.5"'
+            elif d["offtarget"]:
+                mark = 'fill="none" stroke="#8a8780" stroke-width="2"'
+            else:
+                mark = 'fill="#b9b5ad" stroke="var(--card, #fff)" stroke-width="1.5"'
+            out.append(f'<circle class="pair-dot" cx="{cx:.1f}" cy="{y:.1f}" r="6" {mark}><title>{_e(tip)}'
+                       f'</title></circle>')
+    out.append("</svg>")
+    legend = []
+    seen = {}
+    for g in groups:
+        for d in g["dots"]:
+            key = d["route"] if d["color"] else ("off-target exit" if d["offtarget"] else "no route")
+            seen.setdefault(key, d["color"] or ("ring" if d["offtarget"] else "#b9b5ad"))
+    for name, c in seen.items():
+        dot = ('<svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="#8a8780" '
+               'stroke-width="2"/></svg>' if c == "ring" else
+               f'<svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5.5" fill="{c}"/></svg>')
+        legend.append(f'<span class="key">{dot} {_e(name)}</span>')
+    return "".join(out) + f'<div class="keys">{"".join(legend)}</div>'
 
 
 def write_report(output: Path, *, charge: int | None = None, multiplicity: int | None = None,
@@ -941,341 +1182,311 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
         except Exception as exc:
             log.warning("no bond orbitals for %s: %s", s.folder, exc)
             s.orbital_error = str(exc)
+    # Orbital surfaces: as many frames per channel as the size budget allows.
+    n_arrows = sum(len(s.orbitals["arrows"]) for _, _, s in detail if s.orbitals)
+    per_cube = SURFACE_POINTS * 4 / 3
+    count = int(max(SURFACE_MIN_FRAMES, min(SURFACE_FRAMES, SURFACE_BUDGET // max(1.0, per_cube * n_arrows))))
+    for r, n, s in detail:
+        if not s.orbitals:
+            continue
+        try:
+            if s.orbitals["arrows"]:
+                say(f"orbital surfaces for {r.name.lower()}" + (f" step {n + 1}" if len(r.steps) > 1 else ""))
+                s.orbitals["surf"] = _surfaces(s, s.orbitals, count)
+        except Exception as exc:
+            log.warning("no orbital surfaces for %s: %s", s.folder, exc)
+        s.orbitals.pop("_built", None)
+        s.orbitals.pop("_F", None)
     say("writing the report")
 
     # ---------------- header
-    def header() -> str:
-        sides = []
-        for side in ("start", "end"):
-            p = pools[side]
-            if p is None:
-                continue
-            k = start_low if side == "start" else end_low
-            smiles, svg = _depict(p.symbols, p.frames[k], charge, multiplicity)
-            img = svg or f'<span class="mono">{_e(smiles or side)}</span>'
-            sides.append(f'<div class="sp"><div class="img">{img}</div><div class="nm">{_e(smiles or "")}</div></div>')
-        return '<span class="op">→</span>'.join(sides)
-
     start_smiles = end_smiles = None
-    try:
-        if pools["start"]:
-            start_smiles = _depict(pools["start"].symbols, pools["start"].frames[start_low], charge, multiplicity)[0]
-        if pools["end"]:
-            end_smiles = _depict(pools["end"].symbols, pools["end"].frames[end_low], charge, multiplicity)[0]
-    except Exception:
-        pass
+    drawings = []
+    for side in ("start", "end"):
+        p = pools[side]
+        if p is None:
+            continue
+        try:
+            smiles, svg = _depict(p.symbols, p.frames[start_low if side == "start" else end_low], charge, multiplicity)
+        except Exception:
+            smiles, svg = None, None
+        if side == "start":
+            start_smiles = smiles
+        else:
+            end_smiles = smiles
+        img = svg or f'<span class="mono">{_e(smiles or side)}</span>'
+        drawings.append(f'<div class="sp"><div class="img">{img}</div><div class="nm">{_e(smiles or "")}</div></div>')
     title = f"{start_smiles or 'start'} → {end_smiles or 'end'}"
     direct = [r for r in routes if r.kind == "direct"]
     multi = [r for r in routes if r.kind == "multistep"]
     offt = [r for r in routes if r.kind == "offtarget"]
-    reach = [r for r in direct + multi if r.ts_energy is not None]
-    lowest = min(reach, key=lambda r: r.ts_energy) if reach else None
+    reached = [r for r in direct + multi if r.ts_energy is not None]
+    lowest = min(reached, key=lambda r: r.ts_energy) if reached else None
+
+    def hue_of(r) -> Optional[str]:
+        pos = next((i for i, x in enumerate(reached) if x is r), None)
+        return hues[pos] if pos is not None and pos < len(hues) else None
 
     def head_block() -> str:
         m = prov.get("mepd") or {}
         version = m.get("version") or _installed_version()
-        commit = f" ({m['commit'][:8]}{', modified' if m.get('dirty') else ''})" if m.get("commit") else ""
-        when = (prov.get("finished") or prov.get("started") or "").replace("T", " ").split("+")[0]
+        when = (prov.get("finished") or prov.get("started") or "")[:10]
         wall = prov.get("wall_s") if prov.get("wall_s") is not None else stats.get("total_seconds")
-        workers = stats.get("workers")
-        meta = [f"Level of theory: <b>{_e(level)}</b>", f"mepd {_e(version)}{_e(commit)}"]
+        meta = [_tip(f"<b>{_e(level)}</b>", "Level of theory: electronic energies, no zero-point or thermal "
+                     "corrections; kcal/mol from the lowest start conformer"),
+                _tip(f"mepd {_e(version)}", f"commit {m['commit'][:8]}" if m.get("commit") else "mepd version")]
         if when:
-            meta.append(f"run finished {_e(when)} UTC")
+            meta.append(_e(when))
         if wall is not None:
-            meta.append(f"wall time {float(wall):.0f} s")
-        if workers:
-            meta.append(f"{int(workers)} worker processes" + (f" on {_e(prov['host'])}" if prov.get("host") else ""))
-        cs = stats.get("conformers") or {}
-        bits = []
-        for side in ("start", "end"):
-            c = cs.get(side) or {}
-            if c:
-                bits.append(f"{c.get('n_generated', '?')} {side} conformers generated, {c.get('n_final', c.get('n_kept', '?'))} kept")
-        search = []
-        if bits:
-            search.append("; ".join(bits))
-        if stats.get("n_pairs") is not None:
-            search.append(f"{stats['n_pairs']} start–end conformer pairs compared")
-        if stats.get("n_mechanisms") is not None:
-            search.append(f"{stats['n_mechanisms']} distinct bond changes (mechanisms) among them")
-        if stats.get("n_path_searches") is not None:
-            search.append(f"{stats['n_path_searches']} path searches run")
-        sentence = ("Searched: " + ", ".join(search) + ".") if search else \
-            '<span class="missing">The search statistics (stats.json) are missing.</span>'
+            meta.append(_tip(f"{float(wall):.0f} s", "wall time of the run"
+                             + (f", {stats['workers']} workers" if stats.get("workers") else "")
+                             + (f" on {prov['host']}" if prov.get("host") else "")))
         tiles = []
         if lowest is not None and rel(lowest.ts_energy) is not None:
-            tiles.append((_kcal(rel(lowest.ts_energy), False), f"lowest barrier, kcal/mol ({lowest.name})"))
-        tiles.append((str(len(direct)), "direct channels"))
+            tiles.append((_kcal(rel(lowest.ts_energy), False), f"lowest ΔE‡ ({lowest.name})",
+                          "Barrier: highest TS of the route minus the lowest start conformer, kcal/mol"))
+        tiles.append((str(len(direct)), "channels", DEF_CHANNEL))
         if multi:
-            tiles.append((str(len(multi)), "multistep routes"))
+            tiles.append((str(len(multi)), "multistep routes", "Routes through intermediates (alternate-channels/)"))
         if offt:
-            tiles.append((str(len(offt)), "off-target exits"))
+            tiles.append((str(len(offt)), "off-target exits", "TSs whose IRC reaches another product"))
         if ref is not None and end_ref is not None:
-            tiles.append((_kcal((end_ref - ref) * KCAL), "reaction energy ΔE, kcal/mol (lowest end − lowest start)"))
+            tiles.append((_kcal((end_ref - ref) * KCAL), "ΔE, kcal/mol", "lowest end conformer minus lowest start conformer"))
         argv = prov.get("argv")
-        cmd = f'<p class="note">Command: <code>{_e(" ".join(argv))}</code></p>' if argv else ""
-        return (f'<div class="eq">{header()}</div><p class="meta">{" · ".join(meta)}</p><p>{sentence}</p>'
-                f'<div class="stats">{"".join(f"<div class=stat><b>{_e(v)}</b><span>{_e(t)}</span></div>" for v, t in tiles)}</div>'
-                f'{cmd}{defs}<p class="note"><span class="term">Energies</span> are {_e(level)} electronic energies (no zero-point or '
-                f'thermal corrections) in kcal/mol, measured from the lowest start conformer unless a label says otherwise.</p>')
+        return (f'<p class="meta"{_title(" ".join(argv)) if argv else ""}>{" · ".join(meta)}</p>'
+                f'<div class="eq">{"<span class=op>→</span>".join(drawings)}</div>'
+                f'<div class="stats">{"".join(f"<div class=stat{_title(t)}><b>{_e(v)}</b><span>{_e(l)}</span></div>" for v, l, t in tiles)}</div>')
 
     # ---------------- conformers
     def conformers() -> str:
         if not any(pools.values()):
-            return '<p class="missing">No conformers were written (conformers/start.xyz and end.xyz are missing).</p>'
+            return '<p class="missing">No conformers written.</p>'
         cs = stats.get("conformers") or {}
         rows = []
         for side in ("start", "end"):
             c = cs.get(side) or {}
             p = pools[side]
-            span = (p.energies.max() - p.energies.min()) * KCAL if p is not None and p.energies is not None else None
             merged = [c.get(k) for k in ("n_same_minimum", "n_complex_degenerate_merged", "n_mirror_images_merged")]
             merged = sum(x for x in merged if isinstance(x, int)) if any(isinstance(x, int) for x in merged) else None
             dash = lambda v: "—" if v is None else v
-            rows.append(f'<tr><td>{side}</td><td class="num">{dash(c.get("n_generated"))}</td>'
+            err = f' <span class="missing">({_e(pool_errors[side])})</span>' if side in pool_errors else ""
+            rows.append(f'<tr><td>{side}{err}</td><td class="num">{dash(c.get("n_generated"))}</td>'
                         f'<td class="num">{dash(c.get("n_distinct"))}</td><td class="num">{dash(c.get("n_minimized"))}</td>'
-                        f'<td class="num">{dash(merged)}</td><td class="num">{len(p.frames) if p else "—"}</td>'
-                        f'<td class="num">{_kcal(span, False) if span is not None else "—"}</td></tr>')
-        table = ('<div class="tablewrap"><table><thead><tr><th>End</th><th class="num">generated</th>'
-                 '<th class="num">distinct</th><th class="num">minimized</th><th class="num">merged</th>'
-                 '<th class="num">searched</th><th class="num">energy span, kcal/mol</th></tr></thead><tbody>'
-                 + "".join(rows) + "</tbody></table></div>"
-                 '<p class="note">Generated: embedded geometries; distinct: left after removing duplicates; minimized: '
-                 f'optimized at {_e(level)}; merged: dropped after minimization as the same minimum as another, the '
-                 'same molecules placed differently, or a mirror image (mirror images are merged on one side only); '
-                 'searched: the conformers in conformers/start.xyz and end.xyz (stats.json, conformers).</p>')
-        strip = _strip_svg([pools["start"], pools["end"]])
+                        f'<td class="num">{dash(merged)}</td><td class="num"><b>{len(p.frames) if p else "—"}</b></td></tr>')
+        heads = [("generated", "embedded geometries"), ("distinct", "after removing duplicates"),
+                 ("minimized", f"optimized at {level}"),
+                 ("merged", "dropped after minimization: same minimum, same molecules placed differently, or a "
+                            "mirror image (merged on one side only)"),
+                 ("searched", "conformers/start.xyz and end.xyz")]
+        table = ('<table class="small"><thead><tr><th></th>' + "".join(f'<th class="num"{_title(t)}>{h}</th>'
+                                                                  for h, t in heads)
+                 + '</tr></thead><tbody>' + "".join(rows) + "</tbody></table>")
+        strip = _strip_svg([pools["start"], pools["end"]], width=460)
         buttons = "".join(f'<button class="conf-side" data-side="{s}">{s}</button>' for s in ("start", "end") if pools[s])
         viewer = (f'<div class="viewer" id="conf-viewer"></div><div class="bar noprint">{buttons}'
                   f'<button id="conf-prev">◀</button><button id="conf-next">▶</button><span class="note" id="conf-label"></span></div>')
-        n_p, n_all = stats.get("n_pairs"), stats.get("n_pairs_possible")
-        pairs = (f" The search compared {n_p} of the {n_all} possible start–end pairs, so the channels it finds "
-                 f"depend on these sets." if n_p is not None and n_all is not None else "")
-        broken_pools = "".join(f'<p class="missing">The {k} conformers could not be read ({_e(v)}).</p>'
-                               for k, v in pool_errors.items())
-        return (f'<p><span class="term">Conformers</span> are the different 3D shapes each end takes by rotating about '
-                f'single bonds.{pairs}</p>{broken_pools}<div class="card">{table}</div>'
-                f'<div class="card"><div class="plot strip">{strip or "<p class=missing>No conformer energies were written.</p>"}</div>'
-                f'<p class="note">Each dot is one kept conformer, {_e(level)}; click one to show it below.</p>'
-                f'<div class="confview">{viewer}</div></div>')
+        return (f'<div class="card"><div class="grid2"><div>{table}<div class="plot strip">{strip}</div></div>'
+                f'<div>{viewer}</div></div></div>')
+
+    # ---------------- pairs searched
+    def pairs_block() -> str:
+        rows = [r for r in (_json_file(output / "pair_mechanisms.json") or []) if not r.get("not_in_this_run")]
+        n_all = stats.get("n_pairs_possible") if stats.get("n_pairs_possible") is not None else stats.get("n_pairs")
+        searched = sorted({r["pair"] for r in rows})
+        if not searched and (output / "pairs").is_dir():
+            searched = sorted(d.name for d in (output / "pairs").glob("pair_*") if d.is_dir())
+        if not rows:
+            if not searched:
+                return '<p class="missing">No pair table (pair_mechanisms.json) written.</p>'
+            return f'<p>{len(searched)}{f" of {n_all}" if n_all else ""} conformer pairs searched.</p>'
+        data = _pairs_data(rows, routes, pools, charge, hue_of)
+        per = sorted({len(g["dots"]) for g in data["groups"]})
+        metric = _metric_words(prov)
+        ranked = any(d["score"] is not None for g in data["groups"] for d in g["dots"])
+        if not ranked:
+            rule = ": no atom mapping, so the pairs are not ranked"
+        elif len(per) == 1 and n_all and len(searched) < n_all:
+            rule = f": the best {per[0]} per mechanism by {metric[0]}"
+        else:
+            rule = f", ranked per mechanism by {metric[0]}"
+        why = _q("A pair: one start conformer with one end conformer. Each pair is numbered onto the start for "
+                 "every mechanism (set of bond changes) it allows; the pairs that fit a mechanism best get a path "
+                 "search. Only searched pairs are written to pair_mechanisms.json, so the others are counted, "
+                 "not drawn.")
+        of = f" of {n_all}" if n_all else ""
+        line = f'<p class="lead"><b>{len(searched)}</b>{of} conformer pairs searched{_e(rule)}.{why}</p>'
+        return line + f'<div class="card plot pairs">{_pairs_svg(data, metric[1])}</div>'
 
     # ---------------- channels
     def channel_table() -> str:
         if not routes:
-            return ('<p class="missing">The search found no channel: no path search between the start and end '
-                    'conformers reached a transition state whose IRC joins the two ends.</p>')
+            return '<p class="missing">No channel found: no path search reached a TS whose IRC joins start and end.</p>'
         out = []
-        reached = [r for r in direct + multi if r.ts_energy is not None]
         if reached and ref is not None:
-            from mepd.web.reaction_export import (
-                MAX_DIAGRAM_CHANNELS,
-                energy_diagram_svg,
-            )
+            from mepd.web.reaction_export import energy_diagram_svg
 
             b = {"ladder": {"reactants": 0.0, "products": (end_ref - ref) * KCAL if end_ref is not None else None},
                  "reactants": [{"count": 1}], "products": [{"count": 1}],
                  "channels": [{"id": f"r{k}", "name": r.name, "verified": True, "ts_kcal": rel(r.ts_energy), "n": k + 1}
                               for k, r in enumerate(reached)],
                  "lowest": f"r{reached.index(lowest)}" if lowest in reached else None}
-            names = ", ".join(f"ch {k + 1} = {r.name}" for k, r in enumerate(reached[:MAX_DIAGRAM_CHANNELS])
-                              if r.name != f"Channel {k + 1}")
-            out.append(f'<div class="card plot diagram">{energy_diagram_svg(b)}</div>'
-                       f'<p class="note">Energy diagram, {_e(level)}, kcal/mol. Zero is the lowest start conformer; the '
-                       f'product level is the lowest end conformer; each channel\'s level is its transition state (a '
-                       f'multistep route: its highest one).{(" " + _e(names) + ".") if names else ""}</p>')
+            names = ", ".join(f"ch {k + 1}: {r.name}" for k, r in enumerate(reached) if r.name != f"Channel {k + 1}")
+            out.append(f'<div class="card plot diagram"{_title("kcal/mol; 0 = lowest start conformer, product = lowest end conformer, one TS per channel (a route: its highest)")}>'
+                       f'{energy_diagram_svg(b)}{f"<p class=note>{_e(names)}</p>" if names else ""}</div>')
         rows = []
-        for k, r in enumerate(direct + multi + offt):
+        for r in direct + multi + offt:
             first, last = r.steps[0], r.steps[-1]
-            pos = next((i for i, x in enumerate(reached) if x is r), None)
-            hue = hues[pos] if pos is not None and pos < len(hues) else "transparent"
-            sw = f'<span class="sw" style="background:{hue}"></span>'
+            hue = hue_of(r) or "transparent"
             r_end = rel(first.energies[0]) if first.energies is not None else None
             p_end = rel(last.energies[-1]) if last.energies is not None else None
             if len(r.steps) > 1:
-                broken = "<br>".join(f"{n + 1}: " + _e(", ".join(_bond_name(s.symbols, x) for x in s.broken) or "none")
+                broken = "<br>".join(f"{n + 1}: " + _e(", ".join(_bond_name(s.symbols, x) for x in s.broken) or "–")
                                      for n, s in enumerate(r.steps))
-                formed = "<br>".join(f"{n + 1}: " + _e(", ".join(_bond_name(s.symbols, x) for x in s.formed) or "none")
+                formed = "<br>".join(f"{n + 1}: " + _e(", ".join(_bond_name(s.symbols, x) for x in s.formed) or "–")
                                      for n, s in enumerate(r.steps))
             else:
-                broken = _e(", ".join(_bond_name(first.symbols, x) for x in first.broken) or "none")
-                formed = _e(", ".join(_bond_name(first.symbols, x) for x in first.formed) or "none")
-            kind = {"direct": "direct", "multistep": f"{len(r.steps)} step{'s' if len(r.steps) > 1 else ''}", "offtarget": "off-target"}[r.kind]
+                broken = _e(", ".join(_bond_name(first.symbols, x) for x in first.broken) or "–")
+                formed = _e(", ".join(_bond_name(first.symbols, x) for x in first.formed) or "–")
+            kind = {"direct": "direct", "multistep": f"{len(r.steps)} step{'s' if len(r.steps) > 1 else ''}",
+                    "offtarget": "off-target"}[r.kind]
             tag = ' <span class="badge">lowest</span>' if r is lowest else ""
-            link = f'<a href="#{_uid(r, 0)}">{_e(r.name)}</a>' if any(x is r for x, _, _ in detail) else _e(r.name)
-            notes = []
-            if r_end is not None:
-                notes.append(f"IRC reactant end {_kcal(r_end)} kcal/mol")
+            tip = str(r.folder.relative_to(output)) + "/" + (f"; IRC reactant end {_kcal(r_end)} kcal/mol" if r_end is not None else "")
+            link = (f'<a href="#{_uid(r, 0)}"{_title(tip)}>{_e(r.name)}</a>' if any(x is r for x, _, _ in detail)
+                    else f'<span{_title(tip)}>{_e(r.name)}</span>')
+            sub = []
             for n, st in enumerate(r.steps):
                 if st.error:
-                    notes.append(f"step {n + 1} could not be read ({_e(st.error)})" if len(r.steps) > 1
-                                 else f"its files could not be read ({_e(st.error)})")
+                    sub.append(f"{'step ' + str(n + 1) + ' ' if len(r.steps) > 1 else ''}unreadable ({_e(st.error)})")
             if r.kind == "multistep" and r.species:
-                notes.append("via " + " → ".join(f'<span class="mono">{_e(x)}</span>' for x in r.species))
+                sub.append(" → ".join(f'<span class="mono">{_e(x)}</span>' for x in r.species))
             if r.kind == "offtarget" and first.connects:
-                notes.append(f'<span class="mono">{_e(first.connects)}</span>')
-            if r.kind != "offtarget" and not all(s.oriented for s in r.steps):
-                notes.append("its IRC ends are equally far from the side it starts from; shown as written")
-            notes.append(f'<span class="mono">{_e(str(r.folder.relative_to(output)))}/</span>')
-            rows.append(f'<tr class="main"><td class="nm">{sw}{link}{tag}</td><td>{kind}</td>'
-                        f'<td class="num">{_kcal(rel(r.ts_energy))}</td>'
-                        f'<td class="num">{_kcal(p_end)}</td>'
+                sub.append(f'<span class="mono">{_e(first.connects)}</span>')
+            rows.append(f'<tr class="main"><td class="nm"><span class="sw" style="background:{hue}"></span>{link}{tag}</td>'
+                        f'<td>{kind}</td><td class="num">{_kcal(rel(r.ts_energy))}</td><td class="num">{_kcal(p_end)}</td>'
                         f'<td>{broken}</td><td>{formed}</td><td class="num">{len(r.pairs) or "—"}</td></tr>'
-                        f'<tr class="sub"><td colspan="7" class="note">{" · ".join(notes)}</td></tr>')
-        out.append('<div class="card tablewrap"><table class="chan"><thead><tr><th>Channel</th><th>Kind</th>'
-                   '<th class="num">Barrier ΔE‡</th><th class="num">Reaction energy ΔE</th>'
-                   '<th>Bonds that break</th><th>Bonds that form</th><th class="num">Pair searches</th>'
-                   '</tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>')
-        out.append(f'<p class="note">kcal/mol from the lowest start conformer, {_e(level)}. Barrier: the channel\'s (highest) '
-                   f'transition state. Reaction energy: the product end of its (last) IRC; the line below gives the reactant '
-                   f'end, which can lie above zero when the IRC reaches another conformer. Atoms are numbered '
-                   f'as in the folder\'s xyz files (from 1); bonds are read from interatomic distances at the IRC ends. '
-                   f'Multistep routes list bonds per step (1:, 2:, ...). Pair searches: how many start–end conformer pairs '
-                   f'led to this transition state (members.txt). The folder holds its files.'
-                   + (" Off-target exits reach another product than the end asked for; they are listed, not drawn."
-                      if offt else "") + "</p>")
-        alts = sum(s.n_alternatives for r in multi for s in r.steps)
-        if alts:
-            out.append(f'<p class="note">{alts} further transition state(s) for steps of multistep routes are kept in '
-                       f'their step_*/alternate_ts_*/ folders.</p>')
+                        + (f'<tr class="sub"><td colspan="7" class="note">{" · ".join(sub)}</td></tr>' if sub else ""))
+        heads = [("Channel", DEF_CHANNEL, ""), ("Kind", "", ""),
+                 ("ΔE‡", "highest TS minus the lowest start conformer, kcal/mol", "num"),
+                 ("ΔE", "product end of the (last) IRC minus the lowest start conformer, kcal/mol", "num"),
+                 ("breaks", "bonds read from distances at the IRC ends; atoms numbered from 1 as in the xyz files", ""),
+                 ("forms", "", ""), ("pairs", "conformer pairs whose search reached this TS (members.txt)", "num")]
+        out.append('<div class="card tablewrap"><table class="chan"><thead><tr>'
+                   + "".join(f'<th class="{c}"{_title(t)}>{h}</th>' for h, t, c in heads)
+                   + '</tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>')
         return "".join(out)
-
-    defs = ('<p><span class="term">Channel</span>: one transition state (TS) joining the start to the end, found by '
-            'searching paths between start and end conformers; channels differ in which bonds change or in the TS\'s '
-            'shape. <span class="term">IRC</span> (intrinsic reaction coordinate): the steepest-descent path down from '
-            'the TS to the minimum on each side; its two ends show that the TS joins this start to this end.</p>')
 
     # ---------------- per channel
     def per_channel() -> str:
-        from mepd import bond_orbitals as bo
-
         if not detail:
-            return '<p class="missing">No channel has an IRC to show.</p>'
-        out = ['<p><span class="term">Arrow pushing from the wavefunction.</span> Along the IRC, the filled orbitals are '
-               'rotated into <span class="term">intrinsic bond orbitals</span> (IBOs, Knizia 2013): one orbital per bond '
-               'and per lone pair, as in a Lewis structure. Each one is followed from frame to frame by its overlap with '
-               f'the previous frame\'s. Most stay put; the few whose share on the atoms changes by {bo.ACTIVE:g} or more are the '
-               'curly arrows of the mechanism (Knizia &amp; Klein 2015). An arrow runs from where the electron pair sits '
-               'at the reactant end (tail) to where it sits at the product end (head). In 3D it is the path of the '
-               'orbital\'s charge center; in 2D it is drawn on the reactant end. "Moved" is the share of the pair that '
-               'has gone to other atoms. Arrows and names are computed as mepd web\'s Bonds view computes them.</p>']
-        if skipped_detail:
-            out.append(f'<p class="note">{skipped_detail} more channel step(s) are listed in the table only (this report '
-                       f'draws the first {MAX_DETAIL}).</p>')
-        for r, n, s in detail:
-            out.append(_channel_card(r, n, s))
-        return "".join(out)
+            return '<p class="missing">No channel has an IRC.</p>'
+        more = f'<p class="note">+{skipped_detail} more in the table.</p>' if skipped_detail else ""
+        return "".join(_channel_card(r, n, s) for r, n, s in detail) + more
 
     def _channel_card(r: _Route, n: int, s: _Step) -> str:
         from mepd import bond_orbitals as bo
 
         uid = _uid(r, n)
-        title = r.name + (f", step {n + 1} of {len(r.steps)}" if len(r.steps) > 1 else "")
+        title = r.name + (f" · step {n + 1}/{len(r.steps)}" if len(r.steps) > 1 else "")
         sub = []
         if rel(s.ts_energy) is not None:
             sub.append(f"TS {_kcal(rel(s.ts_energy))} kcal/mol")
         if s.broken or s.formed:
-            sub.append("breaks " + (", ".join(_bond_name(s.symbols, b) for b in s.broken) or "nothing")
-                       + "; forms " + (", ".join(_bond_name(s.symbols, b) for b in s.formed) or "nothing"))
+            sub.append("breaks " + (", ".join(_bond_name(s.symbols, b) for b in s.broken) or "–")
+                       + " · forms " + (", ".join(_bond_name(s.symbols, b) for b in s.formed) or "–"))
         if s.connects:
             sub.append(s.connects)
+        orb = s.orbitals
+        frames_tip = ""
+        if orb:
+            src = [f'{orb["kept"]} from kept SCFs' if orb["kept"] else "",
+                   f'{orb["single_points"]} single points' if orb["single_points"] else ""]
+            frames_tip = (f'{len(orb["picked"])} of {len(s.frames)} IRC frames followed ({", ".join(x for x in src if x)})'
+                          + (f'; surfaces at {len(orb["surf"]["pos"])} frames' if orb.get("surf") else "")
+                          + (f'; no orbitals at {len(orb["failed"])} frames' if orb["failed"] else ""))
         if s.ts_energy is not None and s.energies is not None:
             gap = (float(s.energies.max()) - s.ts_energy) * KCAL
             if abs(gap) > 0.5:
-                sub.append(f"the IRC's highest frame is {_kcal(gap)} kcal/mol from ts.energies")
-        profile = _profile_svg(s, ref, s.orbitals["picked"] if s.orbitals else None, uid) \
-            if s.energies is not None and ref is not None else '<p class="missing">This IRC has no energies.</p>'
-        orb = s.orbitals
+                sub.append(f"IRC top {_kcal(gap)} kcal/mol from ts.energies")
+        profile = _profile_svg(s, ref, orb["picked"] if orb else None, uid) \
+            if s.energies is not None and ref is not None else '<p class="missing">No IRC energies.</p>'
         has_arrows = bool(orb and orb["arrows"])
-        check = (f'<label class="note"><input type="checkbox" id="{uid}-arrows" checked> arrows</label>'
-                 if has_arrows else "")
-        viewer = (f'<div class="viewer" id="{uid}-viewer"></div><div class="bar noprint"><button id="{uid}-play">Play</button>'
-                  f'<button id="{uid}-ts">TS</button><input type="range" id="{uid}-slider" min="0" value="0">{check}'
-                  f'<span class="note" id="{uid}-label"></span></div>')
-        moved = ""
+        toggles = ""
+        if has_arrows:
+            toggles = (f'<label{_title("the chosen orbital as blue (+) and red (−) lobes, from the nearest frame with a stored grid")}>'
+                       f'<input type="checkbox" id="{uid}-orbitals"{" checked" if orb.get("surf") else " disabled"}> orbitals</label>'
+                       f'<label{_title(DEF_ARROW)}><input type="checkbox" id="{uid}-arrows" checked> arrows</label>')
+        viewer = (f'<div class="viewer" id="{uid}-viewer"></div><div class="bar noprint"><button id="{uid}-play" '
+                  f'title="play">▶</button><button id="{uid}-ts">TS</button><input type="range" id="{uid}-slider" min="0" '
+                  f'value="0">{toggles}<span class="note" id="{uid}-label"></span></div>')
+        right = f'<div class="plot"{_title("IRC energy, kcal/mol from the lowest start conformer")}>{profile}</div>'
+        two_d = ""
         if orb is None:
-            arrow_block = f'<p class="missing">No bond orbitals for this channel: {_e(s.orbital_error or "not computed")}.</p>'
+            right += f'<p class="missing">No bond orbitals ({_e(s.orbital_error or "not computed")}).</p>'
         elif not orb["arrows"]:
-            arrow_block = (f'<p class="missing">No bond or lone pair changes by {bo.ACTIVE:g} or more along this IRC '
-                           f'({orb["n_orbitals"]} orbitals followed).</p>')
+            right += f'<p class="missing">No orbital changes by {bo.ACTIVE:g} or more.</p>'
         else:
-            legend = "".join(
-                f'<li>{_swatch(a["color"])}{_e(a["name"])} · {round(a["max_moved"] * 100)} % moved'
-                + (f' <span class="note">(loosely followed: overlap down to {a["matched"]:.2f})</span>' if a["matched"] < 0.8 else "")
-                + "</li>" for a in orb["arrows"])
+            def legend(cls: str) -> str:
+                return "".join(
+                    f'<li><button class="pick" data-uid="{uid}" data-k="{k}"'
+                    + _title(f'{round(a["max_moved"] * 100)} % moved; overlap down to {a["matched"]:.2f}'
+                             + (" (loosely followed)" if a["matched"] < 0.8 else "") + "; click to draw its lobes")
+                    + f'>{_swatch(a["color"])}{_e(a["name"])}{" ⚠" if a["matched"] < 0.8 else ""}</button></li>'
+                    for k, a in enumerate(orb["arrows"]))
+            more = (f'<li class="note">+{orb["n_active"] - len(orb["arrows"])} more changing</li>'
+                    if orb["n_active"] > len(orb["arrows"]) else "")
+            right += (f'<ul class="legend">{legend("3d")}{more}</ul>'
+                      f'<div class="plot"{_title(DEF_MOVED + ". " + frames_tip)}>{_moved_svg(s, orb, uid)}</div>')
             try:
                 svg2d = _arrows_2d_svg(s.symbols, s.frames[0], charge, s.formed, s.broken, orb["arrows"])
-                two_d = f'<div class="mol2d">{svg2d}</div>'
+                tip2d = _title("reactant end of the IRC; small numbers: atoms; dot: tail, triangle: head")
+                two_d = (f'<div class="card"><div class="grid2"><div class="mol2d"{tip2d}>{svg2d}</div>'
+                         f'<div><ul class="legend">{legend("2d")}</ul></div></div></div>')
             except Exception as exc:
                 log.warning("no 2D arrows for %s: %s", s.folder, exc)
-                two_d = f'<p class="missing">The 2D drawing could not be made ({_e(str(exc)[:160])}).</p>'
-            more = (f' {orb["n_active"] - len(orb["arrows"])} more changing orbital(s) are not drawn.'
-                    if orb["n_active"] > len(orb["arrows"]) else "")
-            src = []
-            if orb["kept"]:
-                src.append(f'{orb["kept"]} from the SCFs the run kept (orbitals/)')
-            if orb["single_points"]:
-                src.append(f'{orb["single_points"]} from single points at {_e(level)} made for this report')
-            failed = f' No orbitals at {len(orb["failed"])} frame(s).' if orb["failed"] else ""
-            if len(orb["picked"]) < len(s.frames) and any(a["matched"] < 0.8 for a in orb["arrows"]):
-                failed += (" Some orbitals are loosely followed and not every frame was used: their names can "
-                           "depend on the frames used.")
-            moved = (f'<h3>Arrows</h3><ul class="legend">{legend}</ul><div class="plot">{_moved_svg(s, orb, uid)}</div>'
-                     f'<p class="note">Share of each electron pair moved to other atoms along the IRC. Arrows that '
-                     f'rise together change in step; one that rises earlier runs ahead within this elementary step. '
-                     f'{len(orb["picked"])} of {len(s.frames)} IRC frames used, spread along the path '
-                     f'({"; ".join(src)}).{failed}{more}</p>')
-            arrow_block = (f'<div class="grid2"><div>{two_d}</div><div><h3>Curly arrows in 2D</h3><ul class="legend">'
-                           f'{legend}</ul><p class="note">The reactant end of the IRC (hydrogens left out unless they '
-                           f'take part), laid out with the forming bonds in place so their ends sit together. Small '
-                           f'numbers are the atom numbers. Each arrow starts at a dot, where the pair sits at the '
-                           f'reactant end (a bond\'s middle, or beside an atom for a lone pair), and ends where it sits at '
-                           f'the product end. Same orbitals, names and colors as in 3D.</p></div></div>')
-        spans = [a["length"] for a in (orb or {}).get("arrows", []) if a.get("length") is not None]
-        length = (f" Arrows are short (here {min(spans):.1f}–{max(spans):.1f} Å from tail to head): zoom in."
-                  if spans else "")
-        return (f'<section class="ch" id="{uid}"><h3>{_e(title)}</h3><p class="note">{_e(" · ".join(sub))}</p>'
-                f'<div class="card"><div class="grid2"><div>{viewer}<p class="note">The IRC in 3D, reactant end first, '
-                f'opened at the TS. With the arrows on, each line is the path of a changing orbital\'s charge center, '
-                f'and the dot is where its electron pair is at this frame.{length}</p></div>'
-                f'<div><div class="plot">{profile}</div><p class="note">IRC energy, kcal/mol from the lowest start '
-                f'conformer.</p>{moved}</div></div></div><div class="card">{arrow_block}</div></section>')
+                two_d = f'<p class="missing">No 2D drawing ({_e(str(exc)[:120])}).</p>'
+        return (f'<section class="ch" id="{uid}"><h3>{_e(title)} <span class="sub">{_e(" · ".join(sub))}</span></h3>'
+                f'<div class="card"><div class="grid2"><div>{viewer}</div><div>{right}</div></div></div>{two_d}</section>')
 
     # ---------------- files
     def files() -> str:
         items = [
-            ("report.html", "This page."),
-            ("channels/channel_k/ts.xyz", "The transition state of direct channel k+1 (open in any molecule viewer); "
-             "ts.energies holds its energy in Hartree."),
-            ("channels/channel_k/irc.xyz", "Its IRC, frame by frame, with irc.energies (Hartree). members.txt lists the "
-             "TS searches (ts/…) that reached this channel."),
-            ("alternate-channels/", "Multistep routes: path.txt names the intermediates; step_n/ holds each step's "
-             "ts.xyz and irc.xyz."),
-            ("offtarget-exit-channels/", "Transition states whose IRC leads to another product than the end asked for."),
-            ("conformers/start.xyz, end.xyz", "The conformers of each end that were searched, with .energies (Hartree); "
-             "*_pool.xyz: the pools before minimization."),
-            ("ts/", "Every TS optimization and IRC the search ran, before they were grouped into channels."),
-            ("pairs/", "Each path search between a start and an end conformer."),
-            ("pair_mechanisms.json", "Which pairs were searched and the bond changes (mechanism) of each."),
-            ("atom_mapping.json", "How the end's atoms were numbered to match the start's."),
-            ("network.json", "The minima and transition states found, as a network for mepd web."),
-            ("stats.json", "Counts and timings of the search."),
-            ("provenance.json", "The command, mepd version, packages and programs of the run."),
-            ("orbitals/", "Molden files of the run's SCFs (index.jsonl lists them); the bond orbitals here come from them."),
+            ("channels/", "channel_k/ts.xyz, irc.xyz (+ .energies, Hartree)"),
+            ("alternate-channels/", "multistep routes: path.txt, step_n/ts.xyz, irc.xyz"),
+            ("offtarget-exit-channels/", "TSs leading elsewhere"),
+            ("conformers/", "start.xyz, end.xyz (+ .energies)"),
+            ("ts/", "every TS and IRC computed"),
+            ("pairs/", "each path search"),
+            ("pair_mechanisms.json", "searched pairs and their bond changes"),
+            ("atom_mapping.json", "end numbered onto the start"),
+            ("network.json", "for mepd web"),
+            ("stats.json", "counts and timings"),
+            ("provenance.json", "command, versions, programs"),
+            ("orbitals/", "Molden files of the run's SCFs"),
         ]
-        present = []
-        for name, what in items:
-            probe = name.split(",")[0].replace("channel_k", "channel_0").rstrip("/")
-            if name == "report.html" or (output / probe).exists():
-                present.append(f"<dt>{_e(name)}</dt><dd>{_e(what)}</dd>")
-        return f'<dl class="files">{"".join(present)}</dl>'
+        present = [f"<li><code>{_e(n)}</code> {_e(w)}</li>" for n, w in items if (output / n.rstrip("/")).exists()]
+        return f'<ul class="files">{"".join(present)}</ul>'
+
+    def method() -> str:
+        from mepd import bond_orbitals as bo
+
+        return ('<details class="method"><summary>How the arrows are computed</summary><p>At each followed IRC frame the '
+                'filled orbitals are localized into intrinsic bond orbitals (IBOs; Knizia, J. Chem. Theory Comput. 2013, '
+                '9, 4834): one per bond and lone pair. Each is matched to the previous frame\'s by overlap (Knizia &amp; '
+                f'Klein, Angew. Chem. Int. Ed. 2015, 54, 5518). Those whose atomic populations change by {bo.ACTIVE:g} or more '
+                'are drawn: in 3D as the path of the orbital\'s charge center from the reactant end (tail) to the product '
+                'end (head), in 2D from their atoms at the first frame to those at the last. "Moved" is the share of the '
+                'pair now on other atoms. Same computation as mepd web\'s Bonds view; orbitals from the run\'s kept SCFs, '
+                f'else single points at {_e(level)}.</p></details>')
 
     # ---------------- assemble
     sections = [
-        _section("The reaction", "reaction", head_block),
-        _section("Conformers of each end", "conformers", conformers),
-        _section("Channels found", "channels", channel_table),
-        _section("Each channel: TS, IRC and arrow pushing", "detail", per_channel),
+        f'<section id="reaction">{_guard(head_block)}</section>',
+        _section("Conformers", "conformers", conformers),
+        _section("Pairs searched", "pairs", pairs_block),
+        _section("Channels", "channels", channel_table),
+        _section("TS, IRC and arrows", "detail", per_channel),
         _section("Files", "files", files),
+        method(),
     ]
     data = {"conformers": _conformer_data(pools), "steps": []}
     for r, n, s in detail:
@@ -1286,6 +1497,7 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
             "xyz": [_xyz_text(s.symbols, s.frames[i]) for i in picked],
             "kcal": [rel(float(s.energies[i])) if s.energies is not None else None for i in picked],
             "arrows": [{"name": a["name"], "color": a["color"], "centre": a["centre"]} for a in (s.orbitals or {}).get("arrows", [])],
+            "surf": (s.orbitals or {}).get("surf"),
         })
     try:
         from mepd.web.reaction_export import _VENDOR
@@ -1300,12 +1512,9 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{_e(title)} · mepd channels</title><meta name="generator" content="mepd {_e(version)}">
 <style>{_CSS}</style></head><body><main>
-<h1>Reaction channels: {_e(title)}</h1>
-<p class="meta">A report of the <code>mepd channels</code> run in <code>{_e(output.name)}</code>.</p>
+<h1>{_e(title)}</h1>
 {"".join(sections)}
-<footer>Written by mepd {_e(version)} (mepd.channels_report) in {took:.1f} s. 3D viewer: 3Dmol.js (BSD-3-Clause).
-Bond orbitals: intrinsic bond orbitals (Knizia, J. Chem. Theory Comput. 2013, 9, 4834) followed along the IRC
-(Knizia &amp; Klein, Angew. Chem. Int. Ed. 2015, 54, 5518).</footer>
+<footer>mepd {_e(version)} · report written in {took:.1f} s · 3D: 3Dmol.js (BSD-3-Clause)</footer>
 </main>
 <script type="application/json" id="data">{payload}</script>
 <script>{three}</script>
