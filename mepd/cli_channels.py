@@ -10,6 +10,7 @@ classification into `channels/`, `alternate-channels/` and
 """
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Optional
 
@@ -64,8 +65,18 @@ from mepd.cli_common import (
 )
 from mepd.errors import InputsError
 
+# True when `mepd channels` runs from the command line (set by mepd.cli's app): it then shows the
+# stage view and writes the summary and report. Called as a Python function it prints as it always has.
+COMMAND_LINE = False
+
 
 def channels(
+    start_arg: Optional[str] = typer.Argument(
+        None, metavar="START", show_default=False,
+        help="The reactant: an xyz file or a SMILES string (or give --start, or --reaction)."),
+    end_arg: Optional[str] = typer.Argument(
+        None, metavar="END", show_default=False,
+        help="The product: an xyz file or a SMILES string (or give --end, or --reaction)."),
     start: Optional[str] = typer.Option(
         None, "--start", help="Path to the reactant-endpoint xyz file, or a SMILES string (or use --reaction)."),
     end: Optional[str] = typer.Option(
@@ -515,17 +526,26 @@ def channels(
         "twice) both sides share one pool and every IRC-verified step between two conformers is written to "
         "channels/. Off (default): ends of one molecule are not searched. Ends of different molecules: no effect.",
     ),
-    output: Path = typer.Option(
-        Path("mepd_channels_output"), "--output", "-o",
+    output: Optional[Path] = typer.Option(
+        None, "--output", "-o", show_default=False,
         help="Directory to write seed pools, per-seed trees, TS-opt+IRC "
         "results, classified channels/alternate-channels/offtarget-exit-"
-        "channels, and the completed byproduct network into.",
+        "channels, the report and the completed byproduct network into. "
+        "Default: a folder named after the reaction (e.g. C5H8O_to_C5H8O) in the current directory; "
+        "rerunning the same reaction continues in it, another reaction gets a folder of its own.",
     ),
 ) -> None:
-    """Multi-channel TS discovery for a fixed --start/--end pair: generate
-    alternate seed guesses (--method), run a recursive NEB/MSMEP for every
-    seed, optimize a TS and IRC for every resulting leaf, then classify by
-    walking the reaction graph those IRCs span.
+    """Find the ways from START to END (each an xyz file or a SMILES string):
+    sample both ends' conformers, search paths between pairs of them, optimize
+    a TS and run its IRC at each path's peak, and sort what connects into
+    channels. Writes a results folder with a report (report.html) and a
+    summary (summary.json).
+
+    Example: mepd channels 'C=CCOC=C' 'O=CCCC=C'
+
+    In detail: generate alternate seed guesses (--method), run a recursive
+    NEB/MSMEP for every seed, optimize a TS and IRC for every resulting leaf,
+    then classify by walking the reaction graph those IRCs span.
 
     A leaf whose IRC reconnects the requested --start/--end pair in one step
     is a channel, and lands in <output>/channels/ (deduplicated into
@@ -538,11 +558,13 @@ def channels(
     channel, and lands in <output>/offtarget-exit-channels/. Everything
     completed is also combined into one byproduct network at
     <output>/network.json."""
-    args = {k: getattr(v, "default", v) if isinstance(v, typer.models.OptionInfo) else v
+    args = {k: getattr(v, "default", v) if isinstance(v, typer.models.ParameterInfo) else v
             for k, v in dict(locals()).items()}   # called as a plain function: typer defaults
-    start, end, reaction = args["start"], args["end"], args["reaction"]
-    charge, multiplicity, output = args["charge"], args["multiplicity"], Path(args["output"])
+    start, end, reaction = _endpoint_inputs(args.get("start_arg"), args.get("end_arg"),
+                                            args["start"], args["end"], args["reaction"])
+    charge, multiplicity = args["charge"], args["multiplicity"]
     _check_endpoint_options(start, end, reaction)
+    explicit_output = args["output"] is not None
     options = ChannelsOptions(**{k: args[k] for k in ChannelsOptions.__dataclass_fields__})
     try:
         options.validate()
@@ -553,7 +575,8 @@ def channels(
 
     run_inputs = _open_run_inputs(args["inputs"])
     apply_options(run_inputs, options)
-    _echo_run_inputs_summary(run_inputs)
+    if not COMMAND_LINE:
+        _echo_run_inputs_summary(run_inputs)
 
     if reaction is not None:
         start_structure, end_structure = _reaction_endpoints(reaction, charge, multiplicity)
@@ -564,15 +587,23 @@ def channels(
         end_structure = _load_structure_from_smiles_or_xyz(end, charge, multiplicity)
     start_node = StructureNode(structure=start_structure)
     end_node = StructureNode(structure=end_structure)
+    identity = _reaction_identity(start, end, reaction, start_structure)
+    output = Path(args["output"]) if explicit_output else _default_output(start, end, reaction, identity)
+    _claim_output(output, identity)
 
-    print_log_on_stdout()
-    try:
-        run_channels(start_node, end_node, run_inputs, options, output, endpoints_are_guesses=guesses)
-    except InputsError as exc:
-        raise typer.BadParameter(str(exc))
-    except ChannelSearchError as exc:
-        typer.echo(str(exc))
-        raise typer.Exit(code=1)
+    if not COMMAND_LINE:
+        # Called as a Python function (tests, scripts): print the progress as it always has.
+        print_log_on_stdout()
+        try:
+            run_channels(start_node, end_node, run_inputs, options, output, endpoints_are_guesses=guesses)
+        except InputsError as exc:
+            raise typer.BadParameter(str(exc))
+        except ChannelSearchError as exc:
+            typer.echo(str(exc))
+            raise typer.Exit(code=1)
+    else:
+        _run_with_view(start_node, end_node, run_inputs, options, output, guesses,
+                       labels=_endpoint_labels(start, end, reaction), level=_level_name(args["inputs"]))
     if options.method in ("minmax", "gses") and options.minmax_rounds > 0 and not options.conformers_only:
         import sys
 
@@ -587,3 +618,196 @@ def channels(
             run_rounds(output, rounds=options.minmax_rounds, patience=options.minmax_patience, args=list(sys.argv),
                        charge=int(start_node.structure.charge), multiplicity=int(start_node.structure.multiplicity),
                        workers=int(options.workers) or available_cpus(), completion=options.minmax_completion)
+
+
+# ---------------------------------------------------------------- START END, the output folder, the view
+
+def _endpoint_inputs(start_arg, end_arg, start, end, reaction):
+    """The ends as given: START END by position, or --start/--end, or --reaction (one of the three).
+    A lone START holding '>>' is a reaction SMILES."""
+    if start_arg is None and end_arg is None:
+        return start, end, reaction
+    if start is not None or end is not None or reaction is not None:
+        raise typer.BadParameter("Give the reactant and product either as START END or with "
+                                 "--start/--end (or --reaction), not both.")
+    if end_arg is None:
+        if ">>" in start_arg:
+            return None, None, start_arg
+        raise typer.BadParameter("Give both START and END, each an xyz file or a SMILES string, "
+                                 "e.g. mepd channels 'C=CCOC=C' 'O=CCCC=C'.")
+    return start_arg, end_arg, None
+
+
+def _reaction_sides(start, end, reaction) -> tuple[str, str]:
+    if reaction is None:
+        return start, end
+    parts = reaction.split(">")
+    return parts[0], parts[-1]
+
+
+def _endpoint_labels(start, end, reaction) -> tuple[str, str]:
+    """How the header names the ends: the file name, or the SMILES as given."""
+    return tuple(Path(x).name if Path(x).is_file() else x for x in _reaction_sides(start, end, reaction))
+
+
+def _input_identity(text: str) -> dict:
+    """An end as the run was given it: a file by its contents (its own structure), a SMILES by its
+    canonical form (connectivity and stereochemistry)."""
+    import hashlib
+
+    fp = Path(text)
+    if fp.is_file():
+        return {"file": fp.name, "sha256": hashlib.sha256(fp.read_bytes()).hexdigest()}
+    from rdkit import Chem
+
+    mol = Chem.MolFromSmiles(text)
+    return {"smiles": Chem.MolToSmiles(mol) if mol is not None else text}
+
+
+def _reaction_identity(start, end, reaction, start_structure) -> dict:
+    a, b = _reaction_sides(start, end, reaction)
+    return {"start": _input_identity(a), "end": _input_identity(b),
+            "charge": int(start_structure.charge), "multiplicity": int(start_structure.multiplicity),
+            "given": {"start": a, "end": b}}
+
+
+def _same_reaction(a: dict, b: dict) -> bool:
+    keys = ("start", "end", "charge", "multiplicity")
+    return all(a.get(k) == b.get(k) for k in keys)
+
+
+def _side_name(text: str) -> str:
+    fp = Path(text)
+    if fp.is_file():
+        name = fp.stem
+    else:
+        name = ""
+        try:
+            from rdkit import Chem
+            from rdkit.Chem.rdMolDescriptors import CalcMolFormula
+
+            mol = Chem.MolFromSmiles(text)
+            name = CalcMolFormula(mol) if mol is not None else ""
+        except Exception:
+            pass
+    name = "".join(ch for ch in name.replace("+", "plus").replace("-", "minus") if ch.isalnum() or ch in "_.")
+    return name[:40] or "molecule"
+
+
+def _read_identity(folder: Path) -> Optional[dict]:
+    try:
+        return json.loads((folder / "reaction.json").read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _default_output(start, end, reaction, identity: dict) -> Path:
+    """<start>_to_<end> in the current directory (file names, or molecular formulas for SMILES): the
+    same reaction continues in its folder; another reaction that would get the same name gets _2, _3, ..."""
+    a, b = _reaction_sides(start, end, reaction)
+    base = f"{_side_name(a)}_to_{_side_name(b)}"
+    for k in range(1, 1000):
+        folder = Path(base if k == 1 else f"{base}_{k}")
+        if not folder.exists() or not any(folder.iterdir()):
+            return folder
+        held = _read_identity(folder)
+        if held is not None and _same_reaction(held, identity):
+            return folder
+    raise InputsError(f"No free output folder named {base}_<n>; give one with --output.")
+
+
+def _claim_output(output: Path, identity: dict) -> None:
+    """Mark `output` as this reaction's (reaction.json). A folder holding another reaction's results is
+    refused: its channel folders would be read as this reaction's. The same reaction continues in it."""
+    held = _read_identity(output)
+    if held is not None and not _same_reaction(held, identity):
+        g = held.get("given") or {}
+        raise InputsError(
+            f"{output} holds the results of {g.get('start', '?')} → {g.get('end', '?')} (reaction.json); "
+            f"this run is {identity['given']['start']} → {identity['given']['end']}. "
+            "Use another --output, or delete that folder.")
+    output.mkdir(parents=True, exist_ok=True)
+    if held is None:
+        (output / "reaction.json").write_text(json.dumps(identity, indent=2) + "\n")
+
+
+def _level_name(inputs: Optional[Path]) -> str:
+    """The level of theory, as the header and summary name it."""
+    text = Path(inputs).read_text() if inputs else ""
+    try:
+        from mepd.web.workspace import level_label
+
+        label = level_label(text)
+    except Exception:
+        label = "gxtb"
+    return {"gxtb": "g-xTB"}.get(label, label)
+
+
+def _run_with_view(start_node, end_node, run_inputs, options, output: Path, guesses: bool, *,
+                   labels: tuple[str, str], level: str) -> None:
+    """run_channels with the terminal view (mepd.cli_channels_view), then the summary
+    (summary.json), the report (report.html) and what was found."""
+    import importlib.util
+    import os
+    import time
+
+    import mepd
+    from mepd import provenance
+    from mepd.cli_channels_view import ChannelsView, build_summary, write_summary
+    from mepd.cpus import available_cpus
+    from mepd.orbitals import ORBITALS_ENV
+
+    os.environ.setdefault(ORBITALS_ENV, str(output / "orbitals"))   # as with --output: the report reads them
+    provenance.RUN_OUTPUT = output
+    t0 = time.monotonic()
+    view = ChannelsView(output, start=labels[0], end=labels[1], level=level, cpus=available_cpus(),
+                        endpoints_from_smiles=guesses)
+    error = early = None
+    try:
+        with view:
+            _echo_run_inputs_summary(run_inputs)       # into mepd.log
+            try:
+                early = run_channels(start_node, end_node, run_inputs, options, output,
+                                     endpoints_are_guesses=guesses)
+            except ChannelSearchError as exc:
+                error = str(exc)
+            result = None
+            if error is None and not early:
+                try:
+                    result = mepd.read_channels(output)
+                except Exception as exc:
+                    error = f"could not read the results ({type(exc).__name__}: {exc})"
+            view.search_done(result, error)
+            summary = None
+            if result is not None:
+                def make(report=None):
+                    s = build_summary(output, start=labels[0], end=labels[1], level=level,
+                                      wall_s=time.monotonic() - t0, report=report)
+                    write_summary(output, s)
+                    return s
+
+                summary = make()
+                if importlib.util.find_spec("mepd.channels_report") is not None:
+                    def report(progress):
+                        from mepd.channels_report import write_report
+
+                        fp = write_report(output, progress=progress)
+                        return fp.name
+                    view.stage("report", report)
+                summary = make(output / "report.html")
+            view.close_stages()
+            if summary is not None:
+                view.print_summary(summary)
+            elif early:
+                view._out(f"\nStopped after the conformers (--pools-only / --conformers-only): {output}/conformers/")
+            else:
+                view._out(f"\n{error}\nThe full log is in {output}/mepd.log.")
+    except InputsError as exc:
+        raise typer.BadParameter(str(exc))
+    except KeyboardInterrupt:
+        typer.echo(f"\nStopped. Rerun the same command to continue where it stopped (results in {output}/).",
+                   err=True)
+        raise typer.Exit(code=130)
+    if error is not None:
+        raise typer.Exit(code=1)
+

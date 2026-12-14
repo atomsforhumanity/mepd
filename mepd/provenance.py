@@ -172,12 +172,17 @@ def _flag_value(argv: Sequence[str], long: str, short: str) -> Optional[str]:
     return None
 
 
+# A command whose output folder is not on its command line (`mepd channels START END` picks one from
+# the reaction) names it here, so provenance.json still lands next to its outputs.
+RUN_OUTPUT: Optional[Path] = None
+
+
 def record_cli_run(argv: Sequence[str], started: _dt.datetime, returncode: int) -> Optional[Path]:
     """Called once per `mepd` process; never raises."""
     if os.environ.get("MEPD_NO_PROVENANCE"):
         return None
     try:
-        out = _flag_value(argv, "--output", "-o")
+        out = _flag_value(argv, "--output", "-o") or (str(RUN_OUTPUT) if RUN_OUTPUT is not None else None)
         if not out or not Path(out).exists():
             return None
         inputs = _flag_value(argv, "--inputs", "-i")
