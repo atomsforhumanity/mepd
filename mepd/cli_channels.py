@@ -603,7 +603,8 @@ def channels(
             raise typer.Exit(code=1)
     else:
         _run_with_view(start_node, end_node, run_inputs, options, output, guesses,
-                       labels=_endpoint_labels(start, end, reaction), level=_level_name(args["inputs"]))
+                       labels=_endpoint_labels(start, end, reaction), level=_level_name(args["inputs"]),
+                       n_smiles=sum(not Path(x).is_file() for x in _reaction_sides(start, end, reaction)))
     if options.method in ("minmax", "gses") and options.minmax_rounds > 0 and not options.conformers_only:
         import sys
 
@@ -744,7 +745,7 @@ def _level_name(inputs: Optional[Path]) -> str:
 
 
 def _run_with_view(start_node, end_node, run_inputs, options, output: Path, guesses: bool, *,
-                   labels: tuple[str, str], level: str) -> None:
+                   labels: tuple[str, str], level: str, n_smiles: int) -> None:
     """run_channels with the terminal view (mepd.cli_channels_view), then the summary
     (summary.json), the report (report.html) and what was found."""
     import importlib.util
@@ -761,7 +762,7 @@ def _run_with_view(start_node, end_node, run_inputs, options, output: Path, gues
     provenance.RUN_OUTPUT = output
     t0 = time.monotonic()
     view = ChannelsView(output, start=labels[0], end=labels[1], level=level, cpus=available_cpus(),
-                        endpoints_from_smiles=guesses)
+                        endpoints_from_smiles=n_smiles if guesses else 0)
     error = early = None
     try:
         with view:

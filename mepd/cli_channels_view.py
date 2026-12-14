@@ -90,6 +90,8 @@ class _ToLog:
         sys.stderr.flush()
         self.saved = (os.dup(1), os.dup(2))
         self.log = open(self.log_path, "ab", buffering=0)
+        stamp = time.strftime("%Y-%m-%d %H:%M:%S")
+        self.log.write(f"\n===== mepd {' '.join(sys.argv[1:])}  ({stamp}) =====\n".encode("utf-8", "replace"))
         os.dup2(self.log.fileno(), 1)
         os.dup2(self.log.fileno(), 2)
         self.term = os.fdopen(os.dup(self.saved[0]), "w", buffering=1, encoding="utf-8", errors="replace")
@@ -115,7 +117,7 @@ class _ToLog:
 class _Warnings(logging.Handler):
     """The progress loggers' warnings, for the view (this process only)."""
 
-    def __init__(self, sink: Callable[[str], None]):
+    def __init__(self, sink: Callable[[str, str], None]):
         super().__init__(level=logging.WARNING)
         self.sink, self.pid = sink, os.getpid()
 
@@ -123,11 +125,12 @@ class _Warnings(logging.Handler):
         if os.getpid() != self.pid:
             return
         try:
-            text = record.getMessage().strip()
+            raw = record.getMessage().strip()
+            text = raw
             for prefix in ("WARNING:", "Warning:"):
                 text = text.removeprefix(prefix).strip()
             if text and not text.startswith(NOT_WARNINGS):
-                self.sink(text)
+                self.sink(text, raw)
         except Exception:
             pass
 
@@ -137,7 +140,7 @@ class ChannelsView:
     `view.finish(...)`. See the module docstring."""
 
     def __init__(self, output: Path, *, start: str, end: str, level: str, cpus: int,
-                 endpoints_from_smiles: bool):
+                 endpoints_from_smiles: int):
         self.output = Path(output)
         self.start_label, self.end_label = start, end
         self.level, self.cpus = level, cpus
@@ -181,7 +184,10 @@ class ChannelsView:
         if not self.plain:
             from rich.live import Live
 
-            self._live = Live(self._render(), console=self._console, refresh_per_second=8, transient=False)
+            # redirect_stdout/stderr off: rich would otherwise print the search's own output (and that of
+            # the workers it forks, which inherit sys.stdout) above the stage lines instead of into the log
+            self._live = Live(self._render(), console=self._console, refresh_per_second=8, transient=False,
+                              redirect_stdout=False, redirect_stderr=False)
             self._live.__enter__()
         self._thread = threading.Thread(target=self._loop, name="mepd-channels-view", daemon=True)
         self._thread.start()
@@ -247,13 +253,13 @@ class ChannelsView:
             st.note, st.final = note, True
         self._refresh()
 
-    def _warn(self, text: str) -> None:
+    def _warn(self, text: str, raw: str) -> None:
         with self._lock:
             if text in self.warnings:
                 return
             self.warnings.append(text)
-            if self.plain:
-                self._out(f"  ! {text}")
+            if self.plain:     # as logged: mepd web picks warnings out of a job's stdout by their words
+                self._out(f"  ! {raw}")
             self._refresh()
 
     # ------------------------------------------------------------ files
@@ -273,7 +279,7 @@ class ChannelsView:
         with self._lock:
             st = self.stages["endpoints"]
             if st.state in ("running", "done") and not st.note:
-                st.note = "embedding from SMILES and minimizing" if self.from_smiles else "reading structures"
+                st.note = "embedding from SMILES and minimizing" if self.from_smiles else "reading the structures"
             if st.state == "done" or self.stages["conformers"].state != "waiting":
                 st.note, st.final = self._endpoints_note(), True
             conf = stats.get("conformers") or {}
@@ -321,8 +327,9 @@ class ChannelsView:
             self._flush_plain()
 
     def _endpoints_note(self) -> str:
-        note = "embedded from SMILES and minimized" if self.from_smiles else "read from the inputs"
-        note += f" at {self.level}"
+        note = {0: "read from the xyz files as given",
+                1: f"the SMILES end embedded in 3D; both ends minimized at {self.level}",
+                }.get(self.from_smiles, f"embedded from SMILES and minimized at {self.level}")
         mapping = self._fresh_json("atom_mapping.json")
         if mapping and mapping.get("n_candidates"):
             k = int(mapping["n_candidates"])
