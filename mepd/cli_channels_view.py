@@ -684,7 +684,7 @@ def summary_lines(s: dict, folder: str) -> list[str]:
             lines.append(f"  {_n(len(o), 'step')} from the reactant lead to other products (off-target exits).")
         lines.append("  More conformer pairs (--pairs-per-mechanism) or conformers (--n-conformers) search wider.")
     else:
-        what = [_n(len(d), "channel")] + ([_n(len(m), "multistep route")] if m else [])
+        what = ([_n(len(d), "channel")] if d else []) + ([_n(len(m), "multistep route")] if m else [])
         lines.append(f"[bold]Found {' and '.join(what)}[/bold]  {rxn}  [dim]({_fmt_s(s.get('wall_seconds'))})[/dim]")
         lines.append("")
         rows = [("", "barrier", "bonds broken", "bonds formed", "found by", "TS")]
