@@ -1,0 +1,62 @@
+{
+  "backend": "rdkit",
+  "workers": 6,
+  "conformers": {
+    "start": {
+      "backend": "rdkit",
+      "n_embed": 50,
+      "n_embedded_by_torsion_prefs": {
+        "etkdg": 50,
+        "none": 50
+      },
+      "n_generated": 100,
+      "n_in_window": 100,
+      "n_rejected_not_isomorphic": 0,
+      "n_distinct": 20,
+      "selection": "diverse",
+      "n_kept": 20,
+      "seconds": 0.503,
+      "minimize_seconds": 1.938,
+      "n_minimized": 20,
+      "n_same_minimum": 3,
+      "n_complex_degenerate_merged": 0,
+      "n_mirror_images_merged": 0,
+      "n_final": 17
+    },
+    "end": {
+      "backend": "rdkit",
+      "n_embed": 50,
+      "n_embedded_by_torsion_prefs": {
+        "etkdg": 50,
+        "none": 50
+      },
+      "n_generated": 100,
+      "n_in_window": 100,
+      "n_rejected_not_isomorphic": 0,
+      "n_distinct": 26,
+      "selection": "diverse",
+      "n_kept": 26,
+      "seconds": 0.659,
+      "minimize_seconds": 2.748,
+      "n_minimized": 26,
+      "n_same_minimum": 0,
+      "n_complex_degenerate_merged": 0,
+      "n_mirror_images_merged": 12,
+      "n_final": 14
+    }
+  },
+  "total_seconds": 32.189,
+  "n_pairs_possible": 238,
+  "n_pairs": 238,
+  "pair_atom_mapping_seconds": 1.985,
+  "n_mechanisms": 2,
+  "path_searches_per_mechanism": {
+    "break C13-O8 | form C10-C9": 3,
+    "break C13-O8 | form C13-C9": 3
+  },
+  "n_path_searches": 6,
+  "parallel_workers": 4,
+  "engine_parallel": 1,
+  "msmep_seconds": 23.15,
+  "ts_discovery_seconds": 0.701
+}
