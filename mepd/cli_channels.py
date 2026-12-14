@@ -752,6 +752,11 @@ def _run_with_view(start_node, end_node, run_inputs, options, output: Path, gues
                                      endpoints_are_guesses=guesses)
             except ChannelSearchError as exc:
                 error = str(exc)
+            except Exception as exc:     # a bug, not a finding: the traceback goes into mepd.log, one line here
+                import traceback
+
+                traceback.print_exc()
+                error = f"failed: {type(exc).__name__}: {exc}"
             result = None
             if error is None and not early:
                 try:
