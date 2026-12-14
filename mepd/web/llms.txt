@@ -38,8 +38,10 @@ Each one runs as written from an empty folder with the environment above active.
 # Path between two structures, with each step's TS and IRC (about 1 min)
 mepd run --reaction "C=CCOC=C>>O=CCCC=C" --recursive --use-tsopt --irc -o claisen_path
 
-# Channel search: conformers x mechanisms, TS + IRC each, sorted (about 30 s)
-mepd channels --reaction "C=CCOC=C>>O=CCCC=C" --n-conformers 3 -o claisen_channels
+# Channel search: conformers x mechanisms, TS + IRC each, sorted (about 1 min). START END are
+# xyz files or SMILES. Piped, it prints one line per stage; the results (summary.json, report.html,
+# channels/) go to a folder named after the reaction unless -o names one.
+mepd channels 'C=CCOC=C' 'O=CCCC=C' -o claisen_channels
 
 # TS + IRC from a guess (seconds): here the TS of the first channel found above
 mepd ts --guess claisen_channels/channels/channel_0/ts.xyz --irc -o claisen_ts

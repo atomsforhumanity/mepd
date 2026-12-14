@@ -76,6 +76,27 @@ CC=/tmp/cxx14 CXX=/tmp/cxx14 CONDA_DEFAULT_ENV=homebrew CONDA_PREFIX=/opt/homebr
 uv caches the built wheel, so later syncs need none of this until the cache is cleared or the
 `vina` version changes.
 
+## First run
+
+```bash
+mepd channels 'C=CCOC=C' 'O=CCCC=C'      # START END: each an xyz file or a SMILES string
+```
+
+The terminal shows each stage of the search as it runs (endpoints, conformers, pairs, path
+searches, transition states, channels), each with a checkmark and what it found once it is done,
+then the channels it found with their barriers. The results go to a folder named after the reaction
+(here `C5H8O_to_C5H8O/`):
+
+| File | What it holds |
+|---|---|
+| `report.html` | the reaction report, for a browser |
+| `summary.json` | what was found, for scripts and agents |
+| `channels/channel_<k>/` | each channel's `ts.xyz` and `irc.xyz` |
+| `mepd.log` | everything the run printed |
+
+Running the same command again continues in that folder; `-o` names another. An AI agent can run
+it the same way: piped, each stage prints one plain line, and `summary.json` holds the results.
+
 ## Quick Start
 
 ```python
