@@ -104,6 +104,26 @@ def test_missing_pieces_say_so(run):
     assert "This IRC has no energies." in page
 
 
+def test_unreadable_irc_is_reported_not_raised(run):
+    fp = run / "channels" / "channel_0" / "irc.xyz"
+    text = fp.read_text()
+    fp.write_text(text[: len(text) // 2 + 7])                 # cut mid-frame
+    page = channels_report.write_report(run).read_text()
+    assert "its files could not be read" in page
+    assert 'id="direct-2-1"' in page                          # the other channel is still drawn in full
+
+
+def test_ts_frame_without_energies(run):
+    # No IRC energies: the TS frame is the one most like ts.xyz, not the first.
+    import numpy as np
+
+    e = np.loadtxt(run / "channels" / "channel_1" / "irc.energies")
+    (run / "channels" / "channel_1" / "irc.energies").unlink()
+    data = _data(channels_report.write_report(run).read_text())
+    step = data["steps"][1]
+    assert step["frame"][step["ts_pos"]] == int(np.argmax(e))
+
+
 def test_multistep_route_listed(run):
     # A route laid out as channel_search writes one (alternate-channels/alternate_channel_0/step_0 + path.txt),
     # made here from the Claisen channel: a synthetic layout, to exercise the reader and the table.
