@@ -814,6 +814,8 @@ def _run_with_view(start_node, end_node, run_inputs, options, output: Path, gues
                     result = mepd.read_channels(output)
                 except Exception as exc:
                     error = f"could not read the results ({type(exc).__name__}: {exc})"
+            if early:
+                view.skip("pairs")
             view.search_done(result, error)
             summary = None
             if result is not None:

@@ -520,6 +520,13 @@ class ChannelsView:
                 elif ch.state == "running":
                     self._end("channels", "done", "")
 
+    def skip(self, key: str) -> None:
+        """A stage the run stopped before (--pools-only stops as Pairs begins)."""
+        with self._lock:
+            st = self.stages[key]
+            if st.state in ("waiting", "running") and not st.final:
+                st.state = "skipped"
+
     def close_stages(self) -> None:
         """Stop the live lines (before the final summary prints below them)."""
         with self._lock:
