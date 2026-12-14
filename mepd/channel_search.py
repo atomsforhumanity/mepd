@@ -38,6 +38,7 @@ from mepd.cli_common import (
     _pair_ts_guess_tasks,
     _run_msmep_pairs,
 )
+from mepd import stages
 from mepd.errors import InputsError
 from mepd.inputs import NetworkInputs, RunInputs
 from mepd.cpus import available_cpus
@@ -1473,6 +1474,7 @@ def run_channels(
         return run_minmax(start_node, end_node, run_inputs, options, output, conformer_inputs, stats,
                           _write_stats)
 
+    stages.enter("conformers")
     # Saved final pools of an earlier run (same sampler settings and level of
     # theory; the caller decides): used as is, not re-sampled or re-minimized.
     endpoints = {"start": start_node, "end": end_node}
@@ -1616,6 +1618,7 @@ def run_channels(
     for label in pools:
         stats["conformers"][label]["n_mirror_images_merged"] = n_mirrors if label == mirror_side else 0
         stats["conformers"][label]["n_final"] = len(pools[label])
+    stages.enter("pairs")
     # A rerun into this folder must number its pairs as the earlier run did: finished pairs are found (and their
     # TSs reloaded) by their pair_i_j folders, so another choice of conformers would attach them to other pairs.
     keep = read_keep_conformers(options.keep_conformers) if options.keep_conformers is not None else None
@@ -1910,11 +1913,13 @@ def run_channels(
             energies.append(floor_before_keep)
         run_inputs.path_min_inputs.network_floor_hartree = min(energies)
         stats["network_floor_hartree"] = min(energies)
+    stages.enter("search")
     _run_msmep_pairs(
         structures, candidates, pairs_dir, run_inputs,
         parallel=parallel, parallel_workers=parallel_workers, workers=workers,
         follow_up=follow_up,
     )
+    stages.enter("classify")
     stats["msmep_seconds"] = round(time.perf_counter() - t0, 3)
     if search_deadline is not None:
         stats["search_budget_reached"] = time.time() > search_deadline

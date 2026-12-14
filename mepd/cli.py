@@ -101,6 +101,9 @@ class _MepdApp(typer.Typer):
 
         started, code = _dt.datetime.now(_dt.timezone.utc), 1
         set_orbitals = _keep_orbitals(kwargs.get("args") or (args[0] if args else sys.argv[1:]))
+        import mepd.cli_channels
+
+        mepd.cli_channels.COMMAND_LINE = True     # `mepd channels` shows its stage view
         try:
             result = super().__call__(*args, **kwargs)
             code = 0
