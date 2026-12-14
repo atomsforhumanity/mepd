@@ -44,7 +44,8 @@ log = logging.getLogger("mepd.channels_report")
 
 KCAL = 627.509474           # kcal/mol per Hartree
 BOHR = 0.529177210903       # Angstrom
-MAX_FRAMES = 200            # IRC frames per channel whose bond orbitals are built and followed (spread along the path; mepd web follows up to 400)
+MAX_FRAMES = 400            # IRC frames per channel whose bond orbitals are built and followed (mepd web's limit;
+#                            longer IRCs: this many, spread along the path)
 MAX_DETAIL = 8              # channels (and multistep steps) drawn in full: 3D viewer, orbitals, 2D arrows
 MAX_ARROWS = 6              # arrows drawn per channel, as mepd web draws at most six
 MAX_CONFORMERS_3D = 60      # conformers per end carried into the 3D viewer
@@ -119,6 +120,7 @@ class _Step:
     n_alternatives: int = 0
     orbitals: Optional[dict] = None  # the arrow-pushing data (see _orbital_paths)
     orbital_error: Optional[str] = None
+    error: Optional[str] = None      # the step's files could not be read
 
     @property
     def pairs(self) -> set:
@@ -126,9 +128,17 @@ class _Step:
 
     @property
     def ts_index(self) -> Optional[int]:
-        if self.energies is None or len(self.energies) != len(self.frames):
+        """The IRC frame of the TS: its highest; without energies, the frame most like ts.xyz (by
+        interatomic distances, so no alignment is needed)."""
+        if not self.frames:
             return None
-        return int(np.argmax(self.energies))
+        if self.energies is not None and len(self.energies) == len(self.frames):
+            return int(np.argmax(self.energies))
+        if self.ts is None or len(self.ts) != len(self.frames[0]):
+            return None
+        d = lambda x: np.linalg.norm(x[:, None, :] - x[None, :, :], axis=2)
+        dt = d(self.ts)
+        return int(np.argmin([np.abs(d(f) - dt).max() for f in self.frames]))
 
 
 @dataclass(eq=False)
@@ -188,22 +198,32 @@ def _read_step(folder: Path, prev_graph: Optional[set], charge: int) -> _Step:
     return step
 
 
+def _safe_step(folder: Path, prev_graph: Optional[set], charge: int) -> _Step:
+    """A step read from its folder; one whose files cannot be read carries the reason instead."""
+    try:
+        return _read_step(folder, prev_graph, charge)
+    except Exception as exc:
+        log.warning("could not read %s: %s", folder, exc)
+        return _Step(folder=folder, symbols=[], ts=None, ts_energy=None, frames=[], energies=None, members=[],
+                     error=f"{type(exc).__name__}: {exc}"[:200])
+
+
 def _read_routes(output: Path, start_graph: Optional[set], charge: int) -> list[_Route]:
     routes = []
     for k, d in enumerate(_numbered(output / "channels", "channel"), start=1):
-        routes.append(_Route("direct", d, [_read_step(d, start_graph, charge)], number=k))
+        routes.append(_Route("direct", d, [_safe_step(d, start_graph, charge)], number=k))
     for k, d in enumerate(_numbered(output / "alternate-channels", "alternate_channel"), start=1):
         lines = (d / "path.txt").read_text().splitlines() if (d / "path.txt").is_file() else []
         species = [ln.strip().removeprefix("-> ").strip() for ln in lines[1:]
                    if ln.startswith("  ") and not ln.strip().startswith("step_")]
         steps, prev = [], start_graph
         for s in _numbered(d, "step"):
-            st = _read_step(s, prev, charge)
+            st = _safe_step(s, prev, charge)
             steps.append(st)
             prev = _bonds(st.symbols, st.frames[-1], charge) if st.frames else None
         routes.append(_Route("multistep", d, steps, species=species, number=k))
     for k, d in enumerate(_numbered(output / "offtarget-exit-channels", "offtarget_exit_channel"), start=1):
-        routes.append(_Route("offtarget", d, [_read_step(d, start_graph, charge)], number=k))
+        routes.append(_Route("offtarget", d, [_safe_step(d, start_graph, charge)], number=k))
     return routes
 
 
@@ -270,6 +290,8 @@ def _level(prov: Optional[dict], index: list) -> tuple[str, Optional[str]]:
     labels = Counter((e["label"], e["method"]) for e in index if e.get("label"))
     if labels:
         (label, method), _ = labels.most_common(1)[0]
+        if method == "axtb" and label != "g-xTB":     # axtb single points here run g-xTB only
+            method = "gfn2" if label == "GFN2-xTB" else None
         return label, method
     try:
         from mepd.inputs import RunInputs
@@ -352,6 +374,11 @@ def _path_label(o: dict, symbols: list) -> str:
     return f"{a} → {b}" if a != b else f"{a} (polarizes)"
 
 
+def _length(centres: list) -> Optional[float]:
+    known = [c for c in centres if c is not None]
+    return float(np.linalg.norm(np.subtract(known[-1], known[0]))) if len(known) >= 2 else None
+
+
 def _orbital_paths(output: Path, step: _Step, charge: int, multiplicity: int, method: Optional[str],
                    colors: list, say: Callable[[str], None], what: str) -> dict:
     """Bond orbitals of up to MAX_FRAMES IRC frames (spread along the path, ends and TS kept), followed
@@ -382,7 +409,7 @@ def _orbital_paths(output: Path, step: _Step, charge: int, multiplicity: int, me
         o = F["orbitals"][t]
         arrows.append({"id": t, "name": _path_label(o, step.symbols), "color": colors[k % len(colors)],
                        "start": o["start"], "end": o["end"], "centre": o["centre"], "moved": o["moved"],
-                       "max_moved": o["max_moved"], "matched": o["matched"],
+                       "max_moved": o["max_moved"], "matched": o["matched"], "length": _length(o["centre"]),
                        "polarizes": _orbital_label(o["start"], o["spin"], step.symbols)
                        == _orbital_label(o["end"], o["spin"], step.symbols)})
     return {"picked": picked, "arrows": arrows, "n_active": len(F["active"]), "n_orbitals": len(F["orbitals"]),
@@ -701,7 +728,7 @@ p{margin:6px 0}.meta,.note{color:var(--muted);font-size:.85rem}.note{font-size:.
   border:1px solid var(--line);border-radius:10px;padding:8px 12px}.stat b{display:block;font-size:1.3rem;
   font-variant-numeric:tabular-nums}.stat span{font-size:.78rem;color:var(--muted)}
 .plot{color:var(--ink)}.plot svg{display:block;width:100%;height:auto}
-.diagram svg{max-width:760px;margin:0 auto}
+.diagram svg{max-width:760px;margin:0 auto}.strip svg{max-width:680px;margin:0 auto}
 .tablewrap{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:.85rem}
 th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);vertical-align:top}
 th{color:var(--muted);font-weight:600}th.num,td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -723,7 +750,7 @@ button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 dl.files dd{margin:0 0 0 18px;font-size:.85rem;color:var(--muted)}footer{margin-top:28px;font-size:.75rem;color:var(--muted)}
 .term{font-weight:600}
 @media print{body{background:#fff}main{max-width:none;padding:0}.bar,.noprint{display:none!important}
-  .card,section.ch{break-inside:avoid}.viewer{height:260px}h2{break-after:avoid}}
+  .card,section.ch{break-inside:avoid}.viewer{height:260px}.viewer:empty{display:none}h2{break-after:avoid}}
 """
 
 _JS = r"""
@@ -731,12 +758,18 @@ _JS = r"""
 const D = JSON.parse(document.getElementById('data').textContent);
 const have3d = typeof $3Dmol !== 'undefined';
 if (!have3d) document.querySelectorAll('.viewer').forEach((el) => { el.outerHTML = '<p class="note">The 3D viewer did not load in this browser.</p>'; });
+const pending = new Set();
 function lazily(el, start){
   if (!el) return;
   if (!('IntersectionObserver' in window)) { start(); return; }
-  const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) { io.disconnect(); start(); } }, {rootMargin:'300px'});
+  let done = false;
+  const go = () => { if (done) return; done = true; io.disconnect(); pending.delete(go); start(); };
+  const io = new IntersectionObserver((es) => { if (es.some((e) => e.isIntersecting)) go(); }, {rootMargin:'300px'});
+  pending.add(go);
   io.observe(el);
 }
+// Printing: every viewer drawn, not only those scrolled to.
+window.addEventListener('beforeprint', () => { [...pending].forEach((go) => go()); });
 const style = {stick:{radius:0.14}, sphere:{scale:0.25}};
 // Conformers: one viewer, a side selector, previous / next, and the dots of the strip plot.
 const C = D.conformers;
@@ -871,12 +904,22 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
     prov = _json_file(output / "provenance.json") or {}
     index = _orbital_index(output)
     level, orb_method = _level(prov, index)
-    pools = {s: _read_pool(output, s) for s in ("start", "end")}
+    pools, pool_errors = {}, {}
+    for side in ("start", "end"):
+        try:
+            pools[side] = _read_pool(output, side)
+        except Exception as exc:
+            log.warning("could not read the %s conformers: %s", side, exc)
+            pools[side], pool_errors[side] = None, f"{type(exc).__name__}: {exc}"[:200]
     ref = float(pools["start"].energies.min()) if pools["start"] and pools["start"].energies is not None else None
     end_ref = float(pools["end"].energies.min()) if pools["end"] and pools["end"].energies is not None else None
     start_low = int(np.argmin(pools["start"].energies)) if ref is not None else 0
     end_low = int(np.argmin(pools["end"].energies)) if end_ref is not None else 0
-    start_graph = _bonds(pools["start"].symbols, pools["start"].frames[start_low], charge) if pools["start"] else None
+    try:
+        start_graph = _bonds(pools["start"].symbols, pools["start"].frames[start_low], charge) if pools["start"] else None
+    except Exception as exc:
+        log.warning("no bond graph for the start: %s", exc)
+        start_graph = None
     routes = _read_routes(output, start_graph, charge)
     rel = lambda e: None if e is None or ref is None else (e - ref) * KCAL
     hues = _hues()
@@ -973,7 +1016,7 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
         cmd = f'<p class="note">Command: <code>{_e(" ".join(argv))}</code></p>' if argv else ""
         return (f'<div class="eq">{header()}</div><p class="meta">{" · ".join(meta)}</p><p>{sentence}</p>'
                 f'<div class="stats">{"".join(f"<div class=stat><b>{_e(v)}</b><span>{_e(t)}</span></div>" for v, t in tiles)}</div>'
-                f'{cmd}<p class="note"><span class="term">Energies</span> are {_e(level)} electronic energies (no zero-point or '
+                f'{cmd}{defs}<p class="note"><span class="term">Energies</span> are {_e(level)} electronic energies (no zero-point or '
                 f'thermal corrections) in kcal/mol, measured from the lowest start conformer unless a label says otherwise.</p>')
 
     # ---------------- conformers
@@ -986,21 +1029,33 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
             c = cs.get(side) or {}
             p = pools[side]
             span = (p.energies.max() - p.energies.min()) * KCAL if p is not None and p.energies is not None else None
-            rows.append(f'<tr><td>{side}</td><td class="num">{c.get("n_generated", "—")}</td>'
-                        f'<td class="num">{c.get("n_distinct", "—")}</td><td class="num">{c.get("n_kept", "—")}</td>'
-                        f'<td class="num">{c.get("n_final", len(p.frames) if p else "—")}</td>'
+            merged = [c.get(k) for k in ("n_same_minimum", "n_complex_degenerate_merged", "n_mirror_images_merged")]
+            merged = sum(x for x in merged if isinstance(x, int)) if any(isinstance(x, int) for x in merged) else None
+            dash = lambda v: "—" if v is None else v
+            rows.append(f'<tr><td>{side}</td><td class="num">{dash(c.get("n_generated"))}</td>'
+                        f'<td class="num">{dash(c.get("n_distinct"))}</td><td class="num">{dash(c.get("n_minimized"))}</td>'
+                        f'<td class="num">{dash(merged)}</td><td class="num">{len(p.frames) if p else "—"}</td>'
                         f'<td class="num">{_kcal(span, False) if span is not None else "—"}</td></tr>')
         table = ('<div class="tablewrap"><table><thead><tr><th>End</th><th class="num">generated</th>'
-                 '<th class="num">distinct</th><th class="num">kept for minimization</th><th class="num">after minimization</th>'
-                 '<th class="num">energy span, kcal/mol</th></tr></thead><tbody>' + "".join(rows) + "</tbody></table></div>")
+                 '<th class="num">distinct</th><th class="num">minimized</th><th class="num">merged</th>'
+                 '<th class="num">searched</th><th class="num">energy span, kcal/mol</th></tr></thead><tbody>'
+                 + "".join(rows) + "</tbody></table></div>"
+                 '<p class="note">Generated: embedded geometries; distinct: left after removing duplicates; minimized: '
+                 f'optimized at {_e(level)}; merged: dropped after minimization as the same minimum as another, the '
+                 'same molecules placed differently, or a mirror image (mirror images are merged on one side only); '
+                 'searched: the conformers in conformers/start.xyz and end.xyz (stats.json, conformers).</p>')
         strip = _strip_svg([pools["start"], pools["end"]])
         buttons = "".join(f'<button class="conf-side" data-side="{s}">{s}</button>' for s in ("start", "end") if pools[s])
         viewer = (f'<div class="viewer" id="conf-viewer"></div><div class="bar noprint">{buttons}'
                   f'<button id="conf-prev">◀</button><button id="conf-next">▶</button><span class="note" id="conf-label"></span></div>')
+        n_p, n_all = stats.get("n_pairs"), stats.get("n_pairs_possible")
+        pairs = (f" The search compared {n_p} of the {n_all} possible start–end pairs, so the channels it finds "
+                 f"depend on these sets." if n_p is not None and n_all is not None else "")
+        broken_pools = "".join(f'<p class="missing">The {k} conformers could not be read ({_e(v)}).</p>'
+                               for k, v in pool_errors.items())
         return (f'<p><span class="term">Conformers</span> are the different 3D shapes each end takes by rotating about '
-                f'single bonds. The search pairs every start conformer with every end conformer, so the channels it finds '
-                f'depend on these sets.</p><div class="card">{table}</div>'
-                f'<div class="card"><div class="plot">{strip or "<p class=missing>No conformer energies were written.</p>"}</div>'
+                f'single bonds.{pairs}</p>{broken_pools}<div class="card">{table}</div>'
+                f'<div class="card"><div class="plot strip">{strip or "<p class=missing>No conformer energies were written.</p>"}</div>'
                 f'<p class="note">Each dot is one kept conformer, {_e(level)}; click one to show it below.</p>'
                 f'<div class="confview">{viewer}</div></div>')
 
@@ -1048,6 +1103,12 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
             tag = ' <span class="badge">lowest</span>' if r is lowest else ""
             link = f'<a href="#{_uid(r, 0)}">{_e(r.name)}</a>' if any(x is r for x, _, _ in detail) else _e(r.name)
             notes = []
+            if r_end is not None:
+                notes.append(f"IRC reactant end {_kcal(r_end)} kcal/mol")
+            for n, st in enumerate(r.steps):
+                if st.error:
+                    notes.append(f"step {n + 1} could not be read ({_e(st.error)})" if len(r.steps) > 1
+                                 else f"its files could not be read ({_e(st.error)})")
             if r.kind == "multistep" and r.species:
                 notes.append("via " + " → ".join(f'<span class="mono">{_e(x)}</span>' for x in r.species))
             if r.kind == "offtarget" and first.connects:
@@ -1057,15 +1118,16 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
             notes.append(f'<span class="mono">{_e(str(r.folder.relative_to(output)))}/</span>')
             rows.append(f'<tr class="main"><td class="nm">{sw}{link}{tag}</td><td>{kind}</td>'
                         f'<td class="num">{_kcal(rel(r.ts_energy))}</td>'
-                        f'<td class="num">{_kcal(r_end)}</td><td class="num">{_kcal(p_end)}</td>'
+                        f'<td class="num">{_kcal(p_end)}</td>'
                         f'<td>{broken}</td><td>{formed}</td><td class="num">{len(r.pairs) or "—"}</td></tr>'
-                        f'<tr class="sub"><td colspan="8" class="note">{" · ".join(notes)}</td></tr>')
+                        f'<tr class="sub"><td colspan="7" class="note">{" · ".join(notes)}</td></tr>')
         out.append('<div class="card tablewrap"><table class="chan"><thead><tr><th>Channel</th><th>Kind</th>'
-                   '<th class="num">Barrier ΔE‡</th><th class="num">IRC reactant end</th><th class="num">IRC product end</th>'
+                   '<th class="num">Barrier ΔE‡</th><th class="num">Reaction energy ΔE</th>'
                    '<th>Bonds that break</th><th>Bonds that form</th><th class="num">Pair searches</th>'
                    '</tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>')
         out.append(f'<p class="note">kcal/mol from the lowest start conformer, {_e(level)}. Barrier: the channel\'s (highest) '
-                   f'transition state. IRC ends: the two minima its IRC reaches, reactant side first. Atoms are numbered '
+                   f'transition state. Reaction energy: the product end of its (last) IRC; the line below gives the reactant '
+                   f'end, which can lie above zero when the IRC reaches another conformer. Atoms are numbered '
                    f'as in the folder\'s xyz files (from 1); bonds are read from interatomic distances at the IRC ends. '
                    f'Multistep routes list bonds per step (1:, 2:, ...). Pair searches: how many start–end conformer pairs '
                    f'led to this transition state (members.txt). The folder holds its files.'
@@ -1084,12 +1146,14 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
 
     # ---------------- per channel
     def per_channel() -> str:
+        from mepd import bond_orbitals as bo
+
         if not detail:
             return '<p class="missing">No channel has an IRC to show.</p>'
         out = ['<p><span class="term">Arrow pushing from the wavefunction.</span> Along the IRC, the filled orbitals are '
                'rotated into <span class="term">intrinsic bond orbitals</span> (IBOs, Knizia 2013): one orbital per bond '
                'and per lone pair, as in a Lewis structure. Each one is followed from frame to frame by its overlap with '
-               'the previous frame\'s. Most stay put; the few whose share on the atoms changes by 0.1 or more are the '
+               f'the previous frame\'s. Most stay put; the few whose share on the atoms changes by {bo.ACTIVE:g} or more are the '
                'curly arrows of the mechanism (Knizia &amp; Klein 2015). An arrow runs from where the electron pair sits '
                'at the reactant end (tail) to where it sits at the product end (head). In 3D it is the path of the '
                'orbital\'s charge center; in 2D it is drawn on the reactant end. "Moved" is the share of the pair that '
@@ -1102,6 +1166,8 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
         return "".join(out)
 
     def _channel_card(r: _Route, n: int, s: _Step) -> str:
+        from mepd import bond_orbitals as bo
+
         uid = _uid(r, n)
         title = r.name + (f", step {n + 1} of {len(r.steps)}" if len(r.steps) > 1 else "")
         sub = []
@@ -1129,7 +1195,7 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
         if orb is None:
             arrow_block = f'<p class="missing">No bond orbitals for this channel: {_e(s.orbital_error or "not computed")}.</p>'
         elif not orb["arrows"]:
-            arrow_block = (f'<p class="missing">No bond or lone pair changes by 0.1 or more along this IRC '
+            arrow_block = (f'<p class="missing">No bond or lone pair changes by {bo.ACTIVE:g} or more along this IRC '
                            f'({orb["n_orbitals"]} orbitals followed).</p>')
         else:
             legend = "".join(
@@ -1150,6 +1216,9 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
             if orb["single_points"]:
                 src.append(f'{orb["single_points"]} from single points at {_e(level)} made for this report')
             failed = f' No orbitals at {len(orb["failed"])} frame(s).' if orb["failed"] else ""
+            if len(orb["picked"]) < len(s.frames) and any(a["matched"] < 0.8 for a in orb["arrows"]):
+                failed += (" Some orbitals are loosely followed and not every frame was used: their names can "
+                           "depend on the frames used.")
             moved = (f'<h3>Arrows</h3><ul class="legend">{legend}</ul><div class="plot">{_moved_svg(s, orb, uid)}</div>'
                      f'<p class="note">Share of each electron pair moved to other atoms along the IRC. Arrows that '
                      f'rise together change in step; one that rises earlier runs ahead within this elementary step. '
@@ -1161,10 +1230,13 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
                            f'numbers are the atom numbers. Each arrow starts at a dot, where the pair sits at the '
                            f'reactant end (a bond\'s middle, or beside an atom for a lone pair), and ends where it sits at '
                            f'the product end. Same orbitals, names and colors as in 3D.</p></div></div>')
+        spans = [a["length"] for a in (orb or {}).get("arrows", []) if a.get("length") is not None]
+        length = (f" Arrows are short (here {min(spans):.1f}–{max(spans):.1f} Å from tail to head): zoom in."
+                  if spans else "")
         return (f'<section class="ch" id="{uid}"><h3>{_e(title)}</h3><p class="note">{_e(" · ".join(sub))}</p>'
                 f'<div class="card"><div class="grid2"><div>{viewer}<p class="note">The IRC in 3D, reactant end first, '
                 f'opened at the TS. With the arrows on, each line is the path of a changing orbital\'s charge center, '
-                f'and the dot is where its electron pair is at this frame (arrows are short: a pair moves 0.5–1 Å).</p></div>'
+                f'and the dot is where its electron pair is at this frame.{length}</p></div>'
                 f'<div><div class="plot">{profile}</div><p class="note">IRC energy, kcal/mol from the lowest start '
                 f'conformer.</p>{moved}</div></div></div><div class="card">{arrow_block}</div></section>')
 
@@ -1201,7 +1273,7 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
     sections = [
         _section("The reaction", "reaction", head_block),
         _section("Conformers of each end", "conformers", conformers),
-        _section("Channels found", "channels", lambda: defs + channel_table()),
+        _section("Channels found", "channels", channel_table),
         _section("Each channel: TS, IRC and arrow pushing", "detail", per_channel),
         _section("Files", "files", files),
     ]
