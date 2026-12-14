@@ -88,9 +88,9 @@ def test_summary_says_what_was_found_and_where():
     none = plain(_summary())
     assert "No route found from A → B" in none and "out/" in none
     two = plain(_summary(channels=[
-        {"name": "channel_0", "barrier_kcal": 30.0, "steps": [_step(30.0, ["C1–O2"], ["C3–C4"], 3)]},
-        {"name": "channel_1", "barrier_kcal": 34.5, "steps": [_step(34.5, ["C1–O2"], ["C3–C4"], 1)]}]))
-    assert "Found 2 channels" in two and "30.0" in two and "3 searches" in two and "1 search " in two + " "
+        {"name": "channel_0", "label": "Channel 1", "barrier_kcal": 30.0, "steps": [_step(30.0, ["C1–O2"], ["C3–C4"], 3)]},
+        {"name": "channel_1", "label": "Channel 2", "barrier_kcal": 34.5, "steps": [_step(34.5, ["C1–O2"], ["C3–C4"], 1)]}]))
+    assert "Found 2 channels" in two and "Channel 2" in two and "30.0" in two and "3 searches" in two and "1 search " in two + " "
     assert "TS conformers of one mechanism" in two
     assert "Searched 4 of 6 conformer pairs" in two
     assert "reaction energy -5.0 kcal/mol" in two

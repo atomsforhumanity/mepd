@@ -973,7 +973,7 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
 
     def head_block() -> str:
         m = prov.get("mepd") or {}
-        version = m.get("version") or "unknown"
+        version = m.get("version") or _installed_version()
         commit = f" ({m['commit'][:8]}{', modified' if m.get('dirty') else ''})" if m.get("commit") else ""
         when = (prov.get("finished") or prov.get("started") or "").replace("T", " ").split("+")[0]
         wall = prov.get("wall_s") if prov.get("wall_s") is not None else stats.get("total_seconds")
@@ -1294,7 +1294,7 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
     except Exception:
         three = ""
     payload = json.dumps(data, separators=(",", ":"), default=float).replace("</", "<\\/")
-    version = (prov.get("mepd") or {}).get("version") or "unknown"
+    version = (prov.get("mepd") or {}).get("version") or _installed_version()   # provenance.json comes later
     took = time.time() - t0
     page = f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
@@ -1349,3 +1349,12 @@ def _conformer_data(pools: dict) -> dict:
         out[side] = {"xyz": [_xyz_text(p.symbols, f) for f in keep], "kcal": rel[:len(keep)], "total": len(p.frames),
                      "lowest": low if low < len(keep) else 0}
     return out
+
+
+def _installed_version() -> str:
+    try:
+        from importlib.metadata import version
+
+        return version("mepd")
+    except Exception:
+        return "unknown"
