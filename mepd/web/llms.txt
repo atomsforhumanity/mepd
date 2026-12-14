@@ -128,7 +128,7 @@ A profile (`-i profile.toml`, the same file in the CLI, the API's `engine_from_p
 - `engine_name = "gxtb"`: g-xTB 2.0.1, in process through axtb when it is installed (the default install on Linux x86_64, with analytic Hessians); otherwise the g-xTB program, downloaded on first use. Minimizations, TS searches and IRCs use qcopt.
 - `path_min_method = "FSM-TS"`: the freezing string method grows a path, its peak is optimized to a TS, and a pseudo-IRC (one Hessian, a push both ways, two minimizations) checks that the TS joins the two ends. If it doesn't, the pair is searched again with the fallback (`[path_min_inputs] fallback = "GSM"`, which becomes NEB when no `gsm` program is installed). Others: `NEB`, `FNEB`, `GSM`, `MLPGI`, `NEB-DLF`, `GEOMETRIC-NEB`.
 - `[ts_inputs]`: `fmax = 0.001` (eV/Å), `maxiter = 1000`, `imaginary_cutoff_cm = 10`, `check_frequencies = true`.
-- Channels: `--n-conformers 50` per end (RDKit ETKDG; `--backend crest` for CREST), `--pairs-per-mechanism 3`, mechanisms from SLAPMapper atom mappings, pairs ranked by `--atom-mapping-metric snap-gi-xtb`.
+- Channels: `--n-conformers 50` per end (RDKit ETKDG; `--backend crest` for CREST), `--pairs-per-mechanism 3`, mechanisms from SLAPMapper atom mappings, pairs ranked by endpoint RMSD (`--atom-mapping-metric endpoint-rmsd`; the GI-based scorings are opt-in).
 
 Other levels:
 

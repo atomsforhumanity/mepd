@@ -336,7 +336,7 @@ class ChannelsParams(Params):
         labels={"slap": "SLAPMapper", "mappa": "MAPPA"},
         option_modules={"mappa": ("mappa", "MAPPA-AAM: pip install it, or put its src on PYTHONPATH")})
     atom_mapping_metric: AtomMappingMetric = P(
-        "snap-gi-xtb", "Mapping metric", _MAPPING_METRIC_HELP,
+        "endpoint-rmsd", "Mapping metric", _MAPPING_METRIC_HELP,
         cli="--atom-mapping-metric", group="Pairs", advanced=True,
         requires="atom_mapping;search=all", labels=_MAPPING_LABELS)
     explore_mechanisms: int = P(

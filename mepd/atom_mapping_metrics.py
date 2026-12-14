@@ -26,12 +26,11 @@ LABELS = {
     "rmsd-geodesic": "Filtered GI path",
 }
 HELP = (
-    "How atom mappings (and, in channels, conformer pairs) are compared. Snap + GI + xtb (snap-gi-xtb, the "
-    "channels default): conformer pairs ranked by the endpoint RMSD of snap's pick (the reactant's symmetric "
+    "How atom mappings (and, in channels, conformer pairs) are compared. Snap + GI + xtb (snap-gi-xtb): conformer pairs ranked by the endpoint RMSD of snap's pick (the reactant's symmetric "
     "groups permuted one at a time, as snap-RMSD does), then for the pairs kept, snap's few picks interpolated "
     "(GI) and the one whose GFN2-xTB energy profile peaks lowest taken; without xtb the shortest interpolation, "
-    "without a working interpolation the lowest RMSD. Endpoint RMSD (endpoint-rmsd): aligned "
-    "RMSD of the two ends, no path (fast, weakest). GI path (geodesic-distance): the length of each candidate's "
+    "without a working interpolation the lowest RMSD. Endpoint RMSD (endpoint-rmsd, the "
+    "channels default, the published method): aligned RMSD of the two ends, no path (fast). GI path (geodesic-distance): the length of each candidate's "
     "geodesic interpolation (slower, best). Filtered GI path (rmsd-geodesic): channels rank conformer pairs by "
     "endpoint RMSD first and compute GI paths only for those within --atom-mapping-rmsd-window standard "
     "deviations of the lowest (default 1); a pair's own mapping candidates are always compared by GI path.")

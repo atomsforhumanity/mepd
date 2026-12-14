@@ -162,7 +162,9 @@ def channels(
         "barrier (else SLAPMapper's is kept). Default: the profile's atom_mapping_inputs.relax_margin (5).",
     ),
     atom_mapping_metric: str = typer.Option(
-        "snap-gi-xtb", "--atom-mapping-metric",
+        # endpoint RMSD: the studied, published way to choose pairs (Stacks pubs 1-2); the path-based
+        # scorings stay opt-in until a report compares them
+        "endpoint-rmsd", "--atom-mapping-metric",
         help="--atom-mapping: " + _MAPPING_HELP + " One of: " + ", ".join(_OFFERED_METRICS) + ".",
     ),
     atom_mapping_rmsd_window: Optional[float] = typer.Option(

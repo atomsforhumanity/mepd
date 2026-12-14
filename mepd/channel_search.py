@@ -1050,7 +1050,7 @@ class ChannelsOptions:
     explore_mechanisms: int = 0
     relax_mechanisms: Optional[int] = None
     relax_margin: Optional[float] = None
-    atom_mapping_metric: str = 'snap-gi-xtb'
+    atom_mapping_metric: str = 'endpoint-rmsd'
     atom_mapping_rmsd_window: Optional[float] = None
     atom_mapping_gi_variants: Optional[int] = None
     atom_mapping_mapper: Optional[str] = None

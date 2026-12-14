@@ -151,7 +151,7 @@ For each conformer pair (`select_per_mechanism`, parallel over `--workers`):
    (`expand_mapping_fully`; snap's picks first), capped at
    `--atom-mapping-candidates` (200) per mechanism.
 4. Every variant is scored against **this pair's geometry** with
-   `--atom-mapping-metric` (default: snap + GI + xtb, below). The best variant
+   `--atom-mapping-metric` (default: endpoint RMSD). The best variant
    **within each mechanism** is kept. A bad hydrogen assignment can force a
    CH₂ to rotate along the path, so this is decided per pair. **Scores never
    choose between mechanisms.**
@@ -197,7 +197,7 @@ value of K has only been checked against the every-pair run on that one
 system. Raise K, or use 0 (every pair × every mechanism), when a missed
 low channel would matter.
 
-### Snap + GI + xtb (the default, `--atom-mapping-metric snap-gi-xtb`)
+### Snap + GI + xtb (`--atom-mapping-metric snap-gi-xtb`)
 
 A mechanism's symmetry variants are the relabelings of SLAPMapper's
 correspondence by the reactant's own symmetries (nauty, atoms colored by
