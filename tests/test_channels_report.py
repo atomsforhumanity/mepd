@@ -181,3 +181,27 @@ def test_orbital_cubes_for_every_arrow(run):
             for c, g in zip(cubes, surf["grid"]):
                 assert len(base64.b64decode(c["q"])) == g[4] * g[5] * g[6]
                 assert c["iso"] > 0 and c["s"] > 0
+
+
+def test_pairs_figure_candidates_and_fallback(run):
+    """With pair_candidates.json, every unsearched candidate is a hollow dot of its mechanism and a cutoff
+    line sits after the K searched; without it (older runs), only the searched pairs are drawn."""
+    rows = json.loads((run / "pair_mechanisms.json").read_text())
+    section = lambda page: page.split('<section id="pairs">', 1)[1].split("</section>", 1)[0]
+    old = section(channels_report.write_report(run).read_text())          # fallback: no candidates file
+    assert 'class="cutoff"' not in old and "not searched" not in old
+    cands = [{"start_conformer": r["start_conformer"], "end_conformer": r["end_conformer"], "mechanism": r["mechanism"],
+              "score": r["score"]} for r in rows]
+    extra = [{"start_conformer": 90 + k, "end_conformer": k, "mechanism": r["mechanism"], "score": r["score"] + 1 + k}
+             for r in rows[:1] for k in range(5)]
+    (run / "pair_candidates.json").write_text(json.dumps({"metric": "endpoint-rmsd", "rows": cands + extra}))
+    new = section(channels_report.write_report(run).read_text())
+    assert len(re.findall(r'<circle class="pair-dot"', new)) == len(rows)
+    assert len(re.findall(r'<circle cx="[^"]+" cy="[^"]+" r="2.2" fill="none"', new)) == len(extra)
+    assert new.count('class="cutoff"') == 1 and "not searched" in new
+    data = channels_report._pairs_data(rows, [], {"start": None}, 0, lambda r: None, cands + extra)
+    g = next(g for g in data["groups"] if g["key"] == rows[0]["mechanism"])
+    k = len(g["dots"])
+    every = sorted(c["score"] for c in cands + extra if c["mechanism"] == g["key"])
+    assert g["others"] == sorted(e["score"] for e in extra)
+    assert every[k - 1] < g["cutoff"] < every[k] and g["n_candidates"] == len(every)

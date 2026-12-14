@@ -1024,9 +1024,12 @@ def _metric_words(prov: dict) -> tuple[str, str]:
     return _METRIC_WORDS.get(metric, (f"score ({metric or 'not recorded'})", "score"))
 
 
-def _pairs_data(rows: list, routes: list, pools: dict, charge: int, hue_of) -> dict:
+def _pairs_data(rows: list, routes: list, pools: dict, charge: int, hue_of, candidates: Optional[list] = None) -> dict:
     """The searched pairs per mechanism: each a dot {pair, score, route, color}, best first; each mechanism
-    named by its bond changes with atom numbers (from 1) on its first pair's start conformer."""
+    named by its bond changes with atom numbers (from 1) on its first pair's start conformer. `candidates`
+    (pair_candidates.json's rows): every scored (pair, mechanism); those not searched, matched by (start
+    conformer, end conformer, mechanism), become each mechanism's `others` (scores), and `cutoff` the score
+    between its K-th and (K+1)-th best candidate (K: pairs searched); None without candidates."""
     from mepd.web.channel_guide import mechanism_atoms
 
     reached = {}
@@ -1036,6 +1039,19 @@ def _pairs_data(rows: list, routes: list, pools: dict, charge: int, hue_of) -> d
     groups = {}
     for row in rows:
         groups.setdefault(row["mechanism"], []).append(row)
+    searched_keys = {(int(r.get("start_conformer", -1)), int(r["end_conformer"]) if r.get("end_conformer") is not None
+                      else None, r["mechanism"]) for r in rows}
+    others: dict = {}
+    every: dict = {}
+    for c in candidates or []:
+        if c.get("score") is None:
+            continue
+        every.setdefault(c["mechanism"], []).append(float(c["score"]))
+        key = (int(c["start_conformer"]), int(c["end_conformer"]), c["mechanism"])
+        if key not in searched_keys:
+            others.setdefault(c["mechanism"], []).append(float(c["score"]))
+    for key in every:
+        groups.setdefault(key, [])
     out = []
     start = pools.get("start")
     for key, mine in groups.items():
@@ -1043,7 +1059,7 @@ def _pairs_data(rows: list, routes: list, pools: dict, charge: int, hue_of) -> d
         name = "no atom mapping" if key == "unmapped" else key
         if key != "unmapped" and start is not None:
             try:
-                k = int(mine[0].get("start_conformer", 0))
+                k = int(mine[0].get("start_conformer", 0)) if mine else 0
                 xyz = start.frames[k if k < len(start.frames) else 0]
                 atoms = mechanism_atoms(list(start.symbols), xyz.tolist(), key, charge)
                 parts = [f"{verb} " + ", ".join(_bond_name(start.symbols, b) for b in atoms[verb])
@@ -1057,8 +1073,13 @@ def _pairs_data(rows: list, routes: list, pools: dict, charge: int, hue_of) -> d
             color = (hue_of(r) if r is not None and r.kind != "offtarget" else None)
             dots.append({"pair": row["pair"], "score": row.get("score"), "route": r.name if r is not None else None,
                          "color": color, "offtarget": bool(r is not None and r.kind == "offtarget")})
-        out.append({"key": key, "name": name, "dots": dots})
-    out.sort(key=lambda g: min([d["score"] for d in g["dots"] if d["score"] is not None] or [1e9]))
+        cutoff = None
+        allk = sorted(every.get(key, []))
+        if candidates is not None and 0 < len(dots) < len(allk):
+            cutoff = (allk[len(dots) - 1] + allk[len(dots)]) / 2
+        out.append({"key": key, "name": name, "dots": dots, "others": sorted(others.get(key, [])), "cutoff": cutoff,
+                    "n_candidates": len(allk) if candidates is not None else None})
+    out.sort(key=lambda g: min([d["score"] for d in g["dots"] if d["score"] is not None] + g["others"] or [1e9]))
     return {"groups": out}
 
 
@@ -1066,7 +1087,8 @@ def _pairs_svg(data: dict, axis: str, width: int = 680) -> str:
     """One row per mechanism: its searched pairs as dots along the score axis (lower is better), colored by
     the channel or route each reached (a ring: an off-target exit; grey: no route)."""
     groups = data["groups"]
-    scores = [d["score"] for g in groups for d in g["dots"] if d["score"] is not None]
+    scores = [d["score"] for g in groups for d in g["dots"] if d["score"] is not None] + \
+        [v for g in groups for v in g.get("others", [])]
     ranked = bool(scores)
     lo, hi = (min(scores), max(scores)) if scores else (0.0, 1.0)
     ticks = _ticks(lo, hi, 4)
@@ -1075,7 +1097,8 @@ def _pairs_svg(data: dict, axis: str, width: int = 680) -> str:
     if hi <= lo:
         hi = lo + step
     ticks = [round(lo + k * step, 6) for k in range(int(round((hi - lo) / step)) + 1)]
-    x0, x1, rh, top = 250, width - 24, 30, 10
+    dense = any(len(g.get("others", [])) > 20 for g in groups)
+    x0, x1, rh, top = 250, width - 24, (44 if dense else 30), 10
     x = lambda v: x0 + (x1 - x0) * ((v - lo) / ((hi - lo) or 1))
     height = top + rh * len(groups) + 34
     out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" aria-label="Searched '
@@ -1093,6 +1116,17 @@ def _pairs_svg(data: dict, axis: str, width: int = 680) -> str:
         out.append(f'<text x="{x0 - 12}" y="{y + 4:.1f}" text-anchor="end" {_INK}><title>{_e(g["name"])}</title>'
                    f'{_e(label)}</text><line x1="{x0}" x2="{x1}" y1="{y:.1f}" y2="{y:.1f}" stroke="currentColor" '
                    f'stroke-opacity="0.15"/>')
+        # pairs not searched: small hollow grey dots, spread up and down (golden-ratio jitter) to stay apart
+        for j, v in enumerate(g.get("others", [])):
+            jy = ((j * 0.618034) % 1 - 0.5) * (rh - 12)
+            out.append(f'<circle cx="{x(v):.1f}" cy="{y + jy:.1f}" r="2.2" fill="none" stroke="#a8a49c" '
+                       f'stroke-width="0.8"/>')
+        if g.get("cutoff") is not None:
+            cx = x(g["cutoff"])
+            tip = f'{len(g["dots"])} best of {g["n_candidates"]} searched'
+            out.append(f'<line class="cutoff" x1="{cx:.1f}" x2="{cx:.1f}" y1="{y - rh / 2 + 3:.1f}" y2="{y + rh / 2 - 3:.1f}" '
+                       f'stroke="currentColor" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="2 2">'
+                       f'<title>{_e(tip)}</title></line>')
         for j, d in enumerate(g["dots"]):
             if d["score"] is None and ranked:
                 continue
@@ -1113,9 +1147,13 @@ def _pairs_svg(data: dict, axis: str, width: int = 680) -> str:
         for d in g["dots"]:
             key = d["route"] if d["color"] else ("off-target exit" if d["offtarget"] else "no route")
             seen.setdefault(key, d["color"] or ("ring" if d["offtarget"] else "#b9b5ad"))
+    if any(g.get("others") for g in groups):
+        seen["not searched"] = "hollow"
     for name, c in seen.items():
         dot = ('<svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="4.5" fill="none" stroke="#8a8780" '
                'stroke-width="2"/></svg>' if c == "ring" else
+               '<svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="2.5" fill="none" stroke="#a8a49c" '
+               'stroke-width="1"/></svg>' if c == "hollow" else
                f'<svg width="12" height="12" aria-hidden="true"><circle cx="6" cy="6" r="5.5" fill="{c}"/></svg>')
         legend.append(f'<span class="key">{dot} {_e(name)}</span>')
     return "".join(out) + f'<div class="keys">{"".join(legend)}</div>'
@@ -1299,9 +1337,12 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
             if not searched:
                 return '<p class="missing">No pair table (pair_mechanisms.json) written.</p>'
             return f'<p>{len(searched)}{f" of {n_all}" if n_all else ""} conformer pairs searched.</p>'
-        data = _pairs_data(rows, routes, pools, charge, hue_of)
+        cand_file = _json_file(output / "pair_candidates.json")
+        cands = cand_file.get("rows") if isinstance(cand_file, dict) else None
+        data = _pairs_data(rows, routes, pools, charge, hue_of, cands)
         per = sorted({len(g["dots"]) for g in data["groups"]})
-        metric = _metric_words(prov)
+        metric = _METRIC_WORDS.get(cand_file.get("metric")) if isinstance(cand_file, dict) else None
+        metric = metric or _metric_words(prov)
         ranked = any(d["score"] is not None for g in data["groups"] for d in g["dots"])
         if not ranked:
             rule = ": no atom mapping, so the pairs are not ranked"
