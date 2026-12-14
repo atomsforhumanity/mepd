@@ -173,6 +173,15 @@ def _expand_pairs_by_mechanism(
                 + "; ".join(f"start {i}, end {j - off}: {k}" for i, j, k in missing))
         rows = [r for r in rows if r["key"] in only_keys.get((r["i"], r["j"]), ())]
         pairs_per_mechanism = 0
+    if output is not None:
+        # Every scored (pair, mechanism), searched or not: what the choice of searches was made from (the
+        # report draws it). pair_mechanisms.json keeps only the searched ones.
+        import json as _json
+
+        off = n_start or 0
+        (output / "pair_candidates.json").write_text(_json.dumps({"metric": first, "rows": [
+            {"start_conformer": r["i"], "end_conformer": r["j"] - off, "mechanism": r["key"], "score": r["score"]}
+            for r in rows]}) + "\n")
     if getattr(run_inputs.atom_mapping_inputs, "explore_molecule", None):
         # With a molecule asked for (--explore-molecule): the mechanisms in the order they were ranked
         # (SLAPMapper's own, then the explored ones: fewest bond changes, a proton passed between heteroatoms
