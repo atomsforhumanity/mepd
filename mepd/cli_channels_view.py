@@ -365,7 +365,7 @@ class ChannelsView:
         note = ", ".join(parts) + f" → {_n(int(stats['n_path_searches']), 'path search', 'path searches')}"
         per = set((stats.get("path_searches_per_mechanism") or {}).values())
         if len(per) == 1 and n_pairs and int(stats["n_path_searches"]) < int(n_pairs):
-            note += f" (the {per.pop()} best-matching pairs per mechanism)"
+            note += f" (best {per.pop()} per mechanism)"
         return note
 
     # ------------------------------------------------------------ output
