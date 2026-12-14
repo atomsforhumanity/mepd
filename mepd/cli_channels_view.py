@@ -307,6 +307,8 @@ class ChannelsView:
                 if failed:
                     note += f", {failed} failed"
                 self.stages["search"].note = note
+                if n_search and done >= int(n_search) and self.stages["search"].state == "running":
+                    self._end("search")       # the last searches' TS work goes on under Transition states
                 self.stages["search"].final = self.stages["search"].state != "running"
             ts_dir = out / "ts"
             if self.stages["ts"].state != "waiting" and ts_dir.is_dir():
