@@ -608,8 +608,11 @@ def build_summary(output: Path, *, start: str, end: str, level: str, wall_s: flo
     def channel_entry(ch) -> dict:
         steps = [step_entry(s) for s in ch.steps]
         top = max((s["ts_kcal"] for s in steps if s["ts_kcal"] is not None), default=None)
-        e = {"name": Path(ch.folder).name, "kind": ch.kind, "folder": rel(ch.folder), "barrier_kcal": top,
-             "steps": steps}
+        name = Path(ch.folder).name
+        number = int(name.rsplit("_", 1)[1]) + 1 if name.rsplit("_", 1)[-1].isdigit() else 0
+        label = {"direct": "Channel", "multistep": "Route", "offtarget": "Exit"}.get(ch.kind, "Channel")
+        e = {"name": name, "label": f"{label} {number}", "kind": ch.kind, "folder": rel(ch.folder),
+             "barrier_kcal": top, "steps": steps}
         if ch.species:
             e["via"] = ch.species
         return e
@@ -685,11 +688,11 @@ def summary_lines(s: dict, folder: str) -> list[str]:
         rows = [("", "barrier", "bonds broken", "bonds formed", "found by", "TS")]
         for c in d:
             st = c["steps"][0]
-            rows.append((c["name"], _f(c["barrier_kcal"]), ", ".join(st["broken"]) or "–",
+            rows.append((c["label"], _f(c["barrier_kcal"]), ", ".join(st["broken"]) or "–",
                          ", ".join(st["formed"]) or "–", _n(st["found_by"], "search", "searches"), st["ts"]))
         for c in m:
             via = " → ".join(c.get("via") or []) or f"{len(c['steps'])} steps"
-            rows.append((c["name"], _f(c["barrier_kcal"]), f"via {via}", "", "", c["folder"] + "/"))
+            rows.append((c["label"], _f(c["barrier_kcal"]), f"via {via}", "", "", c["folder"] + "/"))
         widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]))]
         for k, r in enumerate(rows):
             cells = [r[i].ljust(widths[i]) if i != 1 else r[i].rjust(widths[i]) for i in range(len(r))]
