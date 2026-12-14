@@ -170,6 +170,15 @@ def _expand_pairs_by_mechanism(
         rows = [r for r in rows if r["key"] in only_keys.get((r["i"], r["j"]), ())]
         pairs_per_mechanism = 0
     keys = sorted({r["key"] for r in rows})
+    if output is not None:
+        # Every scored (pair, mechanism), searched or not: what the choice of searches was made from (the
+        # report draws it). pair_mechanisms.json keeps only the searched ones.
+        import json as _json
+
+        off = n_start or 0
+        (output / "pair_candidates.json").write_text(_json.dumps({"metric": first, "rows": [
+            {"start_conformer": r["i"], "end_conformer": r["j"] - off, "mechanism": r["key"], "score": r["score"]}
+            for r in rows]}) + "\n")
     if filtered and not only_keys:       # listed pairs are searched as listed, not filtered again
         rows = _gi_near_lowest_rmsd(rows, keys, _one, workers, rmsd_window(run_inputs),
                                     max(1, pairs_per_mechanism), near_lowest)
