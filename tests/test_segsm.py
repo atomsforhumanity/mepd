@@ -241,7 +241,8 @@ def _segsm(nnodes, window, fake):
 
     a = _hh(1.4, -1.0)
     s = SEGSM(initial_chain=Chain.model_validate({"nodes": [a, a]}), engine=None,
-              parameters=SimpleNamespace(nnodes=nnodes, window_nodes=window, product_limit=100.0),
+              parameters=SimpleNamespace(nnodes=nnodes, window_nodes=window, product_limit=100.0,
+                                         descent="gsm"),     # molecularGSM's own runs, window by window
               drive={"break": [[0, 1]], "add": []})
     s._run = lambda start, p, window=False: fake(s, start, p, window)
     return s
@@ -666,7 +667,7 @@ def test_msmep_keeps_a_piece_segsm_split_off_even_when_its_ends_are_one_molecule
         seg._DONE.pop(seg._key(a, b), None)
 
 
-def test_web_turns_the_irc_descent_on_and_mepd_keeps_its_default():
+def test_ts_plus_irc_is_the_descent_in_the_web_and_in_mepd():
     from mepd.inputs import RunInputs
     from mepd.web.operations import SegsmParams, generic_flags
     from mepd.web.profile_form import _apply_method
@@ -676,7 +677,14 @@ def test_web_turns_the_irc_descent_on_and_mepd_keeps_its_default():
     assert new["path_min_inputs"]["descent"] == "irc"
     flags = generic_flags(SegsmParams())
     assert flags[flags.index("--descent") + 1] == "irc"
-    assert RunInputs(path_min_method="SE-GSM").path_min_inputs.descent == "gsm"
+    # mepd's own default too since 2026-12-14 (Jan), also for parameters that do not name it
+    from types import SimpleNamespace
+
+    from mepd.pathminimizers.segsm import SEGSM
+
+    assert RunInputs(path_min_method="SE-GSM").path_min_inputs.descent == "irc"
+    assert SEGSM._irc(SimpleNamespace(parameters=SimpleNamespace(nnodes=30)))
+    assert not SEGSM._irc(SimpleNamespace(parameters=SimpleNamespace(descent="gsm")))
 
 
 def test_live_walk_keeps_each_branchs_string_apart(monkeypatch):

@@ -275,9 +275,9 @@ class SEGSM(GSM):
         return self._windowed(total)
 
     def _irc(self) -> bool:
-        """[path_min_inputs] descent = "irc": past the top, the string goes down by the TS's IRC, not by
-        molecularGSM's optimization of its nodes ("gsm", the default)."""
-        return str(getattr(self.parameters, "descent", None) or "gsm").lower() == "irc"
+        """[path_min_inputs] descent = "irc" (the default): past the top, the string goes down by the TS's IRC,
+        not by molecularGSM's optimization of its nodes ("gsm")."""
+        return str(getattr(self.parameters, "descent", None) or "irc").lower() == "irc"
 
     def _descended(self, out: dict, rerun, dx: Optional[float] = None) -> dict:
         """`out` ({"status", "chain", "rec"}) with the way down from its top replaced by the TS's IRC (`_descend`).

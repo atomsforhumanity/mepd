@@ -461,8 +461,8 @@ def method_defaults(method: str) -> dict:
         StructureNode.set_global_disable_molecular_graphs(saved)
 
 
-# Where the web runs a method differently from mepd's own default (options, not new defaults: mepd keeps
-# its own). A profile that does not set the key runs with these, and the form shows them as the default.
+# The web's choices for a method's settings, written into each job's profile where the profile leaves them
+# unset, so the job's inputs name what ran (SE-GSM's descent: mepd's own default too since 2026-12-14).
 WEB_PATH_DEFAULTS = {"SE-GSM": {"descent": "irc"}}
 
 

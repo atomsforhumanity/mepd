@@ -44,7 +44,7 @@ def segsm(
     descent: Optional[str] = typer.Option(
         None, "--descent", help="Past a string's top: irc stops it there, optimizes the TS and follows its IRC down "
         "to the next minimum (steps as long as the climb's; a run starts again there, also from a new conformer); "
-        "gsm lets molecularGSM optimize the whole string. Default: the profile's [path_min_inputs] descent, else gsm."),
+        "gsm lets molecularGSM optimize the whole string. Default: the profile's [path_min_inputs] descent, else irc."),
     max_opt_iters: int = typer.Option(500, "--max-opt-iters", help="molecularGSM's iteration limit per string."),
     minimize_ends: bool = typer.Option(True, "--minimize-ends/--no-minimize-ends",
                                        help="Minimize the two ends at the --inputs level first."),
