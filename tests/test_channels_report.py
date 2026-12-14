@@ -1,0 +1,125 @@
+"""mepd.channels_report: the HTML report of a finished channel search.
+
+The fixture (tests/data/channels_report_claisen) is a trimmed g-xTB Claisen run (allyl vinyl ether ->
+pent-4-enal): a few conformers per end and two direct channels, each IRC cut to 25 frames. Channel 1's
+IRC is written product end first, channel 2's reactant end first. It keeps no orbitals, so the bond
+orbitals come from axtb single points; those checks are skipped where axtb is missing.
+"""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+from pathlib import Path
+
+import pytest
+
+pytest.importorskip("rdkit")
+
+from mepd import channels_report  # noqa: E402
+
+FIXTURE = Path(__file__).parent / "data" / "channels_report_claisen"
+
+
+def _have_axtb() -> bool:
+    try:
+        import axtb  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+@pytest.fixture
+def run(tmp_path) -> Path:
+    out = tmp_path / "claisen"
+    shutil.copytree(FIXTURE, out)
+    return out
+
+
+def _data(page: str) -> dict:
+    m = re.search(r'<script type="application/json" id="data">(.*?)</script>', page, re.S)
+    return json.loads(m.group(1))
+
+
+def test_report_has_every_section(run, capsys):
+    said = []
+    fp = channels_report.write_report(run, progress=said.append)
+    assert fp == run / "report.html" and fp.is_file()
+    assert capsys.readouterr().out == ""                       # status goes to `progress` and logging only
+    assert not list(run.glob(".report-*"))                     # no temporary file left behind
+    assert said[0] == "reading the channel search" and said[-1].startswith("report written")
+    page = fp.read_text()
+    for anchor in ("reaction", "conformers", "channels", "detail", "files"):
+        assert f'<section id="{anchor}">' in page
+    assert "could not be built" not in page
+    assert "Level of theory: <b>g-xTB</b>" in page
+    assert page.count('class="viewer"') == 3                  # conformers + one per channel
+    assert "$3Dmol" in page and "<script src" not in page and "<link" not in page   # opens with no network
+    # Both channels break the C3-O4 bond, whichever way their IRC was written.
+    rows = re.findall(r'<tr class="main">(.*?)</tr>', page, re.S)
+    assert len(rows) == 2
+    assert all("C3–O4" in r for r in rows)
+    assert "C1–C6" in rows[1] and "C3–C6" in rows[0]
+    # Barriers are measured from the lowest start conformer (energies files, Hartree).
+    import numpy as np
+
+    ref = np.loadtxt(run / "conformers" / "start.energies").min()
+    ts = float(np.loadtxt(run / "channels" / "channel_1" / "ts.energies"))
+    assert f"{(ts - ref) * channels_report.KCAL:+.1f}" in rows[1]
+    data = _data(page)
+    assert [s["uid"] for s in data["steps"]] == ["direct-1-1", "direct-2-1"]
+    for s in data["steps"]:
+        assert s["kcal"][s["ts_pos"]] == max(k for k in s["kcal"] if k is not None)
+
+
+@pytest.mark.skipif(not _have_axtb(), reason="axtb (in-process g-xTB) is not installed")
+def test_arrows_2d_and_3d_agree(run):
+    page = channels_report.write_report(run).read_text()
+    data = _data(page)
+    claisen = data["steps"][1]["arrows"]
+    names = [a["name"] for a in claisen]
+    # The [3,3] shift: both C=C pi bonds move, the C3-O4 bond becomes an O4 lone pair.
+    assert "C5–C6 → C1–C6" in names and "C1–C2 → C2–C3" in names and "C3–O4 → O4 lone pair" in names
+    for step in data["steps"]:
+        section = page.split(f'id="{step["uid"]}"', 1)[1].split("</section>", 1)[0]
+        drawn_2d = re.findall(r'<g class="arrow2d"><title>(.*?)</title>', section)
+        assert drawn_2d == [a["name"] for a in step["arrows"]]
+        colors_2d = re.findall(r'<g class="arrow2d"><title>.*?</title><path [^>]*stroke="(#[0-9a-f]{6})"', section)
+        assert colors_2d == [a["color"] for a in step["arrows"]]
+
+
+def test_zero_channels(run):
+    shutil.rmtree(run / "channels")
+    page = channels_report.write_report(run).read_text()
+    assert "The search found no channel" in page
+    assert "No channel has an IRC to show." in page
+    assert '<section id="conformers">' in page and "could not be built" not in page
+
+
+def test_missing_pieces_say_so(run):
+    (run / "stats.json").unlink()
+    (run / "channels" / "channel_0" / "irc.energies").unlink()
+    page = channels_report.write_report(run).read_text()
+    assert "search statistics (stats.json) are missing" in page
+    assert "This IRC has no energies." in page
+
+
+def test_multistep_route_listed(run):
+    # A route laid out as channel_search writes one (alternate-channels/alternate_channel_0/step_0 + path.txt),
+    # made here from the Claisen channel: a synthetic layout, to exercise the reader and the table.
+    route = run / "alternate-channels" / "alternate_channel_0"
+    shutil.copytree(run / "channels" / "channel_1", route / "step_0")
+    shutil.rmtree(run / "channels")
+    (route / "path.txt").write_text("1 step(s), 0 intermediate(s)\n  C=CCOC=C\n  -> C=CCCC=O\n")
+    lines = (route / "step_0" / "members.txt").read_text()
+    (route / "step_0" / "members.txt").write_text("connects: C=CCOC=C <-> C=CCCC=O\n" + lines)
+    page = channels_report.write_report(run).read_text()
+    assert "Route 1" in page and "via" in page and "1 step<" in page
+    assert 'id="multistep-1-1"' in page
+
+
+def test_not_a_channels_folder(tmp_path):
+    with pytest.raises(channels_report.ChannelsReportError):
+        channels_report.write_report(tmp_path)
+    with pytest.raises(channels_report.ChannelsReportError):
+        channels_report.write_report(tmp_path / "missing")

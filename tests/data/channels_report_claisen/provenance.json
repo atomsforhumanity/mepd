@@ -1,0 +1,43 @@
+{
+ "schema": "mepd-provenance/1",
+ "argv": [
+  "mepd",
+  "channels",
+  "--start",
+  "C=CCOC=C",
+  "--end",
+  "O=CCCC=C",
+  "-o",
+  "claisen"
+ ],
+ "cwd": ".",
+ "profile_path": null,
+ "profile_text": null,
+ "level_key": "31adf36b12",
+ "mepd": {
+  "version": "0.1.0",
+  "commit": "5004f67b1ce707ff6f58b6d35c8273dac4f2d639",
+  "dirty": false,
+  "source": "."
+ },
+ "packages": {
+  "mepd": "0.1.0",
+  "numpy": "2.5.5",
+  "scipy": "1.18.1",
+  "rdkit": "2026.9.3",
+  "ase": "3.30.0",
+  "sella": "2.6.0",
+  "qcdata": "0.24.0",
+  "axtb": "0.1.2",
+  "qcopt": "0.2.2"
+ },
+ "binaries": [],
+ "python": "3.12.14",
+ "platform": "Linux-7.0.0-42-generic-x86_64-with-glibc2.43",
+ "host": "test",
+ "env": {},
+ "started": "2026-12-14T22:16:50+00:00",
+ "finished": "2026-12-14T22:17:27+00:00",
+ "wall_s": 37.7,
+ "returncode": 0
+}

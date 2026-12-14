@@ -1,0 +1,62 @@
+[
+  {
+    "pair": "pair_10_31",
+    "start_conformer": 10,
+    "end_structure": 30,
+    "end_conformer": 13,
+    "mechanism": "break C13-O8 | form C10-C9",
+    "score": 1.8472614759500463,
+    "wrong_face": false,
+    "n_symmetry_variants": 8
+  },
+  {
+    "pair": "pair_10_32",
+    "start_conformer": 10,
+    "end_structure": 24,
+    "end_conformer": 7,
+    "mechanism": "break C13-O8 | form C10-C9",
+    "score": 1.9851971484835722,
+    "wrong_face": false,
+    "n_symmetry_variants": 8
+  },
+  {
+    "pair": "pair_10_26",
+    "start_conformer": 10,
+    "end_structure": 26,
+    "end_conformer": 9,
+    "mechanism": "break C13-O8 | form C10-C9",
+    "score": 2.2545834738772133,
+    "wrong_face": false,
+    "n_symmetry_variants": 8
+  },
+  {
+    "pair": "pair_9_33",
+    "start_conformer": 9,
+    "end_structure": 30,
+    "end_conformer": 13,
+    "mechanism": "break C13-O8 | form C13-C9",
+    "score": 1.6104766495018954,
+    "wrong_face": false,
+    "n_symmetry_variants": 8
+  },
+  {
+    "pair": "pair_4_34",
+    "start_conformer": 4,
+    "end_structure": 27,
+    "end_conformer": 10,
+    "mechanism": "break C13-O8 | form C13-C9",
+    "score": 1.941214322754306,
+    "wrong_face": false,
+    "n_symmetry_variants": 8
+  },
+  {
+    "pair": "pair_4_35",
+    "start_conformer": 4,
+    "end_structure": 18,
+    "end_conformer": 1,
+    "mechanism": "break C13-O8 | form C13-C9",
+    "score": 2.0109419936540966,
+    "wrong_face": false,
+    "n_symmetry_variants": 8
+  }
+]
