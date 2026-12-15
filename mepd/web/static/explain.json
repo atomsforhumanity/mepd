@@ -689,7 +689,8 @@
    }
   ],
   "caveats": [
-   "xtb scoring (snap-gi-xtb) uses GFN2-xTB from the xtb binary, not your profile's engine."
+   "xtb scoring (snap-gi-xtb) uses GFN2-xTB from the xtb binary, not your profile's engine.",
+   "Without xtb, snap-gi-xtb falls back to the shortest interpolation, and without interpolation to the lowest RMSD."
   ],
   "code": [
    "mepd/atom_mapping_metrics.py",
