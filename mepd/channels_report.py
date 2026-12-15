@@ -719,6 +719,89 @@ def _profile_svg(step: _Step, ref: float, picked: Optional[list], uid: str, widt
     return "".join(out)
 
 
+def _chain(route: _Route, rel: Callable) -> list[dict]:
+    """A multistep route as mepd web's route view reads it: start -> TS 1 -> intermediate 1 -> ... -> end. An
+    intermediate sits at the lower of its two geometries (the end of one step's IRC, the start of the next's), the
+    start at 0 (the lowest start conformer), and each step's barrier is its TS minus the species before it. A species
+    between steps that is the start or the end in another shape is named start′ / end′."""
+    st = route.steps
+    end_of = lambda s: rel(float(s.energies[-1])) if s.energies is not None else None
+    start_of = lambda s: rel(float(s.energies[0])) if s.energies is not None else None
+    levels = [0.0]
+    for a, b in zip(st, st[1:]):
+        x, y = end_of(a), start_of(b)
+        levels.append(x if y is None else y if x is None else min(x, y))
+    levels.append(end_of(st[-1]) if st else None)
+    sp = route.species if len(route.species) == len(st) + 1 else [""] * (len(st) + 1)
+    names, k = ["start"], 0
+    for smi in sp[1:-1]:
+        if smi and smi == sp[0]:
+            names.append("start′")
+        elif smi and smi == sp[-1]:
+            names.append("end′")
+        else:
+            k += 1
+            names.append(f"int. {k}")
+    names.append("end")
+    out = []
+    for i, s in enumerate(st):
+        ts = rel(s.ts_energy)
+        out.append({"lo": levels[i], "hi": levels[i + 1], "ts": ts,
+                    "barrier": ts - levels[i] if ts is not None and levels[i] is not None else None,
+                    "from": names[i], "to": names[i + 1], "from_smiles": sp[i], "to_smiles": sp[i + 1]})
+    return out
+
+
+def _chain_svg(chain: list, color: str, links: list, width: int = 680, height: int = 210) -> str:
+    """mepd web's route diagram (PathsOverview ChainDiagram): the minima as levels (start, intermediates, end), a TS
+    between each pair; the highest TS bold. `links[i]`: the anchor of step i's card, or None."""
+    vals = [v for c in chain for v in (c["lo"], c["ts"], c["hi"]) if v is not None] + [0.0]
+    lo, hi = min(vals), max(vals)
+    top, bottom = 26, 44
+    y = lambda v: top + (hi - (v if v is not None else 0.0)) / ((hi - lo) or 1) * (height - top - bottom)
+    n = len(chain)
+    x0, x1 = 44, width - 44
+    dx = (x1 - x0) / (2 * n)
+    xs = lambda j: x0 + dx * j                       # even j: a minimum, odd j: a TS
+    w = min(52.0, dx * 0.9)
+    hard = max(range(n), key=lambda i: chain[i]["ts"] if chain[i]["ts"] is not None else -1e9)
+    sk = lambda v: "–" if v is None else f"{v:+.1f}".replace("-", "−")
+    out = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} {height}" role="img" '
+           f'aria-label="Energy along the route, kcal/mol from the lowest start conformer" '
+           f'font-family="system-ui, sans-serif" font-size="11">']
+    for i, c in enumerate(chain):
+        a, b, t = xs(2 * i), xs(2 * i + 2), xs(2 * i + 1)
+        if c["ts"] is None:
+            out.append(f'<line x1="{a + w / 2:.1f}" y1="{y(c["lo"]):.1f}" x2="{b - w / 2:.1f}" y2="{y(c["hi"]):.1f}" '
+                       f'stroke="currentColor" stroke-opacity="0.4" stroke-dasharray="4 3"/>')
+            continue
+        bold = i == hard and n > 1
+        g = (f'<g><title>Step {i + 1}: {html.escape(c["from"])} → {html.escape(c["to"])}; TS {sk(c["ts"])} kcal/mol'
+             + (f', {c["barrier"]:.1f} above {html.escape(c["from"])}' if c["barrier"] is not None else "") + '</title>'
+             f'<path d="M{a + w / 2:.1f},{y(c["lo"]):.1f}L{t - 12:.1f},{y(c["ts"]):.1f}H{t + 12:.1f}'
+             f'L{b - w / 2:.1f},{y(c["hi"]):.1f}" fill="none" stroke="{color}" stroke-width="{2.5 if bold else 1.6}"/>'
+             f'<line x1="{t - 12:.1f}" x2="{t + 12:.1f}" y1="{y(c["ts"]):.1f}" y2="{y(c["ts"]):.1f}" stroke="{color}" '
+             f'stroke-width="3" stroke-linecap="round"/>'
+             f'<text x="{t:.1f}" y="{y(c["ts"]) - 7:.1f}" text-anchor="middle" {_INK}'
+             f'{" font-weight=" + chr(34) + "700" + chr(34) if bold else ""}>{sk(c["ts"])}</text>'
+             f'<text x="{t:.1f}" y="{height - 26}" text-anchor="middle" {_INK} fill-opacity="0.75">TS {i + 1}</text>'
+             + (f'<text x="{t:.1f}" y="{height - 13}" text-anchor="middle" {_INK} font-weight="600">highest</text>'
+                if bold else "") + '</g>')
+        out.append(f'<a href="#{links[i]}">{g}</a>' if links[i] else g)
+    for j in range(n + 1):
+        v = chain[0]["lo"] if j == 0 else chain[j - 1]["hi"]
+        name = chain[0]["from"] if j == 0 else chain[j - 1]["to"]
+        x = xs(2 * j)
+        if v is not None:
+            out.append(f'<line x1="{x - w / 2:.1f}" x2="{x + w / 2:.1f}" y1="{y(v):.1f}" y2="{y(v):.1f}" '
+                       f'stroke="currentColor" stroke-width="3" stroke-linecap="round"/>'
+                       f'<text x="{x:.1f}" y="{y(v) - 7:.1f}" text-anchor="middle" {_INK}>{sk(v)}</text>')
+        out.append(f'<text x="{x:.1f}" y="{height - 26}" text-anchor="middle" {_INK} fill-opacity="0.75">'
+                   f'{html.escape(name)}</text>')
+    out.append("</svg>")
+    return "".join(out)
+
+
 def _moved_svg(step: _Step, orb: dict, uid: str, width: int = 600, height: int = 130) -> str:
     """How much of each changing orbital has moved to other atoms, frame by frame (mepd web's "orbital change
     along the path" plot), on the same frame axis as the energy profile."""
@@ -811,9 +894,15 @@ dl.files dd{margin:0 0 0 18px;font-size:.85rem;color:var(--muted)}footer{margin-
 ul.files{list-style:none;padding:0;margin:0;columns:2;column-gap:24px;font-size:.82rem;color:var(--muted)}
 ul.files li{margin:2px 0;break-inside:avoid}ul.files code{color:var(--ink)}
 @media (max-width:700px){ul.files{columns:1}}
+.rtabs{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 10px}.route.hide{display:none}
+.scheme{display:flex;align-items:center;justify-content:safe center;gap:6px 4px;overflow-x:auto}
+.scheme .sp .img svg{width:var(--w,130px)}.step-arrow{display:flex;flex-direction:column;align-items:center;font-size:.75rem;
+  color:var(--muted);min-width:44px}.step-arrow .arr{font-size:1.4rem;line-height:1;color:var(--ink)}
+td.via{color:var(--muted)}tr.rtab{cursor:pointer}tr.rtab.on td{background:var(--chip)}
+tr.rtab:hover td{background:var(--chip)}table.steps td.nm{white-space:normal}
 details.method{margin-top:22px;font-size:.85rem;color:var(--muted)}details.method summary{cursor:pointer}
 @media print{body{background:#fff}main{max-width:none;padding:0}.bar,.noprint{display:none!important}
-  .card,section.ch{break-inside:avoid}.viewer{height:260px}.viewer:empty{display:none}h2{break-after:avoid}}
+  .route.hide{display:block}.route{break-before:page}.card,section.ch{break-inside:avoid}.viewer{height:260px}.viewer:empty{display:none}h2{break-after:avoid}}
 """
 
 _JS = r"""
@@ -833,6 +922,13 @@ function lazily(el, start){
 }
 // Printing: every viewer drawn, not only those scrolled to.
 window.addEventListener('beforeprint', () => { [...pending].forEach((go) => go()); });
+function showRoute(n){
+  document.querySelectorAll('.rtab').forEach((b) => b.classList.toggle('on', b.dataset.route === n));
+  document.querySelectorAll('.route').forEach((p) => p.classList.toggle('hide', p.dataset.route !== n));
+}
+document.querySelectorAll('.rtab').forEach((b) => { b.onclick = () => { showRoute(b.dataset.route);
+  document.getElementById('route-' + b.dataset.route).scrollIntoView({behavior:'smooth', block:'start'}); }; });
+document.querySelectorAll('a[data-route]').forEach((a) => { a.addEventListener('click', () => showRoute(a.dataset.route)); });
 const style = {stick:{radius:0.14}, sphere:{scale:0.25}};
 // Conformers: one viewer, a side selector, previous / next, and the dots of the strip plot.
 const C = D.conformers;
@@ -1226,15 +1322,41 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
     hues = _hues()
 
     # Which steps are drawn in full, and their orbitals.
+    # Multistep routes as mepd web's route view reads them, lowest highest-TS first. Channels come first, then the
+    # routes' steps in that order; a step two routes share (same TS) is drawn once and the other route links to it.
+    chains = {id(r): _chain(r, rel) for r in routes if r.kind == "multistep"}
+    by_barrier = lambda r: (r.ts_energy if r.ts_energy is not None else 1e9, len(r.steps), r.number)
+    multi_order = sorted((r for r in routes if r.kind == "multistep"), key=by_barrier)
     detail: list[tuple[_Route, int, _Step]] = []
-    for r in routes:
-        if r.kind == "offtarget":
-            continue
+    drawn_as: dict[tuple[int, int], str] = {}        # (id(route), step) -> the uid of the card that draws it
+    seen: dict[tuple, str] = {}
+    for r in [r for r in routes if r.kind == "direct"] + multi_order:
         for n, s in enumerate(r.steps):
-            if len(s.frames) >= 2:
-                detail.append((r, n, s))
-    skipped_detail = max(0, len(detail) - MAX_DETAIL)
-    detail = detail[:MAX_DETAIL]
+            if len(s.frames) < 2:
+                continue
+            key = (round(s.ts_energy, 6), tuple(s.broken), tuple(s.formed)) if s.ts_energy is not None else None
+            if key is not None and key in seen:
+                drawn_as[(id(r), n)] = seen[key]
+                continue
+            detail.append((r, n, s))
+            if key is not None:
+                seen[key] = _uid(r, n)
+    # Past MAX_DETAIL cards the rest are listed only, but the lowest channel and the lowest route are always drawn
+    # in full (every step, beyond the cap if need be).
+    reached_all = [r for r in routes if r.kind != "offtarget" and r.ts_energy is not None]
+    keep_whole = {id(r) for r in (min(reached_all, key=by_barrier) if reached_all else None,
+                                  multi_order[0] if multi_order else None) if r is not None}
+    need = {_uid(r, n) for r in routes if id(r) in keep_whole for n in range(len(r.steps))}
+    need = {seen_uid for (rid, n), seen_uid in drawn_as.items() if rid in keep_whole} | need
+    first = [d for d in detail if _uid(d[0], d[1]) in need]
+    rest = [d for d in detail if _uid(d[0], d[1]) not in need][:max(0, MAX_DETAIL - len(first))]
+    chosen = {id(d[2]) for d in first + rest}
+    skipped_detail = len(detail) - len(chosen)
+    detail = [d for d in detail if id(d[2]) in chosen]
+    drawn = {_uid(r, n) for r, n, _ in detail}
+    for r, n, _ in detail:
+        drawn_as[(id(r), n)] = _uid(r, n)
+    drawn_as = {k: v for k, v in drawn_as.items() if v in drawn}
     for r, n, s in detail:
         what = r.name.lower() + (f" step {n + 1}" if len(r.steps) > 1 else "")
         try:
@@ -1385,28 +1507,38 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
         if not routes:
             return '<p class="missing">No channel found: no path search reached a TS whose IRC joins start and end.</p>'
         out = []
-        if reached and ref is not None:
+        one_step = [r for r in reached if r.kind == "direct"]
+        if not one_step and multi_order:
+            best = multi_order[0]
+            n_mid = sum(c["to"].startswith("int.") for c in chains[id(best)][:-1])
+            out.append(f'<p class="lead">No single step joins start and end. The lowest route, '
+                       f'<a href="#routes" data-route="{best.number}">{_e(best.name)}</a>, goes through '
+                       + (f'{n_mid} intermediate{"s" if n_mid != 1 else ""}' if n_mid else f'{len(best.steps)} steps')
+                       + (f'; its highest TS is {_kcal(rel(best.ts_energy), False)} kcal/mol' if rel(best.ts_energy) is not None else "")
+                       + '.</p>')
+        if one_step and ref is not None:
             from mepd.web.reaction_export import energy_diagram_svg
 
             b = {"ladder": {"reactants": 0.0, "products": (end_ref - ref) * KCAL if end_ref is not None else None},
                  "reactants": [{"count": 1}], "products": [{"count": 1}],
-                 "channels": [{"id": f"r{k}", "name": r.name, "verified": True, "ts_kcal": rel(r.ts_energy), "n": k + 1}
-                              for k, r in enumerate(reached)],
-                 "lowest": f"r{reached.index(lowest)}" if lowest in reached else None}
-            names = ", ".join(f"ch {k + 1}: {r.name}" for k, r in enumerate(reached) if r.name != f"Channel {k + 1}")
-            out.append(f'<div class="card plot diagram"{_title("kcal/mol; 0 = lowest start conformer, product = lowest end conformer, one TS per channel (a route: its highest)")}>'
-                       f'{energy_diagram_svg(b)}{f"<p class=note>{_e(names)}</p>" if names else ""}</div>')
+                 "channels": [{"id": f"r{k}", "name": r.name, "verified": True, "ts_kcal": rel(r.ts_energy),
+                               "n": reached.index(r) + 1} for k, r in enumerate(one_step)],
+                 "lowest": f"r{one_step.index(lowest)}" if lowest in one_step else None}
+            out.append(f'<div class="card plot diagram"{_title("kcal/mol; 0 = lowest start conformer, product = lowest end conformer, one TS per channel; routes through intermediates are drawn below")}>'
+                       f'{energy_diagram_svg(b)}</div>')
+        if multi_order and one_step:
+            out.append(f'<p class="note">Also {len(multi_order)} route{"s" if len(multi_order) != 1 else ""} through '
+                       f'intermediates: <a href="#routes">below</a>.</p>')
+        if not direct and not offt:
+            return "".join(out)
         rows = []
-        for r in direct + multi + offt:
+        for r in direct + offt:
             first, last = r.steps[0], r.steps[-1]
             hue = hue_of(r) or "transparent"
             r_end = rel(first.energies[0]) if first.energies is not None else None
             p_end = rel(last.energies[-1]) if last.energies is not None else None
-            if len(r.steps) > 1:
-                broken = "<br>".join(f"{n + 1}: " + _e(", ".join(_bond_name(s.symbols, x) for x in s.broken) or "–")
-                                     for n, s in enumerate(r.steps))
-                formed = "<br>".join(f"{n + 1}: " + _e(", ".join(_bond_name(s.symbols, x) for x in s.formed) or "–")
-                                     for n, s in enumerate(r.steps))
+            if r.kind == "multistep":
+                broken = formed = None
             else:
                 broken = _e(", ".join(_bond_name(first.symbols, x) for x in first.broken) or "–")
                 formed = _e(", ".join(_bond_name(first.symbols, x) for x in first.formed) or "–")
@@ -1414,19 +1546,22 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
                     "offtarget": "off-target"}[r.kind]
             tag = ' <span class="badge">lowest</span>' if r is lowest else ""
             tip = str(r.folder.relative_to(output)) + "/" + (f"; IRC reactant end {_kcal(r_end)} kcal/mol" if r_end is not None else "")
-            link = (f'<a href="#{_uid(r, 0)}"{_title(tip)}>{_e(r.name)}</a>' if any(x is r for x, _, _ in detail)
-                    else f'<span{_title(tip)}>{_e(r.name)}</span>')
+            if r.kind == "multistep":
+                link = f'<a href="#routes" data-route="{r.number}"{_title(tip)}>{_e(r.name)}</a>'
+            else:
+                link = (f'<a href="#{_uid(r, 0)}"{_title(tip)}>{_e(r.name)}</a>' if (id(r), 0) in drawn_as
+                        else f'<span{_title(tip)}>{_e(r.name)}</span>')
             sub = []
             for n, st in enumerate(r.steps):
                 if st.error:
                     sub.append(f"{'step ' + str(n + 1) + ' ' if len(r.steps) > 1 else ''}unreadable ({_e(st.error)})")
-            if r.kind == "multistep" and r.species:
-                sub.append(" → ".join(f'<span class="mono">{_e(x)}</span>' for x in r.species))
             if r.kind == "offtarget" and first.connects:
                 sub.append(f'<span class="mono">{_e(first.connects)}</span>')
             rows.append(f'<tr class="main"><td class="nm"><span class="sw" style="background:{hue}"></span>{link}{tag}</td>'
                         f'<td>{kind}</td><td class="num">{_kcal(rel(r.ts_energy))}</td><td class="num">{_kcal(p_end)}</td>'
-                        f'<td>{broken}</td><td>{formed}</td><td class="num">{len(r.pairs) or "—"}</td></tr>'
+                        + (f'<td colspan="2" class="via">{" → ".join(_e(x) for x in [chains[id(r)][0]["from"]] + [c["to"] for c in chains[id(r)]])}</td>'
+                           if broken is None else f'<td>{broken}</td><td>{formed}</td>')
+                        + f'<td class="num">{len(r.pairs) or "—"}</td></tr>'
                         + (f'<tr class="sub"><td colspan="7" class="note">{" · ".join(sub)}</td></tr>' if sub else ""))
         heads = [("Channel", DEF_CHANNEL, ""), ("Kind", "", ""),
                  ("ΔE‡", "highest TS minus the lowest start conformer, kcal/mol", "num"),
@@ -1437,6 +1572,108 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
                    + "".join(f'<th class="{c}"{_title(t)}>{h}</th>' for h, t, c in heads)
                    + '</tr></thead><tbody>' + "".join(rows) + '</tbody></table></div>')
         return "".join(out)
+
+    # ---------------- multistep routes (mepd web's route view)
+    pictures: dict = {}
+
+    def picture(step: _Step, end: int) -> str:
+        if not step.frames:
+            return ""
+        xyz = step.frames[end]
+        try:
+            smi, svg = _depict(step.symbols, xyz, charge, multiplicity)
+        except Exception:
+            return ""
+        if smi not in pictures:
+            pictures[smi] = (svg or f'<span class="mono">{_e(smi or "")}</span>', smi or "")
+        return smi
+
+    def routes_block() -> str:
+        tabs, panels = [], []
+        for k, r in enumerate(multi_order):
+            ch = chains[id(r)]
+            hue = hue_of(r) or "currentColor"
+            tops = [c["ts"] for c in ch if c["ts"] is not None]
+            via = " → ".join(_e(x) for x in [ch[0]["from"]] + [c["to"] for c in ch])
+            tag = ' <span class="badge">lowest</span>' if r is lowest else ""
+            tabs.append(f'<tr class="rtab{" on" if k == 0 else ""}" data-route="{r.number}"><td class="nm">'
+                        f'<span class="sw" style="background:{hue_of(r) or "transparent"}"></span>{_e(r.name)}{tag}</td>'
+                        f'<td class="num">{len(ch)}</td><td class="num">{_kcal(max(tops), False) if tops else "—"}</td>'
+                        f'<td class="num">{_kcal(ch[-1]["hi"])}</td><td class="via">{via}</td>'
+                        f'<td class="num">{len(r.pairs) or "—"}</td></tr>')
+            n_mid = sum(c["to"].startswith("int.") for c in ch[:-1])
+            tiles = [(_kcal(max(tops), False) if tops else "—", "highest TS, kcal/mol",
+                      "The route's highest TS minus the lowest start conformer"),
+                     (str(len(ch)), "steps", "Each step is its own TS, with an IRC joining the species on either side"),
+                     (str(n_mid), "intermediates", "Species between the steps that are neither start nor end"),
+                     (_kcal(ch[-1]["hi"]), "ΔE, kcal/mol", "The route's last IRC end minus the lowest start conformer")]
+            links = [drawn_as.get((id(r), n)) for n in range(len(ch))]
+            # The species along the route, drawn: each level at the geometry its energy is read from.
+            smis = [picture(r.steps[0], 0)]
+            for n in range(1, len(r.steps)):
+                a, b = r.steps[n - 1], r.steps[n]
+                ea = float(a.energies[-1]) if a.energies is not None else None
+                eb = float(b.energies[0]) if b.energies is not None else None
+                smis.append(picture(a, -1) if eb is None or (ea is not None and ea <= eb) else picture(b, 0))
+            smis.append(picture(r.steps[-1], -1))
+            scheme = []
+            for j, smi in enumerate(smis):
+                name = ch[0]["from"] if j == 0 else ch[j - 1]["to"]
+                img, label = pictures.get(smi, ("", ""))
+                scheme.append(f'<div class="sp"{_title(label)}><div class="img">{img}</div><div class="nm">{_e(name)}</div></div>')
+                if j < len(ch):
+                    c = ch[j]
+                    scheme.append(f'<div class="step-arrow"><span>TS {j + 1}</span><span class="arr">→</span>'
+                                  f'<span>{_kcal(c["barrier"], False) if c["barrier"] is not None else "—"}</span></div>')
+            hardest = max(range(len(ch)), key=lambda i: ch[i]["ts"] if ch[i]["ts"] is not None else -1e9)
+            rows = []
+            for n, (c, st) in enumerate(zip(ch, r.steps)):
+                uid = links[n]
+                same = (f' <span class="note">same TS as {_e(uid.split("-")[0].replace("multistep", "Route").replace("direct", "Channel"))} '
+                        f'{uid.split("-")[1]}{" step " + uid.split("-")[2] if uid.startswith("multistep") else ""}</span>'
+                        if uid and uid != _uid(r, n) else "")
+                num = f'<a href="#{uid}">{n + 1}</a>' if uid else str(n + 1)
+                tag = ' <span class="badge">highest TS</span>' if n == hardest and len(ch) > 1 else ""
+                bonds = lambda xs: _e(", ".join(_bond_name(st.symbols, x) for x in xs) or "–")
+                rows.append(f'<tr><td class="nm">{num}{tag}{same}</td>'
+                            f'<td><span{_title(c["from_smiles"])}>{_e(c["from"])}</span> → <span{_title(c["to_smiles"])}>{_e(c["to"])}</span></td>'
+                            f'<td>{bonds(st.broken)}</td><td>{bonds(st.formed)}</td>'
+                            f'<td class="num">{_kcal(c["barrier"], False) if c["barrier"] is not None else "—"}</td>'
+                            f'<td class="num">{_kcal(c["ts"])}</td>'
+                            f'<td class="num">{_kcal(c["hi"] - c["lo"]) if c["hi"] is not None and c["lo"] is not None else "—"}</td></tr>')
+            heads = [("Step", "click a step to see its TS, IRC and arrows", ""), ("From → to", "", ""),
+                     ("breaks", "bonds read from distances at the IRC ends; atoms numbered from 1 as in the xyz files", ""),
+                     ("forms", "", ""), ("ΔE‡", "TS minus the species the step starts from, kcal/mol", "num"),
+                     ("TS", "TS minus the lowest start conformer, kcal/mol", "num"),
+                     ("ΔE", "what the step gives minus what it starts from, kcal/mol", "num")]
+            note = (f'No single step joins start and end: the reaction goes through {n_mid} intermediate{"s" if n_mid != 1 else ""}. '
+                    if n_mid else "")
+            climbs = [(i, c) for i, c in enumerate(ch) if c["barrier"] is not None and tops and c["barrier"] > max(tops) + 0.05]
+            if climbs:
+                i, c = max(climbs, key=lambda x: x[1]["barrier"])
+                note += (f'Step {i + 1} climbs {_kcal(c["barrier"], False)} kcal/mol from {c["from"]}, which lies '
+                         f'{_kcal(-c["lo"], False)} kcal/mol below the start: more than the highest TS above the start. ')
+            panels.append(
+                f'<div class="route{"" if k == 0 else " hide"}" data-route="{r.number}" id="route-{r.number}">'
+                f'<div class="stats">{"".join(f"<div class=stat{_title(t)}><b>{_e(v)}</b><span>{_e(l)}</span></div>" for v, l, t in tiles)}</div>'
+                f'<div class="card plot diagram"{_title("kcal/mol from the lowest start conformer; an intermediate at the lower of its two IRC ends")}>'
+                f'{_chain_svg(ch, hue, links)}</div>'
+                f'<div class="card scheme" style="--w:{max(96, min(130, (960 - 48 * len(ch)) // (len(ch) + 1) - 12))}px">{"".join(scheme)}</div>'
+                f'<p class="note">{note}Under each arrow: the step\'s barrier from the species before it. Electronic energies, '
+                f'kcal/mol. Click a TS or a step number to see it below.</p>'
+                f'<div class="card tablewrap"><table class="steps"><thead><tr>'
+                + "".join(f'<th class="{c}"{_title(t)}>{h}</th>' for h, t, c in heads)
+                + f'</tr></thead><tbody>{"".join(rows)}</tbody></table></div></div>')
+        lead = (f'<p class="lead"><b>{len(multi_order)}</b> route{"s" if len(multi_order) != 1 else ""} through intermediates, '
+                'lowest highest TS first' + ('; click one to draw it.' if len(tabs) > 1 else '.') + '</p>')
+        heads = [("Route", "routes whose steps join start and end through intermediates (alternate-channels/)", ""),
+                 ("steps", "", "num"), ("highest TS", "the route's highest TS minus the lowest start conformer, kcal/mol", "num"),
+                 ("ΔE", "the last IRC end minus the lowest start conformer, kcal/mol", "num"), ("via", "", ""),
+                 ("pairs", "conformer pairs whose search reached one of the route's steps", "num")]
+        table = ('<div class="card tablewrap rpick"><table class="chan"><thead><tr>'
+                 + "".join(f'<th class="{c}"{_title(t)}>{h}</th>' for h, t, c in heads)
+                 + f'</tr></thead><tbody>{"".join(tabs)}</tbody></table></div>')
+        return lead + table + "".join(panels)
 
     # ---------------- per channel
     def per_channel() -> str:
@@ -1449,14 +1686,23 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
         from mepd import bond_orbitals as bo
 
         uid = _uid(r, n)
-        title = r.name + (f" · step {n + 1}/{len(r.steps)}" if len(r.steps) > 1 else "")
+        title = r.name
         sub = []
+        if r.kind == "multistep":
+            c = chains[id(r)][n]
+            title += f" · step {n + 1} of {len(r.steps)}: {c['from']} → {c['to']}"
+            if c["barrier"] is not None:
+                sub.append(f"ΔE‡ {_kcal(c['barrier'], False)} from {c['from']}")
+            also = sorted({x.number for x in multi_order for m in range(len(x.steps))
+                           if drawn_as.get((id(x), m)) == uid and x is not r})
+            if also:
+                sub.append(f"also in Route{'s' if len(also) > 1 else ''} " + ", ".join(map(str, also)))
         if rel(s.ts_energy) is not None:
             sub.append(f"TS {_kcal(rel(s.ts_energy))} kcal/mol")
         if s.broken or s.formed:
             sub.append("breaks " + (", ".join(_bond_name(s.symbols, b) for b in s.broken) or "–")
                        + " · forms " + (", ".join(_bond_name(s.symbols, b) for b in s.formed) or "–"))
-        if s.connects:
+        if s.connects and r.kind != "multistep":
             sub.append(s.connects)
         orb = s.orbitals
         frames_tip = ""
@@ -1547,6 +1793,7 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
         _section("Conformers", "conformers", conformers),
         _section("Pairs searched", "pairs", pairs_block),
         _section("Channels", "channels", channel_table),
+        _section("Routes through intermediates", "routes", routes_block) if multi_order else "",
         _section("TS, IRC and arrows", "detail", per_channel),
         _section("Files", "files", files),
         method(),
