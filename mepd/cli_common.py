@@ -764,6 +764,14 @@ def _fork_worker_init(parent: int) -> None:
             pass
         if os.getppid() != parent:   # the parent died before prctl took effect
             os._exit(1)
+    global _FORK_ITEM, _FORK_STOPPING
+    _FORK_ITEM = _FORK_STOPPING = False   # a worker forked by a worker starts with its parent's
+    try:
+        import signal
+
+        signal.signal(signal.SIGTERM, _fork_worker_terminated)
+    except (ValueError, OSError):
+        pass
     from mepd import stackdump
 
     stackdump.start()
@@ -778,9 +786,78 @@ def _fork_worker_init(parent: int) -> None:
         pass
 
 
+def _rearm_sigint() -> None:
+    """Puts Python's own SIGINT handler back in place, so Ctrl-C raises
+    KeyboardInterrupt here again. RDKit 2026.03 (uv.lock's) installs its own
+    handler in each embedding, substructure match or bond perception and
+    leaves it there: Ctrl-C then only set RDKit's flag, and a `mepd channels`
+    run carried on to its end. RDKit 2026.09 restores Python's. Only the main
+    thread can do this; elsewhere it does nothing."""
+    import signal
+    import threading
+
+    if threading.current_thread() is not threading.main_thread():
+        return
+    try:
+        handler = signal.getsignal(signal.SIGINT)
+        if handler is not None:   # None: a handler Python did not install, left alone
+            signal.signal(signal.SIGINT, handler)
+    except (ValueError, OSError):
+        pass
+
+
+_FORK_ITEM = False   # whether this worker is running an item (_fork_call)
+_FORK_STOPPING = False   # whether it is already stopping (after a SIGTERM or Ctrl-C)
+_FORK_CLEANUP_SECONDS = 3.0   # how long an item stopped by SIGTERM gets to stop its programs
+
+
+def _fork_worker_terminated(signum, frame) -> None:
+    """SIGTERM in a fork worker: its pool is being stopped (`_stop_fork_pools`)
+    or broke. During an item the first one raises KeyboardInterrupt, so the
+    item's own cleanup stops the programs it runs (qccompute's,
+    `subprocess.run`'s) before `_fork_call` exits; a worker that dies outright
+    leaves them running. Later ones, or one during a Ctrl-C's cleanup, are
+    ignored: a pool that breaks SIGTERMs its workers too, and a second
+    KeyboardInterrupt cut the cleanup short (a worker's own workers then died
+    with their programs still running). After a SIGTERM the worker exits within
+    _FORK_CLEANUP_SECONDS whatever its item does. An idle worker exits at once."""
+    global _FORK_STOPPING
+    import os
+
+    if not _FORK_ITEM:
+        os._exit(128 + signum)
+    if _FORK_STOPPING:   # already stopping (an earlier SIGTERM, or Ctrl-C): let it finish
+        return
+    _FORK_STOPPING = True
+    import threading
+
+    timer = threading.Timer(_FORK_CLEANUP_SECONDS, os._exit, (128 + signum,))
+    timer.daemon = True
+    timer.start()
+    raise KeyboardInterrupt
+
+
 def _fork_call(job):
+    global _FORK_ITEM, _FORK_STOPPING
     key, item = job
-    return _FORK_JOB[key](item)
+    _rearm_sigint()   # the parent's RDKit calls left theirs, inherited at fork
+    _FORK_ITEM = True
+    try:
+        return _FORK_JOB[key](item)
+    except KeyboardInterrupt:
+        # Ctrl-C (or SIGTERM, above): the item's own cleanup has run, its programs stopped. Exit, rather than
+        # report it and take the next queued item, whose programs would outlive the run.
+        import os
+
+        _FORK_STOPPING = True
+        for stream in (sys.stdout, sys.stderr):
+            try:
+                stream.flush()
+            except Exception:
+                pass
+        os._exit(130)
+    finally:
+        _FORK_ITEM = False
 
 
 def _fork_probe_child() -> None:
@@ -843,6 +920,58 @@ def _unsafe_to_fork() -> Optional[str]:
     return None
 
 
+def _stop_fork_pools(pools: list) -> None:
+    """Stops fork pools at once, for an interrupt (Ctrl-C) in the process that
+    made them: queued items are dropped and the workers ended. Workers still
+    alive half a second later (the interrupt reached only this process, or
+    RDKit took it) are terminated, which stops the programs they run first
+    (`_fork_worker_terminated`), and killed if they have not exited after
+    _FORK_CLEANUP_SECONDS and one more. A second Ctrl-C meanwhile is ignored.
+
+    Leaving `with ProcessPoolExecutor` waits for the workers instead. After a
+    Ctrl-C they took the next queued item, so every remaining item ran first,
+    and a worker could wait forever on the pool's queue lock: a `mepd channels`
+    run never exited. A worker's own forked workers die with it
+    (`_fork_worker_init`)."""
+    import signal
+    import threading
+    import time
+
+    def wait(procs: list, seconds: float) -> list:
+        end = time.monotonic() + seconds
+        for p in procs:
+            try:
+                p.join(max(0.0, end - time.monotonic()))
+            except Exception:
+                pass
+        return [p for p in procs if p.is_alive()]
+
+    global _FORK_STOPPING
+    if _FORK_ITEM:   # a worker stopping its own pools: a SIGTERM must not cut that short (it exits after)
+        _FORK_STOPPING = True
+    main = threading.current_thread() is threading.main_thread()
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN) if main else None
+    try:
+        procs = []
+        for pool in pools:
+            procs += list((getattr(pool, "_processes", None) or {}).values())
+            try:
+                pool.shutdown(wait=False, cancel_futures=True)
+            except Exception:
+                pass
+        alive = wait(procs, 0.5)
+        for stop, seconds in (("terminate", _FORK_CLEANUP_SECONDS + 1.0), ("kill", 2.0)):
+            for p in alive:
+                try:
+                    getattr(p, stop)()
+                except Exception:
+                    pass
+            alive = wait(alive, seconds)
+    finally:
+        if main:
+            signal.signal(signal.SIGINT, before if before is not None else signal.default_int_handler)
+
+
 def _fork_map(fn, items: list, workers: int, on_result=None) -> list:
     """`[fn(x) for x in items]`, across `workers` forked processes when
     workers > 1. `fn` (and everything it closes over -- structures, the
@@ -896,11 +1025,17 @@ def _fork_map(fn, items: list, workers: int, on_result=None) -> list:
                     mp_context=multiprocessing.get_context("fork"),
                     initializer=_fork_worker_init, initargs=(os.getpid(),),
                 ) as pool:
-                    futures = [(k, pool.submit(_fork_call, (key, items[k]))) for k in todo]
-                    for k, fut in futures:
-                        results[k] = fut.result()
-                        if on_result is not None:
-                            on_result(len(results))
+                    try:
+                        futures = [(k, pool.submit(_fork_call, (key, items[k]))) for k in todo]
+                        _rearm_sigint()   # Ctrl-C while waiting stops the pool (below)
+                        for k, fut in futures:
+                            results[k] = fut.result()
+                            if on_result is not None:
+                                on_result(len(results))
+                    except BaseException as exc:
+                        if not isinstance(exc, Exception):   # Ctrl-C: stop the workers, don't wait for them
+                            _stop_fork_pools([pool])
+                        raise
                 return [results[k] for k in range(len(items))]
             except BrokenProcessPool:
                 for k, fut in futures:   # what finished before the pool broke stays done
@@ -1089,10 +1224,22 @@ def _fork_pairs_with_follow_up(one, todo: list, pairs_dir: Path, workers: int, f
                f"{follow_up.during} worker process(es) beside the searches, {follow_up.after} once they are done.")
     try:
         with contextlib.ExitStack() as stack:
+            made: list = []
+
             def new_pool(n: int):
-                return stack.enter_context(ProcessPoolExecutor(
-                    max_workers=n, mp_context=multiprocessing.get_context("fork"),
-                    initializer=_fork_worker_init, initargs=(os.getpid(),)))
+                p = ProcessPoolExecutor(max_workers=n, mp_context=multiprocessing.get_context("fork"),
+                                        initializer=_fork_worker_init, initargs=(os.getpid(),))
+                made.append(p)
+
+                @stack.push
+                def _exit(exc_type, exc, tb) -> bool:
+                    if exc_type is not None and not issubclass(exc_type, Exception):   # Ctrl-C: stop them all
+                        _stop_fork_pools(made)
+                    else:   # as leaving `with p` does
+                        p.shutdown(wait=True)
+                    return False
+
+                return p
 
             def submit(p, item) -> None:
                 running[p.submit(_fork_call, (key, item))] = (item[0], item[1], p)
@@ -1131,6 +1278,7 @@ def _fork_pairs_with_follow_up(one, todo: list, pairs_dir: Path, workers: int, f
                     submit(pool, ("task", extra.popleft()))
                 if not running:
                     break
+                _rearm_sigint()   # follow_up.tasks may have run RDKit here
                 # with a share, look again now and then: other steps' searches ending free lanes for this one
                 done, _ = wait(list(running), return_when=FIRST_COMPLETED,
                                timeout=10 if share is not None and pairs else None)
