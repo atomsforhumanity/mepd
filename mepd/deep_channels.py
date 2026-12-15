@@ -254,13 +254,16 @@ def _call(job: dict, ctx: dict) -> dict:
 # ---------------------------------------------------------------- the driver
 def run_deep_channels(start, end, *, output, profile=None, budget: int = 2000, per_mechanism: int = 3,
                       as_found: int = 3, max_depth: int = -1, workers: int = 6,
-                      log: Optional[Callable[[str], None]] = None, **channel_options) -> dict:
+                      log: Optional[Callable[[str], None]] = None,
+                      progress: Optional[Callable[[str, dict], None]] = None, **channel_options) -> dict:
     """Deep channels between `start` and `end` (StructureNodes, same atoms) into `output`. `profile`: a .toml
     path or RunInputs. `budget`: path searches over the run. `per_mechanism`: pairs per mechanism below the
     root (the root searches all). `as_found`: as-found searches per species pair. `max_depth`: deepest lineage
     depth searched in full (-1: no limit). `workers`: cores shared by the calls of a depth.
     `channel_options`: `ChannelsOptions` fields every call gets (n_conformers, explore_mechanisms, pair_from,
-    atom_mapping_mapper, ...). Returns run.json's record."""
+    atom_mapping_mapper, ...). `progress(event, info)`: "depth" when a depth's calls start ({depth, calls,
+    pairs, as_found, spent, budget}), "depth_done" when they end (levels.jsonl's record). Returns run.json's
+    record."""
     import multiprocessing
 
     from mepd.cli_common import _fork_map
@@ -394,6 +397,9 @@ def run_deep_channels(start, end, *, output, profile=None, budget: int = 2000, p
         say(f"depth {depth}: {n_full} pairs searched in full, {n_af} as-found searches, {n_skip} as-found skipped "
             f"(cap or same geometry); {n_calls} calls, {at_once} at a time "
             f"({ctx['spent'].value} of {budget} path searches spent)")
+        if progress is not None:
+            progress("depth", {"depth": depth, "calls": n_calls, "pairs": n_full, "as_found": n_af,
+                               "spent": ctx["spent"].value, "budget": budget})
         results = _fork_map(lambda j: _call(j, ctx), jobs, at_once) if jobs else []
         # ---- register in decision order
         nxt, n_open, n_fail = [], 0, 0
@@ -451,6 +457,8 @@ def run_deep_channels(start, end, *, output, profile=None, budget: int = 2000, p
         lv = {"depth": depth, "path_searches": ctx["spent"].value, "calls": n_calls, "failed": n_fail,
               "opened": n_open, "species": len(reg.reps), "pairs": len(decisions), "best_kcal": best_kcal,
               "route": route, "floor_hartree": floor[0], "seconds": round(time.perf_counter() - t_run, 1)}
+        if progress is not None:
+            progress("depth_done", lv)
         files["levels"].write(json.dumps(lv) + "\n")
         files["levels"].flush()
         say(f"depth {depth} done: {n_open} pieces opened, {n_fail} calls failed; {len(reg.reps)} species, "
@@ -460,7 +468,8 @@ def run_deep_channels(start, end, *, output, profile=None, budget: int = 2000, p
         pending = nxt
         depth += 1
     best_kcal, route = _route(edges, r_id, p_id, floor[0], bottleneck, path_to)
-    run.update(status="budget" if budget_hit or pending else "closed", finished=time.strftime("%Y-%m-%dT%H:%M:%S"),
+    route_steps = _route_steps(edges, route, floor[0], reg.labels)
+    run.update(route_steps=route_steps, status="budget" if budget_hit or pending else "closed", finished=time.strftime("%Y-%m-%dT%H:%M:%S"),
                path_searches=ctx["spent"].value, pairs=len(decisions), species=len(reg.reps),
                best_route_kcal=best_kcal, route=route, route_labels=[reg.labels[s] for s in route],
                floor_hartree=floor[0], depth_reached=depth, openings_left=len(pending),
@@ -483,6 +492,20 @@ def _route(edges, r_id, p_id, floor, bottleneck, path_to) -> tuple:
         return None, []
     steps = path_to(best, p_id)
     return round((best[p_id][0] - floor) * KCAL, 3), [r_id] + [s[2] for s in steps]
+
+
+def _route_steps(edges, route, floor, labels) -> list:
+    """Each step of `route`: its two species, the lowest TS between them (kcal/mol above `floor`) and the
+    channels folder that holds it (ts.xyz, irc.xyz)."""
+    out = []
+    for a, b in zip(route, route[1:]):
+        cands = [e for e in edges if set(e["ids"]) == {a, b}]
+        if not cands:
+            continue
+        e = min(cands, key=lambda e: e["ts_e"])
+        out.append({"from": a, "to": b, "from_label": labels.get(a, "?"), "to_label": labels.get(b, "?"),
+                    "ts_kcal": round((e["ts_e"] - floor) * KCAL, 2), "folder": e["dir"]})
+    return out
 
 
 def _fmt(x) -> str:
