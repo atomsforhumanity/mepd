@@ -1,0 +1,478 @@
+"""Deep channels: the ASNEB recursion at the level of `mepd channels` (opt-in, `mepd deep-channels`).
+
+A *decision* is an unordered pair of species. Searching it in full is one `mepd channels` call between them
+(conformers of both, mechanisms, built pairs, a path search per chosen pair, TS + IRC per path), with every
+split left to this driver (`defer_split_pieces`, split depth 0): the root call searches all its pairs, deeper
+calls the top `per_mechanism` pairs of each mechanism. What a call finds opens new decisions, as ASNEB's
+minima splits open new bands:
+
+- every piece a path search split off (its band ends, minimized here), unless both ends are one species;
+- every verified step whose two species are not the decision's own (ASNEB re-runs the piece that holds it).
+
+A piece of a call at lineage depth d is at depth d + 1. A pair not yet searched in full is searched in full
+there (when d + 1 <= `max_depth`, -1 = no limit); a pair already searched gets the piece's own geometries
+searched as found ("candidate 0"), at most `as_found` times per pair. Species are told apart by their bond
+graph (`minmax_rounds.species_key`), and each species samples its conformers once for the whole run.
+
+Depth by depth; within a depth the calls run in parallel (`workers` cores shared between them) and register in
+decision order. The run ends when nothing is left to open or at `budget` path searches (a run that hits the
+budget says so: it cannot tell that it found everything). The answer is the route from start to end through
+verified steps whose highest TS is lowest (`minmax_rounds.bottleneck`), measured from the lowest reactant
+conformer found.
+
+Layout of `output`: species/ (registry.json, representatives.xyz, <sid>/pool.xyz), decisions/d<k>/ (full/ and
+cand0_<j>/ are `mepd channels` folders; decision.json), calls.jsonl, edges.jsonl, levels.jsonl, run.json,
+log.txt.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import math
+import time
+from pathlib import Path
+from typing import Callable, Optional
+
+KCAL = 627.509474
+
+
+# ---------------------------------------------------------------- species
+class SpeciesRegistry:
+    """Species ids (s0, s1, ...) by bond graph, with one representative geometry each."""
+
+    def __init__(self, folder: Path):
+        self.folder = Path(folder)
+        self.by_key: dict[str, str] = {}
+        self.reps: dict[str, object] = {}
+        self.labels: dict[str, str] = {}
+
+    def id(self, node) -> str:
+        from mepd.minmax_rounds import species_key, species_label
+
+        key = species_key(node)
+        sid = self.by_key.get(key)
+        if sid is None:
+            sid = f"s{len(self.reps)}"
+            self.by_key[key], self.reps[sid] = sid, node
+            try:
+                self.labels[sid] = species_label(node)
+            except Exception:
+                self.labels[sid] = "?"
+            self.save()
+        return sid
+
+    def save(self) -> None:
+        from mepd.chain import Chain
+        from mepd.inputs import ChainInputs
+
+        self.folder.mkdir(parents=True, exist_ok=True)
+        ids = list(self.reps)
+        Chain.model_validate({"nodes": [_bare(self.reps[i]) for i in ids], "parameters": ChainInputs()}
+                             ).write_to_disk(self.folder / "representatives.xyz")
+        (self.folder / "registry.json").write_text(json.dumps(
+            {"ids": ids, "labels": self.labels, "keys": {v: k for k, v in self.by_key.items()}}, indent=1))
+
+
+def _bare(node):
+    from mepd.nodes.node import StructureNode
+
+    return StructureNode(structure=node.structure)
+
+
+def _graph(node):
+    import networkx as nx
+
+    g = nx.Graph()
+    for i, el in node.graph.atom_types.items():
+        g.add_node(i, el=el)
+    g.add_edges_from(node.graph.edges())
+    return g
+
+
+def map_pool(pool: list, node, cap: int = 500) -> Optional[list]:
+    """`pool` (conformers of one species, one numbering) renumbered to `node`'s atoms: the bond-graph
+    isomorphism (at most `cap` tried) under which the pool's first conformer lies closest to `node` (aligned
+    RMSD). Energies are kept. None when the graphs are not isomorphic."""
+    import itertools
+
+    import numpy as np
+    from networkx.algorithms import isomorphism as iso
+    from qcdata import Structure
+
+    from mepd.nodes.node import StructureNode
+
+    gm = iso.GraphMatcher(_graph(node), _graph(pool[0]), node_match=lambda a, b: a["el"] == b["el"])
+    target = np.asarray(node.structure.geometry, float)
+    ref = np.asarray(pool[0].structure.geometry, float)
+    best = None
+    for m in itertools.islice(gm.isomorphisms_iter(), cap):
+        perm = [m[i] for i in range(len(target))]          # node atom i <- pool atom perm[i]
+        a, b = ref[perm] - ref[perm].mean(0), target - target.mean(0)
+        u, _, vt = np.linalg.svd(a.T @ b)
+        d = np.sign(np.linalg.det(u @ vt))
+        rmsd = float(np.sqrt((((a @ (u @ np.diag([1, 1, d]) @ vt)) - b) ** 2).sum(1).mean()))
+        if best is None or rmsd < best[0]:
+            best = (rmsd, perm)
+    if best is None:
+        return None
+    s0, out = node.structure, []
+    for c in pool:
+        n = StructureNode(structure=Structure(symbols=[str(x) for x in s0.symbols],
+                                              geometry=np.asarray(c.structure.geometry, float)[best[1]],
+                                              charge=s0.charge, multiplicity=s0.multiplicity))
+        e = getattr(c, "_cached_energy", None)
+        if e is not None:
+            n._cached_energy = float(e)
+        out.append(n)
+    return out
+
+
+def _write_nodes(nodes: list, fp: Path) -> None:
+    from mepd.chain import Chain
+    from mepd.inputs import ChainInputs
+
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    Chain.model_validate({"nodes": list(nodes), "parameters": ChainInputs()}).write_to_disk(fp)
+
+
+def _read_nodes(fp: Path, charge: int, multiplicity: int) -> list:
+    from mepd.chain import Chain
+    from mepd.inputs import ChainInputs
+
+    return list(Chain.from_xyz(fp, ChainInputs(), charge=charge, spinmult=multiplicity).nodes)
+
+
+def _node_from_xyz(text: str, charge: int, multiplicity: int):
+    from qcdata import Structure
+
+    from mepd.nodes.node import StructureNode
+
+    try:                                   # Structure.to_xyz writes charge and multiplicity into the comment
+        s = Structure.from_xyz(text)
+    except Exception:
+        s = Structure.from_xyz(text, charge=charge, multiplicity=multiplicity)
+    return StructureNode(structure=s)
+
+
+def _same_geometry(p, q) -> bool:
+    import numpy as np
+
+    try:
+        return all(np.allclose(np.asarray(a.structure.geometry), np.asarray(b.structure.geometry), atol=1e-4)
+                   for a, b in zip(p, q))
+    except Exception:
+        return False
+
+
+# ---------------------------------------------------------------- one call
+def _call(job: dict, ctx: dict) -> dict:
+    """One `mepd channels` call (in a forked worker): runs it, then reads what it found. Returns the call's
+    record: its path searches, its verified steps (IRC ends as xyz, TS energy) and its pieces (band ends,
+    minimized here, with energies)."""
+    import os
+
+    os.environ.setdefault("OMP_NUM_THREADS", "1")
+    from mepd.channel_search import ChannelSearchError, channels
+    from mepd.compute import minimize
+    from mepd.minmax_rounds import ts_edges
+    from mepd.qcdata_structure_helpers import read_multiple_structure_from_file
+
+    folder = Path(job["folder"])
+    q, m = ctx["charge"], ctx["multiplicity"]
+    spent = ctx["spent"]
+    rec = {"decision": job["decision"], "kind": job["kind"], "folder": str(folder), "depth": job["depth"],
+           "seq": job["seq"]}
+    with spent.get_lock():
+        left = ctx["budget"] - spent.value
+    if left <= 0:
+        return rec | {"status": "skipped_budget", "path_searches": 0}
+    profile = copy.deepcopy(ctx["run_inputs"])
+    profile.path_min_inputs.defer_split_pieces = True
+    profile.path_min_inputs.recursive_split_max_depth = 0
+    a, b = (_node_from_xyz(x, q, m) for x in job["ends_xyz"])
+    opts = dict(job["options"], max_path_searches=int(left), workers=int(job["width"]))
+    t0 = time.perf_counter()
+    try:
+        channels(a, b, output=folder, profile=profile, **opts)
+        rec["status"] = "done"
+    except ChannelSearchError as exc:          # e.g. every pair split: the pieces are still on disk
+        rec.update(status="no_channels", error=str(exc)[:300])
+    except Exception as exc:
+        rec.update(status="failed", error=f"{type(exc).__name__}: {exc}"[:300])
+    rec["seconds"] = round(time.perf_counter() - t0, 1)
+    try:
+        st = json.loads((folder / "stats.json").read_text())
+    except (OSError, ValueError):
+        st = {}
+    n = st.get("path_searches", st.get("n_path_searches"))
+    if n is None:
+        n = len(list((folder / "pairs").glob("*/tree")))
+    rec["path_searches"] = int(n or 0)
+    with spent.get_lock():
+        spent.value += rec["path_searches"]
+    rec["pools"] = {}
+    for side in ("start", "end"):
+        for name in (f"{side}_pool.xyz", f"{side}.xyz"):   # before the mirror merge when it was written
+            if (folder / "conformers" / name).exists():
+                rec["pools"][side] = str(folder / "conformers" / name)
+                break
+    try:
+        rec["steps"] = [{"ts_e": e["ts_e"], "ends_xyz": e["ends_xyz"], "kind": e["kind"], "dir": e["dir"]}
+                        for e in ts_edges(folder, q, m)]
+    except Exception as exc:
+        rec.update(steps=[], steps_error=f"{type(exc).__name__}: {exc}"[:300])
+    pieces = []
+    engine = profile.engine
+    for fp in sorted(folder.glob("pairs/*/tree/node_*_deferred_*.xyz")):
+        try:
+            frames = read_multiple_structure_from_file(fp, charge=q, spinmult=m)
+        except Exception:
+            continue
+        if len(frames) < 2:
+            continue
+        ends = []
+        for s in (frames[0], frames[-1]):
+            from mepd.nodes.node import StructureNode
+
+            node = StructureNode(structure=s)
+            try:
+                node = minimize(node, engine)
+                e = float(node.energy)
+            except Exception:
+                e = None
+            ends.append({"xyz": node.structure.to_xyz(), "energy": e})
+        pieces.append({"file": str(fp), "ends": ends})
+    rec["pieces"] = pieces
+    return rec
+
+
+# ---------------------------------------------------------------- the driver
+def run_deep_channels(start, end, *, output, profile=None, budget: int = 2000, per_mechanism: int = 3,
+                      as_found: int = 3, max_depth: int = -1, workers: int = 6,
+                      log: Optional[Callable[[str], None]] = None, **channel_options) -> dict:
+    """Deep channels between `start` and `end` (StructureNodes, same atoms) into `output`. `profile`: a .toml
+    path or RunInputs. `budget`: path searches over the run. `per_mechanism`: pairs per mechanism below the
+    root (the root searches all). `as_found`: as-found searches per species pair. `max_depth`: deepest lineage
+    depth searched in full (-1: no limit). `workers`: cores shared by the calls of a depth.
+    `channel_options`: `ChannelsOptions` fields every call gets (n_conformers, explore_mechanisms, pair_from,
+    atom_mapping_mapper, ...). Returns run.json's record."""
+    import multiprocessing
+
+    from mepd.cli_common import _fork_map
+    from mepd.inputs import RunInputs
+    from mepd.minmax_rounds import bottleneck, path_to
+
+    out = Path(output)
+    if (out / "run.json").exists():
+        raise FileExistsError(f"{out} holds an earlier deep-channels run (resuming one is not supported yet).")
+    out.mkdir(parents=True, exist_ok=True)
+    logf = open(out / "log.txt", "a")
+
+    def say(msg: str) -> None:
+        line = f"{time.strftime('%Y-%m-%d %H:%M:%S')} {msg}"
+        logf.write(line + "\n")
+        logf.flush()
+        (log or print)(line)
+
+    ri = profile if isinstance(profile, RunInputs) else (RunInputs.open(profile) if profile else RunInputs())
+    q, m = int(start.structure.charge), int(start.structure.multiplicity)
+    base_opts = {"explore_mechanisms": 5, "pair_from": "start+end", **channel_options}
+    for k in ("workers", "max_path_searches", "start_pool", "end_pool", "pairs_per_mechanism", "output"):
+        base_opts.pop(k, None)
+    reg = SpeciesRegistry(out / "species")
+    r_id, p_id = reg.id(start), reg.id(end)
+    if r_id == p_id:
+        raise ValueError("start and end are one species (same bond graph): nothing for deep channels to connect.")
+    ctx = {"run_inputs": ri, "charge": q, "multiplicity": m, "budget": int(budget),
+           "spent": multiprocessing.get_context("fork").Value("i", 0)}
+    run = {"status": "running", "started": time.strftime("%Y-%m-%dT%H:%M:%S"), "start_species": r_id,
+           "end_species": p_id, "caps": {"budget": budget, "per_mechanism": per_mechanism, "as_found": as_found,
+                                         "max_depth": max_depth, "workers": workers},
+           "channel_options": {k: str(v) for k, v in base_opts.items()}}
+    (out / "run.json").write_text(json.dumps(run, indent=1))
+
+    decisions: dict[tuple, dict] = {}
+    pools: dict[str, Path] = {}             # sid -> species/<sid>/pool.xyz
+    edges: list[dict] = []
+    floor = [math.inf]
+    files = {k: open(out / f"{k}.jsonl", "a") for k in ("calls", "edges", "levels")}
+    seq = [0]
+
+    def pool_for(sid: str, node) -> Optional[Path]:
+        """The species' stored pool renumbered to `node`, written beside the call; None if it has none yet."""
+        fp = pools.get(sid)
+        if fp is None:
+            return None
+        try:
+            mapped = map_pool(_read_nodes(fp, q, m), node)
+        except Exception:
+            mapped = None
+        if not mapped:
+            return None
+        return mapped
+
+    def store_pool(sid: str, fp: Optional[str]) -> None:
+        if sid in pools or not fp:
+            return
+        try:
+            nodes = _read_nodes(Path(fp), q, m)
+        except Exception:
+            return
+        if nodes:
+            dest = out / "species" / sid / "pool.xyz"
+            _write_nodes(nodes, dest)
+            pools[sid] = dest
+            if sid == r_id:
+                es = [float(n._cached_energy) for n in nodes if getattr(n, "_cached_energy", None) is not None]
+                if es:
+                    floor[0] = min(floor[0], min(es))
+
+    pending = [((r_id, p_id), (start, end), None, 0)]
+    depth, budget_hit = 0, False
+    t_run = time.perf_counter()
+    while pending and not budget_hit:
+        jobs: list[dict] = []
+        n_full = n_af = n_skip = 0
+        for ids, (x, y), parent, d in pending:
+            key = tuple(sorted(ids))
+            rec = decisions.get(key)
+            if rec is None:
+                rec = {"id": f"d{len(decisions)}", "ids": list(key), "labels": [reg.labels[i] for i in key],
+                       "depth": d, "parents": [], "full": False, "n_as_found": 0, "_cand0": []}
+                decisions[key] = rec
+                if max_depth < 0 or d <= max_depth:
+                    rec["full"] = True
+                    folder = out / "decisions" / rec["id"] / "full"
+                    opts = dict(base_opts, pairs_per_mechanism=0 if d == 0 else int(per_mechanism))
+                    for side, sid, node in (("start", ids[0], x), ("end", ids[1], y)):
+                        mapped = pool_for(sid, node)
+                        if mapped:
+                            fp = out / "decisions" / rec["id"] / f"{side}_pool.xyz"
+                            _write_nodes(mapped, fp)
+                            opts[f"{side}_pool"] = fp
+                    jobs.append({"decision": rec["id"], "kind": "full", "folder": str(folder), "depth": d,
+                                 "ids": list(ids), "ends_xyz": [x.structure.to_xyz(), y.structure.to_xyz()],
+                                 "options": opts})
+                    n_full += 1
+            if parent is not None:
+                rec["parents"].append(parent)
+                if rec["n_as_found"] >= as_found or any(_same_geometry((x, y), g) for g in rec["_cand0"]):
+                    n_skip += 1
+                    continue
+                k = rec["n_as_found"]
+                rec["n_as_found"] += 1
+                rec["_cand0"].append((x, y))
+                folder = out / "decisions" / rec["id"] / f"cand0_{k}"
+                sp, ep = folder.parent / f"cand0_{k}_start.xyz", folder.parent / f"cand0_{k}_end.xyz"
+                _write_nodes([x], sp)
+                _write_nodes([y], ep)
+                opts = dict(base_opts, pair_from="both", atom_mapping=False, explore_mechanisms=0,
+                            pairs_per_mechanism=0, start_pool=sp, end_pool=ep)
+                jobs.append({"decision": rec["id"], "kind": "as_found", "folder": str(folder), "depth": d,
+                             "ids": list(ids), "ends_xyz": [x.structure.to_xyz(), y.structure.to_xyz()],
+                             "options": opts})
+                n_af += 1
+        # as-found searches first (each one path search), then the full calls, in decision order
+        jobs.sort(key=lambda j: (j["kind"] != "as_found", int(j["decision"][1:]), j["folder"]))
+        n_calls = len(jobs)
+        each = max(1, workers // max(1, n_calls)) if n_calls else 1
+        at_once = max(1, min(n_calls, workers // each))
+        for j in jobs:
+            seq[0] += 1
+            j["seq"], j["width"] = seq[0], (1 if j["kind"] == "as_found" else each)
+        say(f"depth {depth}: {n_full} pairs searched in full, {n_af} as-found searches, {n_skip} as-found skipped "
+            f"(cap or same geometry); {n_calls} calls, {at_once} at a time "
+            f"({ctx['spent'].value} of {budget} path searches spent)")
+        results = _fork_map(lambda j: _call(j, ctx), jobs, at_once) if jobs else []
+        # ---- register in decision order
+        nxt, n_open, n_fail = [], 0, 0
+        by_id = {r["id"]: r for r in decisions.values()}
+        for j, res in sorted(zip(jobs, results), key=lambda t: (int(t[0]["decision"][1:]), t[0]["folder"])):
+            res = res or {"status": "failed", "path_searches": 0}
+            rec = by_id[j["decision"]]
+            if res.get("status") == "skipped_budget":
+                budget_hit = True
+            if res.get("status") == "failed":
+                n_fail += 1
+            if j["kind"] == "full":
+                for side, sid in zip(("start", "end"), j["ids"]):
+                    store_pool(sid, (res.get("pools") or {}).get(side))
+            dset = set(rec["ids"])
+            opened = []
+            for st in res.get("steps") or []:
+                ends = [_node_from_xyz(t, q, m) for t in st["ends_xyz"]]
+                ids = [reg.id(n) for n in ends]
+                if ids[0] == ids[1]:
+                    continue
+                e = {"ids": ids, "ts_e": float(st["ts_e"]), "kind": st["kind"], "dir": st["dir"],
+                     "decision": rec["id"], "call": j["kind"], "seq": j["seq"], "depth": j["depth"]}
+                edges.append(e)
+                files["edges"].write(json.dumps(e) + "\n")
+                if set(ids) != dset:
+                    nxt.append((tuple(ids), tuple(ends), {"decision": rec["id"], "kind": "step_pair"}, j["depth"] + 1))
+                    opened.append(ids)
+            for pc in res.get("pieces") or []:
+                ends = [_node_from_xyz(x["xyz"], q, m) for x in pc["ends"]]
+                for n, x in zip(ends, pc["ends"]):
+                    if x.get("energy") is not None:
+                        n._cached_energy = x["energy"]
+                ids = [reg.id(n) for n in ends]
+                if r_id in ids:
+                    for sid, x in zip(ids, pc["ends"]):
+                        if sid == r_id and x.get("energy") is not None:
+                            floor[0] = min(floor[0], float(x["energy"]))
+                if ids[0] == ids[1]:
+                    continue                          # a conformer change
+                nxt.append((tuple(ids), tuple(ends), {"decision": rec["id"], "kind": "piece"}, j["depth"] + 1))
+                opened.append(ids)
+            n_open += len(opened)
+            files["calls"].write(json.dumps({k: v for k, v in res.items() if k not in ("steps", "pieces")}
+                                            | {"n_steps": len(res.get("steps") or []),
+                                               "n_pieces": len(res.get("pieces") or []), "opened": opened}) + "\n")
+        for f in files.values():
+            f.flush()
+        for rec in decisions.values():
+            folder = out / "decisions" / rec["id"]
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "decision.json").write_text(json.dumps({k: v for k, v in rec.items() if not k.startswith("_")},
+                                                             indent=1))
+        best_kcal, route = _route(edges, r_id, p_id, floor[0], bottleneck, path_to)
+        lv = {"depth": depth, "path_searches": ctx["spent"].value, "calls": n_calls, "failed": n_fail,
+              "opened": n_open, "species": len(reg.reps), "pairs": len(decisions), "best_kcal": best_kcal,
+              "route": route, "floor_hartree": floor[0], "seconds": round(time.perf_counter() - t_run, 1)}
+        files["levels"].write(json.dumps(lv) + "\n")
+        files["levels"].flush()
+        say(f"depth {depth} done: {n_open} pieces opened, {n_fail} calls failed; {len(reg.reps)} species, "
+            f"{len(decisions)} pairs; best route {_fmt(best_kcal)} kcal/mol via {route}")
+        if ctx["spent"].value >= budget:
+            budget_hit = True
+        pending = nxt
+        depth += 1
+    best_kcal, route = _route(edges, r_id, p_id, floor[0], bottleneck, path_to)
+    run.update(status="budget" if budget_hit or pending else "closed", finished=time.strftime("%Y-%m-%dT%H:%M:%S"),
+               path_searches=ctx["spent"].value, pairs=len(decisions), species=len(reg.reps),
+               best_route_kcal=best_kcal, route=route, route_labels=[reg.labels[s] for s in route],
+               floor_hartree=floor[0], depth_reached=depth, openings_left=len(pending),
+               seconds=round(time.perf_counter() - t_run, 1))
+    (out / "run.json").write_text(json.dumps(run, indent=1))
+    say(f"{run['status']}: {run['path_searches']} path searches, {len(decisions)} pairs, best route "
+        f"{_fmt(best_kcal)} kcal/mol via {' -> '.join(run['route_labels']) or 'none'}, {len(pending)} openings left")
+    for f in files.values():
+        f.close()
+    logf.close()
+    return run
+
+
+def _route(edges, r_id, p_id, floor, bottleneck, path_to) -> tuple:
+    """(highest TS of the best route in kcal/mol above `floor`, its species ids)."""
+    if not edges or not math.isfinite(floor):
+        return None, []
+    best = bottleneck([{"keys": e["ids"], "ts_e": e["ts_e"]} for e in edges], r_id)
+    if p_id not in best:
+        return None, []
+    steps = path_to(best, p_id)
+    return round((best[p_id][0] - floor) * KCAL, 3), [r_id] + [s[2] for s in steps]
+
+
+def _fmt(x) -> str:
+    return "none" if x is None else f"{x:.2f}"

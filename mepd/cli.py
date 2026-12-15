@@ -33,6 +33,7 @@ from mepd.cli_common import print_log_on_stdout
 print_log_on_stdout()   # commands print mepd's progress log, as they always printed it
 from mepd.cli_conformers import conformers
 from mepd.cli_segsm import segsm
+from mepd.cli_deep import deep_channels
 from mepd.cli_solvent import solvent
 from mepd.cli_force import force
 from mepd.cli_substituents import substituents
@@ -1607,6 +1608,7 @@ def network_splits(
 app.command("channels")(channels)
 app.command("conformers")(conformers)
 app.command("segsm")(segsm)
+app.command("deep-channels")(deep_channels)
 app.command("solvent")(solvent)
 app.command("force")(force)
 app.command("substituents")(substituents)
