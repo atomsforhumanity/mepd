@@ -503,7 +503,7 @@
   "does": "How many conformer pairs get a path search for each bond-change mechanism; the rest are not searched.",
   "how": [
    "Every reactant × product pair is mapped once per mechanism (atom_mapping_selection.select_per_mechanism), scored by the metric's first stage (endpoint RMSD by default).",
-   "Per mechanism, the K lowest-scoring pairs are kept.",
+   "Per mechanism, the K lowest-scoring pairs are kept. When one end is achiral and the other is not, K from each half (pairs with and without an added mirror image): up to 2K.",
    "With snap-gi-xtb (opt-in), each kept pair's numbering is then chosen among snap's picks by GI + GFN2-xTB."
   ],
   "default": "5: with endpoint-RMSD ranking, 3 missed the Claisen chair TS in 3 of 3 seeds; 5 found it in 3 of 3.",
