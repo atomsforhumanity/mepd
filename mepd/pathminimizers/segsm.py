@@ -351,6 +351,7 @@ class SEGSM(GSM):
         except ConvergenceError as exc:
             raise _NoDescent(f"no TS from the highest node: {exc}"[:300]) from exc
         sella = callable(getattr(self.engine, "compute_irc_chain", None))
+        info.update(_top_vs_ts(nodes[top], ts, self.engine))
 
         def follow(step: float) -> list:
             kw = {"dx": step, "maxiter": max(3000, int(round(3000 * 0.1 / step)))} if sella else {}
@@ -716,6 +717,26 @@ class SEGSM(GSM):
 
 
 KCAL = 627.509474
+
+
+def _top_vs_ts(top, ts, engine) -> dict:
+    """How near the grown string's highest node was to a first-order saddle: the RMSD between it and the TS optimized
+    from it (Angstrom, after a rigid fit), and the largest atomic force on it (eV/Angstrom; the TS optimization
+    stops below 0.001 eV/Angstrom, so a top near a saddle has a small one). Diagnostics only: {} on any failure."""
+    from mepd.rigid_alignment import kabsch_align
+
+    out: dict = {}
+    try:
+        a, b = np.asarray(top.coords, float).reshape(-1, 3), np.asarray(ts.coords, float).reshape(-1, 3)
+        out["top_ts_rmsd_A"] = round(float(np.sqrt(((kabsch_align(a, b) - b) ** 2).sum(1).mean())) * 0.529177210903, 3)
+        g = getattr(top, "_cached_gradient", None)
+        if g is None:
+            g = engine.compute_gradients([top])[0]
+        f = np.linalg.norm(np.asarray(g, float).reshape(-1, 3), axis=1) * 27.211386245988 / 0.529177210903
+        out["top_fmax_eV_A"] = round(float(f.max()), 4)
+    except Exception:
+        pass
+    return out
 SINGLE_RUN_MAX = 150   # up to this many nodes a string is one molecularGSM run (its growth stops after 150 iterations)
 WINDOW_NODES = 50      # nodes per molecularGSM run of a longer string (memory per run; growth stops after 150 iterations)
 IRC_STALL_KCAL = 1.0  # an IRC side that ends less than this below its TS has stopped short: taken again at dx 0.1
@@ -1043,7 +1064,8 @@ class SEGSMPath(PathMinimizer):
             irc_ok = "ts_kcal" in descent        # the string goes down by its TS's IRC to a minimized end
             if descent:
                 self.segsm_record.setdefault("descents", []).append(
-                    {k: descent.get(k) for k in ("ts_kcal", "back", "down", "problem")})
+                    {k: descent.get(k) for k in ("ts_kcal", "top_kcal", "top_ts_rmsd_A", "top_fmax_eV_A", "back", "down",
+                                                       "problem")})
             if walk is not None:
                 walk.string_done(e, string, s.record.get("stop"), s.record.pop("growth", None), arc=s.record.get("arc"),
                                  jumps=descent.get("jumps"), entry=entry)

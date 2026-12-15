@@ -716,3 +716,25 @@ def test_live_walk_keeps_each_branchs_string_apart(monkeypatch):
         t.join()
     got = sorted((len(st["energies"]), st["split"]["image"], st["outcome"]) for st in walk.data["strings"])
     assert got == [(5, 4, "reached the end"), (6, 5, "reached the end")]
+
+
+def test_a_descent_records_how_near_its_top_was_to_the_ts():
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from mepd.pathminimizers.segsm import _top_vs_ts
+
+    g = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 1.4], [1.2, 0.0, 1.9]])
+    rot = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])        # a rigid turn is no distance
+    top = SimpleNamespace(coords=g @ rot.T + 3.0, _cached_gradient=np.array([[0.0, 0.0, 0.01], [0.0, 0.0, 0.0],
+                                                                                [0.0, 0.0, -0.01]]))
+    out = _top_vs_ts(top, SimpleNamespace(coords=g), engine=None)
+    assert out["top_ts_rmsd_A"] == 0.0
+    assert abs(out["top_fmax_eV_A"] - 0.01 * 27.211386245988 / 0.529177210903) < 1e-3
+    moved = SimpleNamespace(coords=g + np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.3, 0.0]]),
+                            _cached_gradient=None)
+    eng = SimpleNamespace(compute_gradients=lambda nodes: np.zeros((1, 3, 3)))
+    out = _top_vs_ts(moved, SimpleNamespace(coords=g), eng)
+    assert 0 < out["top_ts_rmsd_A"] < 0.3 * 0.53 and out["top_fmax_eV_A"] == 0.0
+    assert _top_vs_ts(SimpleNamespace(coords=None), SimpleNamespace(coords=g), None) == {}
