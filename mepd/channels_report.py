@@ -50,11 +50,15 @@ MAX_DETAIL = 8              # channels (and multistep steps) drawn in full: 3D v
 MAX_ARROWS = 6              # arrows drawn per channel, as mepd web draws at most six
 MAX_CONFORMERS_3D = 60      # conformers per end carried into the 3D viewer
 WORKERS = 4                 # frames whose bond orbitals are built at once
-SURFACE_POINTS = 28 ** 3    # grid points per orbital surface (coarser than mepd web's LIVE_POINTS: many are stored)
+SURFACE_POINTS = 40 ** 3    # grid points per orbital surface as stored (the browser meshes it refined, SURFACE_REFINE)
 SURFACE_MARGIN_BOHR = 4.0   # grid beyond the outermost atoms
 SURFACE_FRAMES = 21         # frames per channel with orbital surfaces (ends and TS always among them)
 SURFACE_MIN_FRAMES = 7
-SURFACE_BUDGET = 6_000_000  # bytes of surface data per report (base64); fewer frames per channel past it
+SURFACE_BUDGET = 18_000_000  # bytes of surface data per report (base64); fewer frames per channel past it
+SURFACE_REFINE = 2          # the browser refines each stored grid this many times per axis (trilinear) before
+#                            meshing it: a dense wireframe at no cost in file size (Jan 2026-12-15: style H)
+SURFACE_RANGE = 3.0         # stored values span +-this many times the surface value: the int8 levels are spent
+#                            near the surface, not on the orbital's peak
 DENSITY_PCT = 85            # a surface encloses this share of the orbital's density (mepd web's default)
 
 _e = html.escape
@@ -455,11 +459,11 @@ def _surfaces(step: _Step, orb: dict, count: int) -> dict:
         grids.append([round(float(x), 5) for x in origin] + [round(float(h), 6)] + [int(x) for x in n])
         for k, (v, sg) in enumerate(zip(vals, signs)):
             v = np.asarray(v, dtype=np.float64) * sg
-            top = float(np.abs(v).max()) or 1.0
-            q = np.clip(np.round(v / top * 127), -127, 127).astype(np.int8)
             d = np.sort(v ** 2)[::-1]
             c = np.cumsum(d)
             iso = float(np.sqrt(d[min(int(np.searchsorted(c, DENSITY_PCT / 100 * c[-1])), len(d) - 1)]))
+            top = (SURFACE_RANGE * iso) or float(np.abs(v).max()) or 1.0
+            q = np.clip(np.round(v / top * 127), -127, 127).astype(np.int8)
             cubes[k].append({"q": base64.b64encode(q.tobytes()).decode(), "s": top / 127, "iso": round(iso, 5)})
     return {"pos": positions, "grid": grids, "cubes": cubes}
 
@@ -857,12 +861,30 @@ if (have3d && cv && C) lazily(cv, () => {
 });
 // Channels: the IRC frame by frame; the arrows (paths of the changing orbitals' centers) and the chosen
 // orbital's lobes (blue +, red -) over it. The lobes come from the nearest frame with a stored grid.
+function refine(v, n, f){
+  // trilinear, f times per axis (n points -> (n - 1) f + 1, ends kept): a denser mesh from the same stored grid
+  if (f <= 1) return {v, n};
+  const m = n.map((k) => (k - 1) * f + 1), out = new Float32Array(m[0] * m[1] * m[2]);
+  const at = (i, j, k) => (i * n[1] + j) * n[2] + k;
+  let w = 0;
+  for (let I = 0; I < m[0]; I += 1) { const x = I / f, i0 = Math.min(n[0] - 2, Math.floor(x)), fx = x - i0;
+    for (let J = 0; J < m[1]; J += 1) { const y = J / f, j0 = Math.min(n[1] - 2, Math.floor(y)), fy = y - j0;
+      for (let K = 0; K < m[2]; K += 1) { const z = K / f, k0 = Math.min(n[2] - 2, Math.floor(z)), fz = z - k0;
+        const c00 = v[at(i0, j0, k0)] * (1 - fz) + v[at(i0, j0, k0 + 1)] * fz;
+        const c01 = v[at(i0, j0 + 1, k0)] * (1 - fz) + v[at(i0, j0 + 1, k0 + 1)] * fz;
+        const c10 = v[at(i0 + 1, j0, k0)] * (1 - fz) + v[at(i0 + 1, j0, k0 + 1)] * fz;
+        const c11 = v[at(i0 + 1, j0 + 1, k0)] * (1 - fz) + v[at(i0 + 1, j0 + 1, k0 + 1)] * fz;
+        out[w++] = (c00 * (1 - fy) + c01 * fy) * (1 - fx) + (c10 * (1 - fy) + c11 * fy) * fx; } } }
+  return {v:out, n:m};
+}
 function cubeText(g, c){
-  const [ox, oy, oz, h, nx, ny, nz] = g, b = atob(c.q), out = [];
+  const [ox, oy, oz, h0, ...n0] = g, b = atob(c.q), raw = new Float32Array(b.length);
+  for (let i = 0; i < b.length; i += 1) raw[i] = (b.charCodeAt(i) << 24 >> 24) * c.s;
+  const f = D.refine || 1, r = refine(raw, n0, f), h = h0 / f, [nx, ny, nz] = r.n, out = [];
   out.push('mepd', 'bond orbital', `1 ${ox} ${oy} ${oz}`, `${nx} ${h} 0 0`, `${ny} 0 ${h} 0`, `${nz} 0 0 ${h}`, `1 0 ${ox} ${oy} ${oz}`);
   let row = [];
-  for (let i = 0; i < b.length; i += 1) {
-    row.push(((b.charCodeAt(i) << 24 >> 24) * c.s).toPrecision(3));
+  for (let i = 0; i < r.v.length; i += 1) {
+    row.push(r.v[i].toPrecision(3));
     if (row.length === 6 || (i + 1) % nz === 0) { out.push(row.join(' ')); row = []; }
   }
   return out.join('\n') + '\n';
@@ -888,9 +910,9 @@ for (const S of D.steps) {
       F.pos.forEach((p, i) => { if (Math.abs(S.frame[p] - S.frame[k]) < Math.abs(S.frame[F.pos[best]] - S.frame[k])) best = i; });
       const key = `${sel}|${best}`, c = F.cubes[sel][best];
       if (!texts.has(key)) texts.set(key, cubeText(F.grid[best], c));
-      const look = {wireframe:true, linewidth:1, opacity:0.9, smoothness:1};
-      lobes.push(v.addVolumetricData(texts.get(key), 'cube', {...look, isoval:c.iso, color:'#1f4fd1'}));
-      lobes.push(v.addVolumetricData(texts.get(key), 'cube', {...look, isoval:-c.iso, color:'#d42a2a'}));
+      const look = {wireframe:true, linewidth:1, opacity:0.85, smoothness:1};
+      lobes.push(v.addVolumetricData(texts.get(key), 'cube', {...look, isoval:c.iso, color:'#3d6fd0'}));
+      lobes.push(v.addVolumetricData(texts.get(key), 'cube', {...look, isoval:-c.iso, color:'#d4524a'}));
     }
     function arrows(){
       shapes.forEach((s) => { try { v.removeShape(s); } catch (e) {} }); shapes = [];
@@ -1529,7 +1551,7 @@ def write_report(output: Path, *, charge: int | None = None, multiplicity: int |
         _section("Files", "files", files),
         method(),
     ]
-    data = {"conformers": _conformer_data(pools), "steps": []}
+    data = {"conformers": _conformer_data(pools), "steps": [], "refine": SURFACE_REFINE}
     for r, n, s in detail:
         picked = s.orbitals["picked"] if s.orbitals else _even(len(s.frames), MAX_FRAMES, s.ts_index)
         ts_pos = picked.index(s.ts_index) if s.ts_index in picked else 0
