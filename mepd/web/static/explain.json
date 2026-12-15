@@ -406,7 +406,7 @@
    "Runs a recursive path search (MSMEP) per kept pair, in parallel processes.",
    "TS optimization + IRC for every leaf, then classifies by walking the graph the IRCs span; equal TSs (energy + snap-RMSD) are merged (_discover_channels)."
   ],
-  "default": "RDKit conformers, 3 searches per mechanism, snap-gi-xtb mapping, 4 workers.",
+  "default": "RDKit conformers, 5 searches per mechanism, pairs ranked by endpoint RMSD, 4 workers.",
   "swap": [
    {
     "option": "CREST conformers",
@@ -432,7 +432,7 @@
    "mepd/cli_channels.py:_discover_channels",
    "mepd/conformers.py:generate_conformers"
   ],
-  "cli": "mepd channels --start a.xyz --end b.xyz --backend rdkit --pairs-per-mechanism 3 --workers 4 -i profile.toml",
+  "cli": "mepd channels --start a.xyz --end b.xyz --backend rdkit --pairs-per-mechanism 5 --workers 4 -i profile.toml",
   "refs": "Reaction channels"
  },
  "method.channels:1": {
@@ -502,11 +502,11 @@
   "title": "Searches per mechanism",
   "does": "How many conformer pairs get a path search for each bond-change mechanism; the rest are not searched.",
   "how": [
-   "Every reactant × product pair is mapped once per mechanism (atom_mapping_selection.select_per_mechanism), scored by the metric's first stage (snap endpoint RMSD for snap-gi-xtb).",
+   "Every reactant × product pair is mapped once per mechanism (atom_mapping_selection.select_per_mechanism), scored by the metric's first stage (endpoint RMSD by default).",
    "Per mechanism, the K lowest-scoring pairs are kept.",
-   "For snap-gi-xtb, each kept pair's numbering is then chosen among snap's picks by GI + GFN2-xTB."
+   "With snap-gi-xtb (opt-in), each kept pair's numbering is then chosen among snap's picks by GI + GFN2-xTB."
   ],
-  "default": "3: pairs within a mechanism mostly converge to the same TS.",
+  "default": "5: with endpoint-RMSD ranking, 3 missed the Claisen chair TS in 3 of 3 seeds; 5 found it in 3 of 3.",
   "swap": [
    {
     "option": "All pairs × all mechanisms",
@@ -673,14 +673,14 @@
   "title": "Mapping metric",
   "does": "Sets how candidate atom mappings (and in channels, conformer pairs) are compared.",
   "how": [
+   "Endpoint RMSD (default): aligned RMSD of the two ends. GI path: geodesic interpolation length. Filtered GI path: RMSD first, GI only near the lowest.",
    "Snap + GI + xtb: candidates ranked by endpoint RMSD of snap's pick (reactant's symmetric groups permuted one at a time); for those kept, snap's few picks are geodesically interpolated and scored by GFN2-xTB energy along the path; the lowest peak wins.",
-   "Then the top 'Rank mappings' mechanisms are relaxed with changing bonds held (xtb --gfn 2) and compared by relaxed barrier.",
-   "Endpoint RMSD: aligned RMSD of the two ends. GI path: geodesic interpolation length. Filtered GI path: RMSD first, GI only near the lowest."
+   "Then the top 'Rank mappings' mechanisms are relaxed with changing bonds held (xtb --gfn 2) and compared by relaxed barrier."
   ],
-  "default": "snap-gi-xtb. Without xtb it falls back to the shortest interpolation, without interpolation to the lowest RMSD.",
+  "default": "endpoint-rmsd, the published method; the GI-based scorings are opt-in.",
   "swap": [
    {
-    "option": "Endpoint RMSD, GI path, Filtered GI path",
+    "option": "Snap + GI + xtb, GI path, Filtered GI path",
     "where": "this field"
    },
    {
@@ -689,7 +689,7 @@
    }
   ],
   "caveats": [
-   "xtb scoring uses GFN2-xTB from the xtb binary, not your profile's engine."
+   "xtb scoring (snap-gi-xtb) uses GFN2-xTB from the xtb binary, not your profile's engine."
   ],
   "code": [
    "mepd/atom_mapping_metrics.py",
