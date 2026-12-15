@@ -1282,7 +1282,7 @@ class ChannelsOptions:
     conformers_only: bool = False
     parallel: bool = True
     parallel_workers: Optional[int] = None
-    pairs_per_mechanism: int = 3
+    pairs_per_mechanism: int = 5
     workers: int = 0
     search_budget: float = 0.0
     max_path_searches: int = 0

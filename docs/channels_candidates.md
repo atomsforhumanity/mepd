@@ -21,7 +21,7 @@ still weighs the alternatives, as for any other input.
 
 The defaults are: `--atom-mapping` on, `--backend rdkit`, `--n-conformers 50`
 (at most 50 conformers per endpoint; 0 = no cap), `--n-embed 0` (automatic),
-`--max-pairs 0` (no cap), `--pairs-per-mechanism 3`, `--rmsd-cutoff 0.1` bohr.
+`--max-pairs 0` (no cap), `--pairs-per-mechanism 5`, `--rmsd-cutoff 0.1` bohr.
 (The web form starts from `n_conformers` 0, no cap.) Every run writes
 `stats.json` (how many candidates survive each stage, and the time spent in
 each) and `pair_mechanisms.json` (what each path search is).
@@ -262,7 +262,7 @@ again at the end adds `[catalytic: <formula>]`.
 
 ## 7. Pair subselection
 
-For each mechanism, only the `--pairs-per-mechanism` pairs (default **3**)
+For each mechanism, only the `--pairs-per-mechanism` pairs (default **5**)
 with the best step-6 scores get a path search. Every mechanism is tried,
 from the pairs whose geometry suits it best. What the score is depends on
 `--atom-mapping-metric`: with the default (snap + GI + xtb, below) pairs are

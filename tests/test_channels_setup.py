@@ -58,7 +58,7 @@ def test_both_methods_run_at_the_pages_charge_spin_and_settings(client):
     # SN2 with its counts written out (the page joins a row of 2 into two molecules): charge from the SMILES.
     a = _find_channels(client, "[Cl-].CBr>>ClC.[Br-]", 1, _page_params(op, "Sample conformers and mappings"))
     assert a[a.index("--charge") + 1] == "-1" and a[a.index("--multiplicity") + 1] == "1"
-    assert "--method" not in a and a[a.index("--pairs-per-mechanism") + 1] == "3"
+    assert "--method" not in a and a[a.index("--pairs-per-mechanism") + 1] == "5"
 
     a = _find_channels(client, "[Cl-].CBr>>ClC.[Br-]", 1,
                        _page_params(op, "GSES", {"minmax_rounds": 2, "minmax_completion": "all-to-all"}))
