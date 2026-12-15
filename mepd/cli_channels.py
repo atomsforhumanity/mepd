@@ -363,11 +363,11 @@ def channels(
         "min(4, cpu count) default.",
     ),
     pairs_per_mechanism: int = typer.Option(
-        3, "--pairs-per-mechanism",
+        5, "--pairs-per-mechanism",
         help="--atom-mapping: every conformer pair is mapped once per mechanism "
         "SLAPMapper allows (e.g. [3,3] and [1,3] shifts for a Claisen); for each "
-        "mechanism, only the K pairs its geodesic score (--atom-mapping-metric) "
-        "likes best get a path search. 0 = every pair x every mechanism (slow, "
+        "mechanism, only the K pairs that rank best (--atom-mapping-metric, endpoint "
+        "RMSD by default) get a path search. 0 = every pair x every mechanism (slow, "
         "mostly redundant). Sampled pairs only: --pair-from builds are capped by "
         "--atom-mapping-candidates. See docs/channels_candidates.md.",
     ),

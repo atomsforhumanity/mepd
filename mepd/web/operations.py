@@ -227,7 +227,7 @@ class ChannelsParams(Params):
     backend: Literal["rdkit", "crest"] = P("rdkit", "Conformer backend",
                                            "Where the reactant/product conformer pools come from.",
                                            cli="--backend", group="Conformers", advanced=True)
-    pairs_per_mechanism: int = P(3, "Searches per mechanism",
+    pairs_per_mechanism: int = P(5, "Searches per mechanism",
                                  "Best-scoring conformer pairs kept per bond-change mechanism (0 = all).",
                                  cli="--pairs-per-mechanism", ge=0, requires="search=all")
     max_path_searches: int = P(

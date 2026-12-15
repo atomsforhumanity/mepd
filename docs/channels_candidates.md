@@ -21,7 +21,7 @@ still weighs the alternatives, as for any other input.
 
 The defaults are: `--atom-mapping` on, `--backend rdkit`, `--n-conformers 0`
 (no cap), `--n-embed 0` (automatic), `--max-pairs 0` (no cap),
-`--pairs-per-mechanism 3`, `--rmsd-cutoff 0.5` bohr. Every run writes
+`--pairs-per-mechanism 5`, `--rmsd-cutoff 0.5` bohr. Every run writes
 `stats.json` (how many candidates survive each stage, and the time spent in
 each) and `pair_mechanisms.json` (what each path search is).
 
@@ -185,7 +185,7 @@ For each conformer pair (`select_per_mechanism`, parallel over `--workers`):
 
 ## 7. Pair subselection
 
-For each mechanism, only the `--pairs-per-mechanism` pairs (default **3**)
+For each mechanism, only the `--pairs-per-mechanism` pairs (default **5**)
 with the best step-6 scores get a path search. Every mechanism is tried,
 from the pairs whose geometry suits it best.
 
