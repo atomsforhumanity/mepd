@@ -837,6 +837,7 @@ def test_explorer_channel_searches_sample_the_best_pairs_of_every_mechanism(monk
     monkeypatch.setattr(mepd, "channels", lambda a, b, profile=None, **kw: (seen.update(kw, profile=profile), fake(a, b)))
     _channels_refiner(run_inputs, tmp_path, 1, {})([(_node("CO"), _node("C=O.[H][H]"), "0_1")])
     assert seen["pairs_per_mechanism"] == 3
+    assert seen["atom_mapping_metric"] == "snap-gi-xtb"      # the explorer keeps its metric (mepd channels moved)
     pmi = seen["profile"].path_min_inputs      # each mechanism's path only; a split's pieces: deferred
     assert pmi.recursive_split_max_depth == 0 and pmi.defer_split_pieces is True
     _channels_refiner(run_inputs, tmp_path, 1, {"pairs_per_mechanism": 0})([(_node("CO"), _node("C=O.[H][H]"), "0_1")])

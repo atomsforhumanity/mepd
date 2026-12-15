@@ -14,6 +14,11 @@ from mepd.discovery.cli import _progress, _validation_kwargs, discovery_app
 from mepd.cpus import available_cpus
 
 
+# The explorer's channel searches rank conformer pairs as they always have: `mepd channels` moved to
+# endpoint RMSD (2026-12-14), and the explorer's settings were chosen with this one.
+EXPLORER_METRIC = "snap-gi-xtb"
+
+
 def _generator_options(generator: str, values: List[str], output: Path) -> dict:
     """--generator-option values; the nanoreactor's, the reactor's and collide's MD go into
     <output>/reactor/run_kk (the web UI's Reactor view reads it there)."""
@@ -279,13 +284,13 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
             if getattr(path_min, "recursive_split_max_depth", None) is None:
                 path_min.recursive_split_max_depth = int(max_depth)
         try:
-            # the 3 best-scoring conformer pairs of each mechanism (`mepd channels`' own default): every pair
+            # the 3 best-scoring conformer pairs of each mechanism (`mepd channels` then searched 3 too): every pair
             # (pairs_per_mechanism=0) searched 140 pairs on each of two Cp + methyl acrylate side steps nothing
             # reaches (174 min vs 47 min), with the same endo:exo (33:67 vs 36:64) and Suzuki product either way
             extra = {"parallel_workers": BACKGROUND_BRANCHES} if background else {}
             res = mepd.channels(a, b, output=folder, profile=profile,
                                 **{"workers": each, "explore_mechanisms": 2, "pairs_per_mechanism": 3,
-                                   **extra, **options})
+                                   "atom_mapping_metric": EXPLORER_METRIC, **extra, **options})
         except Exception as exc:
             typer.echo(f"WARNING: channel sampling of step {label} failed ({type(exc).__name__}: {exc}); "
                        "it keeps its single TS.")
@@ -383,7 +388,7 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
         if getattr(profile.engine, "n_parallel", None) is not None:
             profile.engine.n_parallel = refine.width
         opts = ChannelsOptions(**{"workers": refine.width, "explore_mechanisms": 2, "pairs_per_mechanism": 3,
-                                  **options, "conformers_only": True})
+                                  "atom_mapping_metric": EXPLORER_METRIC, **options, "conformers_only": True})
         return run_channels(a, b, profile, opts, output / "channels" / f"pair_{label}")
 
     # at most half the workers: two sampling jobs fit the queue at once (3 of 4 workers left the 4th idle or
