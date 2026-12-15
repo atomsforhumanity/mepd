@@ -932,7 +932,9 @@ def _relay_scan(q: dict, sid: str, molecule: dict, ends: dict, engine, profile: 
     cmd = [sys.executable, "-m", "mepd.cli", "channels", "--start", str(folder / "start.xyz"), "--end",
            str(folder / "end.xyz"), "-i", str(profile), "--workers", str(cpus), "--parallel-workers", "1",
            "--search-budget", str(int(RELAY_BUDGET_S)), "--explore-mechanisms", str(RELAY_EXPLORE),
-           "--explore-molecule", smiles, "-o", str(out)]
+           "--explore-molecule", smiles, "-o", str(out),
+           # the settings the scan was built with (mepd channels' defaults until 2026-12-15)
+           "--pairs-per-mechanism", "3", "--atom-mapping-metric", "snap-gi-xtb"]
     if cores and shutil.which("taskset"):
         # (--workers does not bound a channels run: only its CPU mask does)
         cmd = ["taskset", "-c", ",".join(str(c) for c in cores)] + cmd
