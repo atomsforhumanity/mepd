@@ -34,6 +34,7 @@ from pathlib import Path
 from typing import Callable, Optional
 
 KCAL = 627.509474
+ALL_PAIRS = 10 ** 6       # --atom-mapping-candidates for "search every built pair"
 
 
 # ---------------------------------------------------------------- species
@@ -190,7 +191,11 @@ def _call(job: dict, ctx: dict) -> dict:
     profile.path_min_inputs.defer_split_pieces = True
     profile.path_min_inputs.recursive_split_max_depth = 0
     a, b = (_node_from_xyz(x, q, m) for x in job["ends_xyz"])
-    opts = dict(job["options"], max_path_searches=int(left), workers=int(job["width"]))
+    # the remaining budget shared by the calls that run at once (each would otherwise take all of it); one
+    # process per path search (no branch pools: a call's splits are deferred anyway), so a depth's calls use
+    # about `workers` cores together
+    opts = dict(job["options"], max_path_searches=max(1, int(left) // max(1, int(job["at_once"]))),
+                workers=int(job["width"]), parallel=False)
     t0 = time.perf_counter()
     try:
         channels(a, b, output=folder, profile=profile, **opts)
@@ -277,7 +282,8 @@ def run_deep_channels(start, end, *, output, profile=None, budget: int = 2000, p
     ri = profile if isinstance(profile, RunInputs) else (RunInputs.open(profile) if profile else RunInputs())
     q, m = int(start.structure.charge), int(start.structure.multiplicity)
     base_opts = {"explore_mechanisms": 5, "pair_from": "start+end", **channel_options}
-    for k in ("workers", "max_path_searches", "start_pool", "end_pool", "pairs_per_mechanism", "output"):
+    for k in ("workers", "max_path_searches", "start_pool", "end_pool", "pairs_per_mechanism", "output",
+              "atom_mapping_candidates", "built_cap_per_mechanism", "parallel"):
         base_opts.pop(k, None)
     reg = SpeciesRegistry(out / "species")
     r_id, p_id = reg.id(start), reg.id(end)
@@ -343,7 +349,12 @@ def run_deep_channels(start, end, *, output, profile=None, budget: int = 2000, p
                 if max_depth < 0 or d <= max_depth:
                     rec["full"] = True
                     folder = out / "decisions" / rec["id"] / "full"
-                    opts = dict(base_opts, pairs_per_mechanism=0 if d == 0 else int(per_mechanism))
+                    # built pairs (--pair-from start+end) are capped by --atom-mapping-candidates, not by
+                    # pairs_per_mechanism: every built pair at the root, the lowest per_mechanism of each mechanism
+                    # below it
+                    opts = dict(base_opts, pairs_per_mechanism=0 if d == 0 else int(per_mechanism),
+                                atom_mapping_candidates=ALL_PAIRS if d == 0 else int(per_mechanism),
+                                built_cap_per_mechanism=d > 0)
                     for side, sid, node in (("start", ids[0], x), ("end", ids[1], y)):
                         mapped = pool_for(sid, node)
                         if mapped:
@@ -379,7 +390,7 @@ def run_deep_channels(start, end, *, output, profile=None, budget: int = 2000, p
         at_once = max(1, min(n_calls, workers // each))
         for j in jobs:
             seq[0] += 1
-            j["seq"], j["width"] = seq[0], (1 if j["kind"] == "as_found" else each)
+            j["seq"], j["width"], j["at_once"] = seq[0], (1 if j["kind"] == "as_found" else each), at_once
         say(f"depth {depth}: {n_full} pairs searched in full, {n_af} as-found searches, {n_skip} as-found skipped "
             f"(cap or same geometry); {n_calls} calls, {at_once} at a time "
             f"({ctx['spent'].value} of {budget} path searches spent)")

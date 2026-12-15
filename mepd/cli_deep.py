@@ -15,7 +15,8 @@ def deep_channels(
     charge: Optional[int] = typer.Option(None, "--charge", help="Override the molecular charge."),
     multiplicity: Optional[int] = typer.Option(None, "--multiplicity", help="Override the spin multiplicity."),
     budget: int = typer.Option(2000, "--budget", help="Path searches over the whole run. The run stops at the first "
-                               "depth that reaches it (a run that stops here cannot tell it found everything)."),
+                               "depth that reaches it (a run that stops here cannot tell it found everything). Calls that run "
+                               "at once share what is left, so the last depth can go over by up to that remainder."),
     per_mechanism: int = typer.Option(3, "--per-mechanism", help="Built pairs searched per mechanism for each species "
                                       "pair below the root (the root searches all of them)."),
     as_found: int = typer.Option(3, "--as-found", help="Searches of a piece's own geometries per species pair, once "
