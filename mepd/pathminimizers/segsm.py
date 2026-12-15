@@ -283,7 +283,8 @@ class SEGSM(GSM):
         """`out` ({"status", "chain", "rec"}) with the way down from its top replaced by the TS's IRC (`_descend`).
         A string stopped at the top whose TS does not lead back to its start is grown again by `rerun()` with
         molecularGSM's own optimization, and that string's TS is tried; failing that too, it is kept as
-        molecularGSM left it. rec["descent"] says what happened."""
+        molecularGSM left it. `rerun` None (a windowed string whose top is past its first window): no rerun, the
+        string is kept as grown. rec["descent"] says what happened."""
         tries = []
         for attempt in range(2):
             try:
@@ -291,7 +292,10 @@ class SEGSM(GSM):
             except _NoDescent as exc:
                 tries.append({"from": "grown string" if out["status"] == "top" else "molecularGSM's string",
                               "problem": str(exc)})
-                if out["status"] != "top" or attempt:
+                if out["status"] != "top" or attempt or rerun is None:
+                    if rerun is None and out["status"] == "top" and not attempt:
+                        tries[-1]["rerun"] = ("none: the top is past the string's first window, and a window's own "
+                                              "first node is on the climb, not a minimum")
                     out["rec"]["descent"] = {"problem": tries[-1]["problem"], "tries": tries}
                     return out
                 grads = int(out["rec"].get("grad_calls") or 0)
@@ -697,7 +701,10 @@ class SEGSM(GSM):
         chain = Chain.model_validate({"nodes": kept, "parameters": self.initial_chain.parameters})
         if self._irc() and stop in ("over the top", "past the top"):
             def rerun():
-                # the last window again, molecularGSM optimizing it as it would without the stop
+                # the last window again, molecularGSM optimizing it as it would without the stop. Only from the
+                # string's own start: molecularGSM holds a run's first node as its reactant, and a later window's first
+                # node is a node on the climb (not a minimum), so the string's nodes next to it slid back down from it
+                # (the Dakin, 2026-12-15: a window started 38 kcal/mol up, two imaginary modes, fell 35 within 3 nodes).
                 before, before_arcs, w_start, w_p = last
                 o = self._run(w_start, w_p, window=True)
                 nodes = [*before, *list(o["chain"].nodes)[1:]]
@@ -707,7 +714,8 @@ class SEGSM(GSM):
                                 "stop": o["rec"].get("stop"), "converged": bool(o["rec"].get("converged"))}}
 
             out = self._descended({"status": "top" if stop == "over the top" else "done", "chain": chain, "rec": rec},
-                                  rerun, dx=float(np.median(dx_med)) if dx_med else None)
+                                  rerun if last is not None and last[2] is start else None,
+                                  dx=float(np.median(dx_med)) if dx_med else None)
             self.record = rec = out["rec"]
             chain, converged = out["chain"], bool(rec.get("converged"))
         self.optimized = chain

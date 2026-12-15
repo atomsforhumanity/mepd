@@ -337,6 +337,62 @@ def test_a_top_crossed_between_windows_ends_the_string():
     assert max(e) == pytest.approx(-0.992) and e[-1] == pytest.approx(-1.02)
 
 
+def _windowed_irc(runs):
+    from mepd.pathminimizers.segsm import _NoDescent
+
+    s = _segsm(10000004, 6, None)
+    s.parameters.descent = "irc"
+    s._run = lambda start, p, window=False, **kw: runs(s, start, p, window)
+
+    def no_descent(nodes, dx=None, at_top=True):
+        raise _NoDescent("the TS does not lead back to the string's start")
+    s._descend = no_descent
+    return s
+
+
+def test_a_failed_descent_past_the_first_window_is_not_run_again_from_a_node_on_the_climb():
+    """The Dakin, 2026-12-15: molecularGSM run again from the last window's first node (38 kcal/mol up the climb)
+    held it as its reactant, and the string slid down from it. Past the first window there is no rerun."""
+    from mepd.chain import Chain
+
+    calls = []
+
+    def runs(seg, start, p, window=False):
+        n0 = int(round((float(start.structure.geometry[1][2]) - 1.4) / 0.01))
+        calls.append(n0)
+        span = range(n0, n0 + p.nnodes - 1)
+        nodes = [_hh(1.4 + 0.01 * i, -1.0 + 0.001 * min(i, 20 - i)) for i in span]
+        if n0 < 8:
+            return {"status": "full", "chain": Chain.model_validate({"nodes": nodes}),
+                    "rec": {"grad_calls": 10, "n_nodes": len(nodes), "over_the_hill": False}}
+        return {"status": "top", "chain": Chain.model_validate({"nodes": nodes[:4]}),   # its top, past window 1
+                "rec": {"grad_calls": 10, "n_nodes": 4, "stop": "over the top"}}
+
+    s = _windowed_irc(runs)
+    s.optimize_chain()
+    assert calls == [0, 4, 8]                       # grown, and not run again from node 8
+    d = s.record["descent"]
+    assert "does not lead back" in d["problem"] and "first window" in d["tries"][-1]["rerun"]
+    assert float(s.optimized.nodes[0].structure.geometry[1][2]) == pytest.approx(1.4)
+
+
+def test_a_failed_descent_in_the_first_window_is_still_run_again_from_the_start():
+    from mepd.chain import Chain
+
+    calls = []
+
+    def runs(seg, start, p, window=False):
+        n0 = int(round((float(start.structure.geometry[1][2]) - 1.4) / 0.01))
+        calls.append(n0)
+        nodes = [_hh(1.4 + 0.01 * i, -1.0 + 0.001 * min(i, 6 - i)) for i in range(n0, n0 + 5)]
+        return {"status": "top", "chain": Chain.model_validate({"nodes": nodes}),
+                "rec": {"grad_calls": 10, "n_nodes": len(nodes), "stop": "over the top"}}
+
+    s = _windowed_irc(runs)
+    s.optimize_chain()
+    assert calls == [0, 0]                          # the rerun starts where the string does
+
+
 def test_gsm_live_history_stays_bounded_and_keeps_the_newest():
     from mepd.pathminimizers.gsm import LIVE_HISTORY_MAX, _keep_live
 
