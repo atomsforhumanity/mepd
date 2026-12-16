@@ -12,7 +12,7 @@ minima splits open new bands:
 A piece of a call at lineage depth d is at depth d + 1. A pair not yet searched in full is searched in full
 there (when d + 1 <= `max_depth`, -1 = no limit); a pair already searched gets the piece's own geometries
 searched as found ("candidate 0"), at most `as_found` times per pair. Species are told apart by their bond
-graph (`minmax_rounds.species_key`), and each species samples its conformers once for the whole run.
+graph (`species_key`, which leaves out bonds to alkali and alkaline-earth ions), and each species samples its conformers once for the whole run.
 
 Depth by depth; within a depth the calls run in parallel (`workers` cores shared between them) and register in
 decision order. The run ends when nothing is left to open or at `budget` path searches (a run that hits the
@@ -39,7 +39,8 @@ ALL_PAIRS = 10 ** 6       # --atom-mapping-candidates for "search every built pa
 
 # ---------------------------------------------------------------- species
 class SpeciesRegistry:
-    """Species ids (s0, s1, ...) by bond graph, with one representative geometry each."""
+    """Species ids (s0, s1, ...) by bond graph (species_key: bonds to alkali and alkaline-earth ions left
+    out), with one representative geometry each."""
 
     def __init__(self, folder: Path):
         self.folder = Path(folder)
@@ -48,7 +49,7 @@ class SpeciesRegistry:
         self.labels: dict[str, str] = {}
 
     def id(self, node) -> str:
-        from mepd.minmax_rounds import species_key, species_label
+        from mepd.minmax_rounds import species_label
 
         key = species_key(node)
         sid = self.by_key.get(key)
@@ -63,31 +64,39 @@ class SpeciesRegistry:
         return sid
 
     def save(self) -> None:
-        from mepd.chain import Chain
-        from mepd.inputs import ChainInputs
-
         self.folder.mkdir(parents=True, exist_ok=True)
         ids = list(self.reps)
-        Chain.model_validate({"nodes": [_bare(self.reps[i]) for i in ids], "parameters": ChainInputs()}
-                             ).write_to_disk(self.folder / "representatives.xyz")
+        # one xyz block per species, each with its own elements (species come in different atom orders; a Chain
+        # would write every frame with the first one's elements)
+        text = "".join(self.reps[i].structure.to_xyz().rstrip("\n") + "\n" for i in ids)
+        (self.folder / "representatives.xyz").write_text(text)
         (self.folder / "registry.json").write_text(json.dumps(
             {"ids": ids, "labels": self.labels, "keys": {v: k for k, v in self.by_key.items()}}, indent=1))
 
 
-def _bare(node):
-    from mepd.nodes.node import StructureNode
-
-    return StructureNode(structure=node.structure)
+# Alkali and alkaline-earth ions: where one sits on a molecule (and its waters) does not make another species.
+# Bonds to transition metals are kept (they are the chemistry in organometallic steps).
+IONS = {"Li", "Na", "K", "Rb", "Cs", "Be", "Mg", "Ca", "Sr", "Ba"}
 
 
 def _graph(node):
+    """The bond graph, without bonds to IONS."""
     import networkx as nx
 
+    types = node.graph.atom_types
     g = nx.Graph()
-    for i, el in node.graph.atom_types.items():
+    for i, el in types.items():
         g.add_node(i, el=el)
-    g.add_edges_from(node.graph.edges())
+    g.add_edges_from((u, v) for u, v in node.graph.edges() if types[u] not in IONS and types[v] not in IONS)
     return g
+
+
+def species_key(node) -> str:
+    """The same for two geometries of one species, whatever their atom numbering, conformation or where an
+    alkali or alkaline-earth ion sits (minmax_rounds.species_key, without bonds to IONS)."""
+    import networkx as nx
+
+    return nx.weisfeiler_lehman_graph_hash(_graph(node), node_attr="el", iterations=4)
 
 
 def map_pool(pool: list, node, cap: int = 500) -> Optional[list]:

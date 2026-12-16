@@ -4,7 +4,7 @@ import math
 import numpy as np
 from qcdata import Structure
 
-from mepd.deep_channels import KCAL, _route, map_pool
+from mepd.deep_channels import KCAL, SpeciesRegistry, _route, map_pool, species_key
 from mepd.minmax_rounds import bottleneck, path_to
 from mepd.nodes.node import StructureNode
 
@@ -101,3 +101,32 @@ def test_write_channels_folder_lays_out_a_run_as_channels_does(tmp_path):
     assert min(e) == -1.2 and len(e) == 3
     stats = json.loads((out / "stats.json").read_text())
     assert stats["n_path_searches"] == 40 and "n_pairs" not in stats
+
+
+# NaOH and water: Na on the hydroxide O, or moved away from it
+NA_SYM = ["Na", "O", "H", "O", "H", "H"]
+NA_ON_OH = np.array([[0.0, 0.0, 0.0], [3.9, 0.0, 0.0], [5.7, 0.0, 0.0], [3.9, 8.0, 0.0], [5.7, 8.0, 0.0],
+                     [3.0, 9.6, 0.0]])
+
+
+def test_species_key_ignores_where_an_alkali_ion_sits():
+    on_oh = node(NA_SYM, NA_ON_OH)
+    away = NA_ON_OH.copy()
+    away[0] = [-8.0, 0.0, 0.0]
+    assert len(on_oh.graph.edges()) == len(node(NA_SYM, away).graph.edges()) + 1     # the Na-O bond
+    assert species_key(on_oh) == species_key(node(NA_SYM, away))
+    broken = NA_ON_OH.copy()
+    broken[2] = [12.0, 0.0, 0.0]                # an O-H bond broken: another species
+    assert species_key(on_oh) != species_key(node(NA_SYM, broken))
+
+
+def test_representatives_keep_each_species_own_elements(tmp_path):
+    reg = SpeciesRegistry(tmp_path)
+    reg.id(node(SYM, XYZ))
+    perm = [5, 1, 0, 2, 3, 4]
+    far = XYZ.copy()
+    far[5] = [0.0, 0.0, 2.05]
+    reg.id(node([SYM[p] for p in perm], far[perm]))
+    blocks = (tmp_path / "representatives.xyz").read_text().splitlines()
+    assert [ln.split()[0] for ln in blocks[2:8]] == SYM
+    assert [ln.split()[0] for ln in blocks[10:16]] == [SYM[p] for p in perm]
