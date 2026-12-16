@@ -13,6 +13,10 @@ frequency check) also bumps that method's epoch in `mepd/numerics.py` and says s
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-16
+
+First release on PyPI (`pip install mepd`).
+
 ### Added
 
 - **Single-ended GSM: how near a string's top was to a saddle.** Each TS + IRC descent records the RMSD between the grown string's highest node and the TS optimized from it (`top_ts_rmsd_A`, after a rigid fit) and the largest atomic force on that node (`top_fmax_eV_A`), beside `top_kcal` and `ts_kcal`. Claisen sweep (`mepd segsm`, 8 searches per setting): at `ssm_dqmax` 0.8 the median top was 0.21 Å from its TS with `conv_tol` 0.0005 and 0.006 Å with 0.0001; at 0.2 and 0.05 it was 0.44–0.49 Å, about 20 kcal/mol above the TS. `mepd/pathminimizers/segsm.py`.
