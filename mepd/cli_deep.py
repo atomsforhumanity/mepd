@@ -204,6 +204,8 @@ def deep_channels(
                                            help="Mechanisms beyond SLAPMapper's fewest-edit ones."),
     mapper: Optional[str] = typer.Option(None, "--atom-mapping-mapper", hidden=True, help="'slap' or 'mappa'."),
     pair_from: str = typer.Option("start+end", "--pair-from", hidden=True, help="As `mepd channels`."),
+    stream_results: bool = typer.Option(False, "--stream-results", rich_help_panel="Results",
+                                        help="Open a window that shows the search as it runs: the species found so far, the steps joining them and the best route. Writes <output>/stream.html, which opens later as a replay."),
 ) -> None:
     """Find the lowest route between two molecules, splitting as deep as the budget allows.
 
@@ -255,6 +257,13 @@ def deep_channels(
     view = DeepView(output, start=_shown(a_text), end=_shown(b_text), level=level, cpus=workers)
     t_run = time.monotonic()
     run = None
+    helper = None
+    if stream_results:
+        from mepd import stream_view
+
+        helper = stream_view.start(output, "deep", title=f"{view.start_label} → {view.end_label}", level=level,
+                                   budget=budget)
+        typer.echo(f"Live view: {output.resolve() / 'stream.html'}")
     try:
         with view:
             def progress(event: str, info: dict) -> None:
@@ -302,5 +311,10 @@ def deep_channels(
         typer.echo(f"\nStopped. What was found so far is in {output}/ (levels.jsonl, edges.jsonl); continuing a "
                    "run is not supported yet.", err=True)
         raise typer.Exit(code=130)
+    finally:
+        if helper is not None:
+            from mepd import stream_view
+
+            stream_view.stop(helper)
     if run is None:
         raise typer.Exit(code=1)

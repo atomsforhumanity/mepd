@@ -1,0 +1,618 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mepd · live channels</title>
+<script>/*__3DMOL__*/</script>
+<style>
+:root {
+  --font-ui: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, Menlo, Consolas, monospace;
+  --bg: #f8f7f3; --panel: #fcfcfa; --panel-2: #f1f0ea; --text: #202a33; --heading: #17324a; --muted: #5e6d78;
+  --border: #e3e5e4; --border-strong: #c9d1d8; --accent: #3868b8; --accent-soft: #eaf0f8;
+  --warn: #9a6a1b; --edge: #c3cdd6;
+  --bond-break: #d1453b; --bond-form: #2f8f55; --route: #b5651d; --now: #b03a9a;
+  --shadow: 0 1px 2px rgba(23, 50, 74, .05), 0 6px 20px rgba(23, 50, 74, .07);
+  --radius: 4px;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font: 15px/1.35 var(--font-ui); }
+#app { display: grid; grid-template-rows: 1fr auto; height: 100vh; }
+#stage { position: relative; overflow: hidden; }
+#svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.key { font: 600 13px/1 var(--font-ui); color: var(--heading); background: var(--panel); cursor: pointer;
+  border: 1px solid var(--border-strong); border-bottom-width: 2px; border-radius: var(--radius); padding: 6px 10px; }
+.key:hover { background: #fff; border-color: var(--accent); }
+.key:active { border-bottom-width: 1px; margin-top: 1px; }
+.key.on { background: var(--accent-soft); color: var(--accent); border-color: var(--accent); }
+.key:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.hud { position: absolute; pointer-events: none; z-index: 2; }
+.hud > * { pointer-events: auto; }
+#hud-l { left: 18px; top: 14px; }
+#hud-r { right: 18px; top: 14px; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; }
+.run-name { font: 700 15px/1.1 var(--font-ui); color: var(--heading); }
+.run-sub { font: 500 12px/1.2 var(--font-mono); color: var(--muted); margin-top: 3px; }
+.best { margin-top: 10px; background: rgba(252,252,250,.95); border: 1px solid var(--border); border-radius: var(--radius);
+  box-shadow: var(--shadow); padding: 8px 12px; width: 214px; }
+.best-cap { font: 600 10.5px var(--font-ui); letter-spacing: .06em; text-transform: uppercase; color: var(--muted); display: flex; justify-content: space-between; }
+.tag { font: 600 10px var(--font-ui); letter-spacing: .04em; color: var(--warn); text-transform: none; }
+.best-top { display: flex; align-items: baseline; gap: 6px; margin-top: 2px; }
+.best-num { font: 700 32px/1 var(--font-ui); color: var(--route); font-variant-numeric: tabular-nums; }
+.best-num.none { color: var(--border-strong); }
+.best-unit { font: 600 12px var(--font-ui); color: var(--muted); }
+#spark { display: block; margin-top: 4px; }
+.counts { display: flex; gap: 16px; background: rgba(252,252,250,.95); border: 1px solid var(--border);
+  border-radius: var(--radius); padding: 7px 12px; box-shadow: var(--shadow); }
+.ct { display: flex; flex-direction: column; align-items: flex-end; }
+.ct b { font: 700 18px/1 var(--font-ui); color: var(--heading); font-variant-numeric: tabular-nums; }
+.ct b.now { color: var(--now); } .ct b.open { color: var(--warn); }
+.ct span { font: 500 11px/1.2 var(--font-ui); color: var(--muted); margin-top: 2px; }
+
+.piece { stroke: #8ea3b7; stroke-width: 1.3; fill: none; stroke-dasharray: 5 5; }
+.piece.front { stroke: var(--warn); stroke-width: 1.8; }
+.edge { stroke: var(--edge); fill: none; stroke-width: 1.6; stroke-linecap: round; }
+.route-u { stroke: var(--route); fill: none; stroke-linecap: round; stroke-width: 9; }
+.node { fill: #fff; stroke: var(--border-strong); stroke-width: 1; }
+.card rect.bg { fill: #fff; stroke: var(--border-strong); stroke-width: 1; }
+.card.end rect.bg { stroke: var(--heading); stroke-width: 1.5; }
+.card.on-route rect.bg { stroke: var(--route); stroke-width: 2; }
+.card text.cap { font: 700 10px var(--font-ui); letter-spacing: .08em; fill: var(--muted); text-transform: uppercase; }
+.bead { stroke-width: 1.4; }
+.bead.route { stroke: var(--route) !important; stroke-width: 2.4; }
+.blabel { font: 600 11.5px var(--font-mono); fill: var(--route); paint-order: stroke; stroke: var(--bg); stroke-width: 3.5px; stroke-linejoin: round; }
+.chip rect { fill: var(--panel-2); stroke: var(--border-strong); }
+.chip text { font: 600 11px var(--font-mono); fill: var(--muted); }
+.run-dot { fill: #fff; stroke: var(--now); stroke-width: 1.6; }
+.run-dot:hover { fill: var(--now); }
+.run-n { font: 700 11px var(--font-mono); fill: var(--now); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+.hit { cursor: pointer; }
+
+footer { display: grid; grid-template-columns: auto auto 1fr 230px auto; align-items: center; gap: 12px;
+  padding: 8px 16px 10px; background: var(--panel); border-top: 1px solid var(--border); }
+#play { width: 38px; height: 32px; display: grid; place-items: center; padding: 0; }
+#play svg { width: 14px; height: 14px; fill: var(--heading); }
+#speed { min-width: 40px; font-family: var(--font-mono); }
+#scrub { position: relative; height: 40px; cursor: pointer; touch-action: none; }
+#scrub svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.band { fill: var(--panel-2); } .band.alt { fill: #ebeae3; }
+.band-l { font: 600 10px var(--font-ui); fill: var(--muted); letter-spacing: .05em; text-transform: uppercase; }
+.bin { fill: #9fb0c0; }
+.bmark { fill: var(--route); }
+.played { fill: var(--heading); opacity: .05; }
+.head { stroke: var(--heading); stroke-width: 2; } .head-k { fill: var(--heading); }
+#phase { padding-left: 12px; font: 600 13px var(--font-ui); color: var(--heading); white-space: nowrap; text-align: right; overflow: hidden; text-overflow: ellipsis; }
+#phase i { font-style: normal; color: var(--now); } #phase em { font-style: normal; color: var(--warn); }
+#clock { font: 500 13px var(--font-mono); color: var(--muted); white-space: nowrap; }
+
+#tip { position: absolute; z-index: 5; pointer-events: none; background: var(--panel); border: 1px solid var(--border-strong);
+  border-radius: var(--radius); box-shadow: var(--shadow); padding: 10px 12px; width: 322px; font-size: 13px; display: none; }
+#tip.show { display: block; }
+#tip .ttl { font: 700 15px var(--font-ui); color: var(--heading); }
+#tip .big { font: 700 20px var(--font-ui); color: var(--heading); }
+#tip .mut { color: var(--muted); }
+#tip .mono { font: 500 11.5px var(--font-mono); color: var(--muted); word-break: break-all; }
+#tip .brk { color: var(--bond-break); font: 500 12px var(--font-mono); }
+#tip .frm { color: var(--bond-form); font: 500 12px var(--font-mono); }
+#tip .note { font: 500 11.5px var(--font-ui); color: var(--warn); margin-top: 2px; }
+#tip svg.dep { display: block; width: 260px; height: 190px; margin: 0 auto; }
+#mol3d { position: relative; width: 296px; height: 210px; margin: 6px 0; border: 1px solid var(--border); border-radius: var(--radius); background: #fff; }
+#keypop { position: absolute; right: 18px; bottom: 12px; z-index: 4; background: var(--panel); border: 1px solid var(--border-strong);
+  border-radius: var(--radius); box-shadow: var(--shadow); padding: 10px 12px; font-size: 13px; display: none; }
+#keypop.show { display: block; }
+#keypop div { display: flex; align-items: center; gap: 8px; margin: 3px 0; }
+</style>
+</head>
+<body>
+<div id="app">
+  <main id="stage">
+    <svg id="svg" aria-label="Live view of the channel search"><g id="world">
+      <g id="gPiece"></g><g id="gRouteU"></g><g id="gEdge"></g><g id="gNode"></g><g id="gBead"></g><g id="gChip"></g><g id="gRun"></g>
+    </g></svg>
+    <div class="hud" id="hud-l">
+      <div class="run-name" id="runName"></div>
+      <div class="run-sub" id="runSub"></div>
+      <div class="best">
+        <div class="best-cap"><span>best route, highest TS</span><span class="tag" id="bestTag"></span></div>
+        <div class="best-top"><span class="best-num" id="bestNum">—</span><span class="best-unit">kcal/mol</span></div>
+        <svg id="spark" width="190" height="24"></svg>
+      </div>
+    </div>
+    <div class="hud" id="hud-r">
+      <div class="counts" id="counts"></div>
+    </div>
+    <div id="tip" role="tooltip"><div id="tipTop"></div><div id="mol3d"></div><div id="tipBot"></div></div>
+    <div id="keypop"></div>
+  </main>
+  <footer>
+    <button class="key" id="play" aria-label="Play"><svg viewBox="0 0 14 14"><path id="playIcon" d="M3 1.5 L12.5 7 L3 12.5 Z"/></svg></button>
+    <button class="key" id="speed" aria-label="Replay speed">1×</button>
+    <div id="scrub" role="slider" tabindex="0" aria-label="Run time"><svg id="scrubSvg"></svg></div>
+    <div id="phase"></div>
+    <div style="display:flex;gap:10px;align-items:center"><span id="clock"></span><button class="key" id="keyBtn" aria-label="Key">?</button></div>
+  </footer>
+</div>
+<script id="data" type="application/json">__DATA__</script>
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const NS = "http://www.w3.org/2000/svg";
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, u) => a + (b - a) * u;
+const ease = (u) => 1 - Math.pow(1 - clamp(u, 0, 1), 3);
+function el(tag, attrs, parent) { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); if (parent) parent.appendChild(e); return e; }
+const setOp = (e, v) => (e.style.opacity = v);
+function hashS(s) { let h = 2166136261; for (const c of s) { h ^= c.charCodeAt(0); h = Math.imul(h, 16777619); } return ((h >>> 0) % 100000) / 100000; }
+const fmtT = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, "0")}`;
+const RUNS = {};
+const REPLAY_SECONDS = 60;
+const FOLD = 20;          // steps whose lowest TS is more than this above the best route fold into a count (Jan to set)
+let D, S, t = 0, playing = false, speed = 1, lastFrame = 0;
+
+// --------------------------------------------------------------------- scene (built once per run, from events only)
+function prepare(name) {
+  D = RUNS[name];
+  const T = D.T;
+  S = { name, T, A: D.live ? 1e-3 : 0.012 * T, nodes: {}, edges: {}, runs: [], pieces: [] };
+  const isEnd = (id) => id === D.start || id === D.end;
+  // one node per drawing: arrangements of the same molecules (Na+/water placed differently) share it
+  const repOf = {}, byKey = {};
+  [D.start, D.end, ...Object.keys(D.species).filter((id) => !isEnd(id))].forEach((id) => {
+    const k = D.species[id].key;
+    repOf[id] = byKey[k] ?? (byKey[k] = id);
+  });
+  S.repOf = repOf;
+  const R = (id) => repOf[id];
+  // TSs whose IRC is done, grouped by species pair (the view classifies nothing itself)
+  S.twinSteps = {};
+  D.leaves.forEach((l) => {
+    const a = R(l.a), b = R(l.b);
+    if (a === b) { (S.twinSteps[a] = S.twinSteps[a] || []).push(l); return; }
+    const k = [a, b].sort().join("|");
+    (S.edges[k] = S.edges[k] || { k, a, b, leaves: [] }).leaves.push(l);
+  });
+  Object.values(S.edges).forEach((e) => { e.leaves.sort((x, y) => x.t - y.t); e.first = e.leaves[0].t; });
+  // open pairs (deep): opened by a split or an exit, and not yet searched in full
+  (D.open_pairs || []).forEach((o) => {
+    const a = R(o.a), b = R(o.b); if (a === b) return;
+    S.pieces.push({ a, b, t: o.t, closed: o.closed ?? Infinity });
+  });
+  // when each drawn species first exists, and what it came from (its anchor)
+  const arrive = {};
+  const see = (id, tt, from) => { if (!isEnd(id) && (!arrive[id] || tt < arrive[id].t)) arrive[id] = { t: tt, from }; };
+  Object.values(S.edges).forEach((e) => { see(e.a, e.first, e.b); see(e.b, e.first, e.a); });
+  S.pieces.forEach((p) => { see(p.a, p.t, p.b); see(p.b, p.t, p.a); });
+  // place each species as it arrives, beside its anchor, never moving it afterwards
+  const P = {}, boxes = [];
+  const put = (id, x, y, w, h) => { P[id] = { x, y, w, h }; boxes.push([x - w / 2, y - h / 2, x + w / 2, y + h / 2]); };
+  put(D.start, -460, 0, 140, 104); put(D.end, 460, 0, 140, 104);
+  const free = (x, y, w, h) => boxes.every(([x0, y0, x1, y1]) => x + w / 2 + 22 < x0 || x - w / 2 - 22 > x1 || y + h / 2 + 18 < y0 || y - h / 2 - 18 > y1)
+    && !(Math.abs(y) < h / 2 + 34 && x > -400 && x < 400);
+  const order = Object.keys(arrive).sort((a, b) => arrive[a].t - arrive[b].t || a.localeCompare(b));
+  for (const id of order) {
+    let anc = arrive[id].from; if (!P[anc]) anc = D.start;
+    const A0 = P[anc];
+    // from an end, head into the space between the ends; from an intermediate, head away from the middle
+    const dir = anc === D.start ? 0 : anc === D.end ? Math.PI : Math.atan2(A0.y || 1, A0.x * 0.4);
+    const w = 96, h = 70; let done = false;
+    for (const r of [170, 220, 280, 340, 410, 480, 560, 650]) {
+      for (const da of [35, -35, 60, -60, 15, -15, 85, -85, 115, -115, 150, -150, 0, 180]) {
+        const a = dir + (da * Math.PI) / 180, x = A0.x + Math.cos(a) * r, y = A0.y + Math.sin(a) * r;
+        if (free(x, y, w, h)) { put(id, x, y, w, h); done = true; break; }
+      }
+      if (done) break;
+    }
+    if (!done) put(id, A0.x, A0.y + 700, w, h);
+    P[id].t = arrive[id].t; P[id].from = anc;
+  }
+  P[D.start].t = P[D.end].t = 0;
+  S.P = P;
+  ["gPiece", "gRouteU", "gEdge", "gNode", "gBead", "gChip", "gRun"].forEach((g) => ($("#" + g).innerHTML = ""));
+
+  const parser = new DOMParser();
+  Object.keys(P).forEach((id) => {
+    const sp = D.species[id], n = P[id], end = isEnd(id);
+    const g = el("g", { class: "hit", transform: `translate(${n.x},${n.y})` }, $("#gNode"));
+    const dot = el("g", {}, g);
+    el("rect", { class: "node", x: -30, y: -21, width: 60, height: 42, rx: 4 }, dot);
+    if (sp.svg && !end) {
+      const th = parser.parseFromString(sp.svg, "image/svg+xml").documentElement;
+      th.setAttribute("viewBox", "0 0 220 160"); th.setAttribute("x", -28); th.setAttribute("y", -20); th.setAttribute("width", 56); th.setAttribute("height", 40);
+      dot.appendChild(document.importNode(th, true));
+    }
+    const card = el("g", { class: "card" + (end ? " end" : "") }, g);
+    const w = end ? 140 : 100, h = end ? 104 : 72;
+    el("rect", { class: "bg", x: -w / 2, y: -h / 2, width: w, height: h, rx: 4 }, card);
+    if (sp.svg) {
+      const doc = parser.parseFromString(sp.svg, "image/svg+xml").documentElement;
+      doc.setAttribute("viewBox", "0 0 220 160"); doc.setAttribute("x", -w / 2 + 3); doc.setAttribute("y", -h / 2 + 2);
+      doc.setAttribute("width", w - 6); doc.setAttribute("height", h - 4);
+      card.appendChild(document.importNode(doc, true));
+    }
+    if (end) el("text", { class: "cap", x: -w / 2 + 2, y: -h / 2 - 7 }, card).textContent = id === D.start ? "start" : "target";
+    g.addEventListener("pointerenter", (e) => tipSpecies(e, id));
+    g.addEventListener("pointerleave", hideTip);
+    S.nodes[id] = { g, dot, card, n, end };
+  });
+  Object.values(S.edges).forEach((e) => {
+    const a = P[e.a], b = P[e.b], u = 0.5 + (hashS(e.k) - 0.5) * 0.24;      // off-centre a little, so crossing lines don't stack beads
+    e.mid = [lerp(a.x, b.x, u), lerp(a.y, b.y, u)];
+    e.routeU = el("line", { class: "route-u", x1: a.x, y1: a.y, x2: b.x, y2: b.y }, $("#gRouteU"));
+    e.line = el("line", { class: "edge", x1: a.x, y1: a.y, x2: b.x, y2: b.y }, $("#gEdge"));
+    e.bg = el("g", { class: "hit" }, $("#gBead"));
+    e.bead = el("circle", { class: "bead", cx: e.mid[0], cy: e.mid[1], r: 5.5 }, e.bg);
+    e.lab = el("text", { class: "blabel", x: e.mid[0], y: e.mid[1] - 10, "text-anchor": "middle" }, e.bg);
+    e.bg.addEventListener("pointerenter", (ev) => tipEdge(ev, e));
+    e.bg.addEventListener("pointerleave", hideTip);
+  });
+  S.pieces.forEach((p) => {
+    const a = P[p.a], b = P[p.b];
+    p.line = el("line", { class: "piece hit", x1: a.x, y1: a.y, x2: b.x, y2: b.y }, $("#gPiece"));
+    p.line.addEventListener("pointerenter", (e) => tipPiece(e));
+    p.line.addEventListener("pointerleave", hideTip);
+  });
+  // a folded-steps chip per anchor species
+  S.chips = {};
+  Object.keys(P).forEach((id) => {
+    const n = P[id], g = el("g", { class: "chip hit", transform: `translate(${n.x - n.w / 2 + 2},${n.y + n.h / 2 + 6})` }, $("#gChip"));
+    el("rect", { x: 0, y: 0, width: 34, height: 17, rx: 3 }, g);
+    const tx = el("text", { x: 17, y: 12.5, "text-anchor": "middle" }, g);
+    g.addEventListener("pointerenter", (e) => tipChip(e, id));
+    g.addEventListener("pointerleave", hideTip);
+    S.chips[id] = { g, tx, list: [] };
+  });
+  // running searches: one still marker each beside its pair's line; a marker keeps its slot while it runs
+  const byPair = {};
+  D.searches.filter((s) => !s.skipped).forEach((s) => { const k = s.pair.map(R).sort().join("|"); (byPair[k] = byPair[k] || []).push(s); });
+  Object.entries(byPair).forEach(([k, arr]) => {
+    const [u, v] = k.split("|"), a = P[u] || P[D.start], b = P[v] || P[D.end];
+    let ux = 1, uy = 0, base;
+    if (u === v) base = [a.x - 40, a.y - a.h / 2 - 16];
+    else {
+      const dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1; ux = dx / d; uy = dy / d;
+      let nx = -uy, ny = ux; if (ny > 0) { nx = -nx; ny = -ny; }
+      base = [lerp(a.x, b.x, 0.3) + nx * 22, lerp(a.y, b.y, 0.3) + ny * 22];
+    }
+    const slots = {};
+    arr.sort((x, y) => x.t0 - y.t0).forEach((s) => {
+      let j = 0; while ((slots[j] || []).some((o) => o.t0 < s.t1 && s.t0 < o.t1)) j++;
+      (slots[j] = slots[j] || []).push(s);
+      const col = j % 12, row = Math.floor(j / 12);
+      const pos = [base[0] + ux * col * 13 + uy * row * 13, base[1] + uy * col * 13 - ux * row * 13];
+      const c = el("circle", { class: "run-dot hit", cx: pos[0], cy: pos[1], r: 4.6 }, $("#gRun"));
+      c.addEventListener("pointerenter", (e) => tipSearch(e, s));
+      c.addEventListener("pointerleave", hideTip);
+      S.runs.push({ s, c, pos });
+    });
+    S.runs.push({ lab: el("text", { class: "run-n", x: base[0] - ux * 16, y: base[1] - uy * 16 + 4, "text-anchor": "middle" }, $("#gRun")), arr });
+  });
+  // best route at each event time (for the headline history)
+  const evts = [...new Set([0, ...Object.values(S.edges).flatMap((e) => e.leaves.map((l) => l.t)), T])].sort((a, b) => a - b);
+  S.bestHist = evts.map((tt) => ({ t: tt, ...bestAt(tt) }));
+  buildCounts(); buildScrub();
+  $("#runName").textContent = D.title;
+  $("#runSub").textContent = [D.subtitle, D.level, D.live && !D.done ? "running" : `${fmtT(T)} run`].filter(Boolean).join(" · ");
+  }
+
+function lowest(e, tt) { let m = Infinity, best = null; for (const l of e.leaves) if (l.t <= tt && l.kcal < m) { m = l.kcal; best = l; } return best; }
+function bestAt(tt) {
+  const adj = {};
+  Object.values(S.edges).forEach((e) => {
+    const l = lowest(e, tt); if (!l) return;
+    (adj[e.a] = adj[e.a] || []).push([e.b, l.kcal, e]); (adj[e.b] = adj[e.b] || []).push([e.a, l.kcal, e]);
+  });
+  const best = { [D.start]: [-Infinity, 0, null, null] }, done = new Set();
+  for (;;) {
+    let u = null;
+    for (const k in best) if (!done.has(k) && (u == null || best[k][0] < best[u][0] || (best[k][0] === best[u][0] && best[k][1] < best[u][1]))) u = k;
+    if (u == null || u === D.end) break;
+    done.add(u);
+    for (const [v, w, e] of adj[u] || []) {
+      const m = Math.max(best[u][0], w), h = best[u][1] + 1;
+      if (!best[v] || m < best[v][0] - 1e-9 || (Math.abs(m - best[v][0]) < 1e-9 && h < best[v][1])) best[v] = [m, h, u, e];
+    }
+  }
+  if (!best[D.end]) return { kcal: null, edges: [], nodes: [], key: "" };
+  const edges = [], nodes = [D.end]; let v = D.end;
+  while (v !== D.start) { edges.unshift(best[v][3]); v = best[v][2]; nodes.unshift(v); }
+  return { kcal: best[D.end][0], edges, nodes, key: edges.map((e) => e.k).join(">") };
+}
+function routeChange(tt) {        // when the present best route took its shape, and the one before it
+  const h = S.bestHist.filter((x) => x.t <= tt), cur = h[h.length - 1];
+  let since = cur.t, prev = null;
+  for (let i = h.length - 1; i >= 0; i--) { if (h[i].key !== cur.key) { prev = h[i]; break; } since = h[i].t; }
+  return { since, prev };
+}
+function ramp(dk) { const u = clamp(dk / FOLD, 0, 1), lo = [23, 50, 74], hi = [176, 192, 207]; return `rgb(${lo.map((v, i) => Math.round(lerp(v, hi[i], u))).join(",")})`; }
+
+// --------------------------------------------------------------------- render: a pure function of t
+function render() {
+  const T = S.T, A = S.A, P = S.P, end = t >= T - 0.01;
+  const best = bestAt(t), { since, prev } = routeChange(t), ru = ease((t - since) / A);
+  const onRoute = new Set(best.nodes), routeE = new Set(best.edges.map((e) => e.k));
+  const wasE = new Set(prev ? prev.edges.map((e) => e.k) : []), wasN = new Set(prev ? prev.nodes : []);
+  // energy reference for the fold: the best route, or before one exists the lowest TS so far
+  const lows = Object.values(S.edges).map((e) => lowest(e, t)).filter(Boolean).map((l) => l.kcal);
+  const ref = best.kcal ?? (lows.length ? Math.min(...lows) : null);
+  const shown = new Set([D.start, D.end]);
+  Object.values(S.chips).forEach((c) => (c.list = []));
+  for (const e of Object.values(S.edges)) {
+    const l = lowest(e, t);
+    e.vis = !!l && (l.kcal <= ref + FOLD || routeE.has(e.k));
+    if (e.vis) { shown.add(e.a); shown.add(e.b); }
+  }
+  for (const p of S.pieces) { p.vis = t >= p.t && t < p.closed; if (p.vis) { shown.add(p.a); shown.add(p.b); } }
+  for (const e of Object.values(S.edges)) {
+    const l = lowest(e, t); if (!l || e.vis) continue;
+    const anc = shown.has(e.a) ? e.a : shown.has(e.b) ? e.b : D.start;
+    S.chips[anc].list.push([e, l]);
+  }
+  let bx0 = Infinity, bx1 = -Infinity, by0 = Infinity, by1 = -Infinity;
+  const grow = (x0, y0, x1, y1, p = 1) => { const c = P[D.start]; bx0 = Math.min(bx0, lerp(c.x, x0, p)); bx1 = Math.max(bx1, lerp(c.x, x1, p)); by0 = Math.min(by0, lerp(c.y, y0, p)); by1 = Math.max(by1, lerp(c.y, y1, p)); };
+  grow(P[D.end].x + 80, 0, P[D.end].x + 80, 0);
+  // species: appear once (fade); turn from a dot into a card when they join the best route
+  for (const id in S.nodes) {
+    const c = S.nodes[id], n = c.n, p = c.end ? 1 : shown.has(id) ? ease((t - n.t) / A) : 0;
+    c.g.style.display = p <= 0 ? "none" : ""; setOp(c.g, p);
+    const cu = c.end ? 1 : onRoute.has(id) ? (wasN.has(id) ? 1 : ru) : wasN.has(id) && ru < 1 ? 1 - ru : 0;
+    setOp(c.card, cu); setOp(c.dot, 1 - cu);
+    c.card.setAttribute("class", "card" + (c.end ? " end" : "") + (onRoute.has(id) ? " on-route" : ""));
+    if (p > 0) grow(n.x - n.w / 2 - 8, n.y - n.h / 2 - 20, n.x + n.w / 2 + 8, n.y + n.h / 2 + 26, p);
+  }
+  // steps: one line per species pair, its bead at the pair's lowest TS so far, coloured relative to the best route
+  for (const e of Object.values(S.edges)) {
+    e.bg.style.display = e.vis ? "" : "none"; e.line.style.display = e.vis ? "" : "none";
+    const onR = routeE.has(e.k);
+    setOp(e.routeU, onR ? 0.32 * (wasE.has(e.k) ? 1 : ru) : wasE.has(e.k) ? 0.32 * (1 - ru) : 0);
+    if (!e.vis) continue;
+    const l = lowest(e, t), lastLow = e.leaves.filter((x) => x.t <= t && x.kcal <= l.kcal + 1e-9)[0];
+    const p = ease((t - e.first) / A);
+    setOp(e.line, p); setOp(e.bg, p);
+    e.bead.setAttribute("fill", ramp(l.kcal - (ref ?? l.kcal)));
+    e.bead.setAttribute("stroke", ramp(l.kcal - (ref ?? l.kcal)));
+    e.bead.setAttribute("class", "bead" + (onR ? " route" : ""));
+    e.lab.textContent = onR ? l.kcal.toFixed(1) : "";
+  }
+  for (const p of S.pieces) {
+    const front = end && D.stop === "budget" && p.vis;
+    setOp(p.line, p.vis ? (front ? 0.95 : 0.7 * ease((t - p.t) / A)) : 0);
+    p.line.style.display = p.vis ? "" : "none";
+    p.line.setAttribute("class", "piece hit" + (front ? " front" : ""));
+  }
+  for (const id in S.chips) {
+    const c = S.chips[id], n = c.list.length;
+    c.g.style.display = n && shown.has(id) ? "" : "none"; c.tx.textContent = "+" + n;
+  }
+  // running searches
+  let running = 0;
+  for (const r of S.runs) {
+    if (r.lab) { const n = r.arr.filter((s) => s.t0 <= t && t < s.t1).length; r.lab.textContent = n >= 3 ? n : ""; continue; }
+    const s = r.s, on = t >= s.t0 && t < s.t1;
+    r.c.style.display = on ? "" : "none";
+    if (on) { running++; setOp(r.c, ease((t - s.t0) / (A * 0.6))); grow(r.pos[0] - 8, r.pos[1] - 8, r.pos[0] + 8, r.pos[1] + 8); }
+  }
+  const stage = $("#stage").getBoundingClientRect();
+  const padT = 140, padB = 20, pad = 24, W = stage.width - 2 * pad, H = stage.height - padT - padB;
+  const k = Math.min(W / Math.max(1, bx1 - bx0), H / Math.max(1, by1 - by0), 1.3);
+  $("#world").setAttribute("transform", `translate(${pad + W / 2 - k * (bx0 + bx1) / 2},${padT + H / 2 - k * (by0 + by1) / 2}) scale(${k})`);
+  hud(best, running);
+}
+
+// --------------------------------------------------------------------- HUD
+// before the run's classify stage, a step is a TS whose IRC joins two species, not yet checked against the others
+function unclassified() { return D.t_classify == null ? !D.done : t < D.t_classify; }
+function openCount() { return S.pieces.filter((p) => t >= p.t && t < p.closed).length; }
+function buildCounts() {
+  const deep = D.kind === "deep";
+  $("#counts").innerHTML = `
+    <div class="ct" title="${deep ? `path searches finished (the budget is ${D.budget}; calls already running when it is reached still finish)` : "path searches finished"}"><b id="cDone">0</b><span>${deep ? `searches · budget ${D.budget}` : `of ${D.planned ?? D.searches.length} searches`}</span></div>
+    <div class="ct"><b class="now" id="cRun">0</b><span>running</span></div>
+    ${deep ? (D.open_pairs.length ? '<div class="ct" title="pairs opened by a split or an exit and not yet searched in full"><b class="open" id="cOpen">0</b><span>open pairs</span></div>' : '')
+           : '<div class="ct" title="path searches not started yet"><b id="cWait">0</b><span>waiting</span></div>'}`;
+}
+function hud(best, running) {
+  const T = S.T, real = D.searches.filter((s) => !s.skipped);
+  const done = real.filter((s) => s.t1 <= t).length;
+  $("#cDone").textContent = done; $("#cRun").textContent = running;
+  if ($("#cOpen")) $("#cOpen").textContent = openCount();
+  if ($("#cWait")) $("#cWait").textContent = D.planned != null ? Math.max(0, D.planned - real.filter((s) => s.t0 <= t).length) : real.filter((s) => s.t0 > t).length;
+  const num = $("#bestNum");
+  if (best.kcal == null) { num.textContent = "—"; num.className = "best-num none"; } else { num.textContent = best.kcal.toFixed(1); num.className = "best-num"; }
+  $("#bestTag").textContent = best.kcal != null && unclassified() ? "unclassified" : "";
+  const sp = $("#spark"), hist = S.bestHist.filter((h) => h.kcal != null);
+  if (hist.length && hist[0].t <= t) {
+    const lo = Math.min(...hist.map((h) => h.kcal)), hi = Math.max(...hist.map((h) => h.kcal));
+    const X = (v) => 2 + (v / T) * 186, Y = (v) => (hi === lo ? 12 : 3 + ((hi - v) / (hi - lo)) * 17);   // lower barrier, lower line
+    let d = "", prev = null;
+    S.bestHist.forEach((h) => { if (h.t > t || h.kcal == null) return; d += prev == null ? `M${X(h.t)},${Y(h.kcal)}` : `H${X(h.t)}V${Y(h.kcal)}`; prev = h; });
+    d += `H${X(t)}`;
+    sp.innerHTML = `<line x1="2" y1="22" x2="188" y2="22" stroke="var(--border)"/><path d="${d}" fill="none" stroke="var(--route)" stroke-width="1.6"/>`;
+  } else sp.innerHTML = `<text x="2" y="15" style="font:500 12px var(--font-ui);fill:#5e6d78">no route to the target yet</text>`;
+  const depth = D.phases.filter((p) => p.t <= t).pop();
+  let ph;
+  if (D.done && t >= T - 0.01) ph = D.stop === "budget" ? `budget spent · <em>${openCount()} open pairs</em>` : `done · route classified`;
+  else if (D.t_classify != null && t >= D.t_classify) ph = "classifying";
+  else if (running) ph = `${D.kind === "deep" ? depth.label + " · " : ""}<i>${running} running</i>`;
+  else ph = depth ? depth.label : "";
+  $("#phase").innerHTML = ph;
+  $("#clock").textContent = `${fmtT(t)} / ${fmtT(T)}`;
+  const x = (t / T) * S.scrubW;
+  S.head.setAttribute("x1", x); S.head.setAttribute("x2", x); S.headK.setAttribute("cx", x); S.played.setAttribute("width", x);
+}
+function buildScrub() {
+  const svg = $("#scrubSvg"); svg.innerHTML = "";
+  const W = $("#scrub").getBoundingClientRect().width; S.scrubW = W;
+  const T = S.T, X = (v) => (v / T) * W;
+  D.phases.forEach((p, i) => {
+    const t1 = D.phases[i + 1]?.t ?? T; if (t1 - p.t < 0.5) return;
+    el("rect", { class: "band" + (i % 2 ? " alt" : ""), x: X(p.t), y: 18, width: Math.max(1, X(t1) - X(p.t)), height: 16, rx: 3 }, svg);
+    if (X(t1) - X(p.t) > 80) el("text", { class: "band-l", x: X(p.t) + 6, y: 30 }, svg).textContent = p.label;
+  });
+  S.played = el("rect", { class: "played", x: 0, y: 18, width: 0, height: 16 }, svg);
+  // finished searches, binned (one bar per 6 px, height = how many finished in it)
+  const bins = {}; D.searches.forEach((s) => { if (!s.skipped && isFinite(s.t1)) { const b = Math.floor(X(s.t1) / 6); bins[b] = (bins[b] || 0) + 1; } });
+  const mx = Math.max(1, ...Object.values(bins));
+  Object.entries(bins).forEach(([b, n]) => { const h = 3 + 11 * (n / mx); el("rect", { class: "bin", x: b * 6 + 1, y: 16 - h, width: 4, height: h, rx: 1 }, svg); });
+  let prev = null;
+  S.bestHist.forEach((h) => { if (h.kcal != null && (prev == null || Math.abs(h.kcal - prev) > 0.05)) el("path", { class: "bmark", d: `M${X(h.t)},35 l4,6 h-8 Z` }, svg); if (h.kcal != null) prev = h.kcal; });
+  S.head = el("line", { class: "head", x1: 0, x2: 0, y1: 2, y2: 38 }, svg);
+  S.headK = el("circle", { class: "head-k", cx: 0, cy: 2, r: 3.5 }, svg);
+}
+function scrubTo(e) { const r = $("#scrub").getBoundingClientRect(); t = clamp((e.clientX - r.left) / r.width, 0, 1) * S.T; render(); }
+let dragging = false;
+$("#scrub").addEventListener("pointerdown", (e) => { dragging = true; $("#scrub").setPointerCapture(e.pointerId); scrubTo(e); });
+$("#scrub").addEventListener("pointermove", (e) => dragging && scrubTo(e));
+$("#scrub").addEventListener("pointerup", () => (dragging = false));
+$("#scrub").addEventListener("keydown", (e) => {
+  if (e.key === "ArrowRight") { t = Math.min(S.T, t + S.T / 100); render(); }
+  if (e.key === "ArrowLeft") { t = Math.max(0, t - S.T / 100); render(); }
+});
+
+// --------------------------------------------------------------------- hover panels
+let viewer = null;
+function show3d(xyz, bonds) {
+  const box = $("#mol3d");
+  if (!xyz || !window.$3Dmol) { box.style.display = "none"; return; }
+  box.style.display = "";
+  if (!viewer) viewer = $3Dmol.createViewer(box, { backgroundColor: "white", antialias: true });
+  viewer.clear();
+  const m = viewer.addModel(xyz, "xyz");
+  viewer.setStyle({}, { stick: { radius: 0.13, colorscheme: "Jmol" }, sphere: { scale: 0.22, colorscheme: "Jmol" } });
+  const atoms = m.selectedAtoms({});
+  (bonds || []).forEach(([i, j, kind]) => {
+    const a = atoms[i], b = atoms[j]; if (!a || !b) return;
+    viewer.addCylinder({ start: { x: a.x, y: a.y, z: a.z }, end: { x: b.x, y: b.y, z: b.z }, radius: 0.07, dashed: true, color: kind === "break" ? "#d1453b" : "#2f8f55" });
+  });
+  viewer.zoomTo(); viewer.zoom(1.1); viewer.render();
+}
+// bonds from a "break C14-C16,H0-O10 | form ..." key, used only when every label's element matches the geometry
+function mechBonds(mech, xyz) {
+  if (!mech || !xyz) return { list: [], ok: false };
+  const els = xyz.trim().split("\n").slice(2).map((l) => l.trim().split(/\s+/)[0]);
+  const out = []; let bad = 0;
+  mech.split("|").forEach((part) => {
+    const kind = part.includes("break") ? "break" : "form";
+    (part.match(/[A-Z][a-z]?\d+-[A-Z][a-z]?\d+/g) || []).forEach((b) => {
+      const [[, e1, i1], [, e2, i2]] = b.split("-").map((x) => /([A-Z][a-z]?)(\d+)/.exec(x));
+      if (els[+i1] === e1 && els[+i2] === e2) out.push([+i1, +i2, kind]); else bad++;
+    });
+  });
+  return { list: bad ? [] : out, ok: !bad && out.length > 0 };
+}
+function bondsHtml(br, fo) {
+  return (br && br.length ? `<div class="brk">− ${br.join("  ")}</div>` : "") + (fo && fo.length ? `<div class="frm">+ ${fo.join("  ")}</div>` : "");
+}
+function splitMech(m) {
+  if (!m) return [[], []];
+  const [b, f] = m.split("|").map((x) => x.replace(/break|form/, "").trim());
+  return [b && b !== "none" ? b.split(",") : [], f && f !== "none" ? f.split(",") : []];
+}
+function placeTip(e) {
+  const tip = $("#tip"); tip.classList.add("show");
+  const r = $("#stage").getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = e.clientX - r.left + 16; if (x + w > r.width - 8) x = e.clientX - r.left - w - 16;
+  tip.style.left = x + "px"; tip.style.top = clamp(e.clientY - r.top - h / 2, 8, r.height - h - 8) + "px";
+}
+function hideTip() { $("#tip").classList.remove("show"); }
+const nm = (id) => (id === D.start ? "start" : id === D.end ? "target" : D.species[id].draw);
+function tipSearch(e, s) {
+  const run = t < s.t1 ? `running ${fmtT(t - s.t0)}` : `ran ${fmtT(s.t1 - s.t0)}`;
+  const mb = mechBonds(s.mechstr, s.peakxyz), [br, fo] = splitMech(s.mechstr);
+  $("#tipTop").innerHTML = `<div class="ttl">Path search · ${s.label}</div><div class="mut">${s.pair.map((id) => nm(S.repOf[id])).join(" → ")} · ${run}</div>`;
+  show3d(s.peakxyz, mb.list);
+  $("#tipBot").innerHTML = (s.peakxyz ? `<div class="note">The band's highest image.</div>` : "") +
+    (s.mechstr ? `<div class="mut" style="margin-top:6px">built for${mb.ok ? " (dashed in 3D)" : ""}</div>${bondsHtml(br, fo)}` : `<div class="mut" style="margin-top:6px">searched as found, no mapping proposed</div>`) +
+'';
+  placeTip(e);
+}
+function tipEdge(e, ed) {
+  const ls = ed.leaves.filter((l) => l.t <= t), l = lowest(ed, t), ns = new Set(ls.map((x) => x.search)).size;
+  $("#tipTop").innerHTML = `<div class="big">${l.kcal.toFixed(1)} <span class="mut" style="font-size:12px;font-weight:500">kcal/mol, lowest TS on this pair</span></div>
+    <div class="mut">${nm(ed.a)} ⇄ ${nm(ed.b)}</div><div class="mut">${ls.length} TS${ls.length === 1 ? "" : "s"} with IRC done, from ${ns} search${ns === 1 ? "" : "es"}${unclassified() ? " · unclassified" : ""}</div>`;
+  show3d(l.tsxyz, []);
+  $("#tipBot").innerHTML = l.bonds ? bondsHtml(...splitMech(l.bonds)) : bondsHtml(l.broken, l.formed);
+  placeTip(e);
+}
+function tipSpecies(e, id) {
+  const sp = D.species[id], twins = Object.keys(S.repOf).filter((x) => S.repOf[x] === id && x !== id);
+  const ts = (S.twinSteps[id] || []).filter((l) => l.t <= t);
+  $("#tipTop").innerHTML = sp.svg ? sp.svg.replace("<svg", '<svg class="dep" viewBox="0 0 220 160"') : "";
+  show3d(null);
+  $("#tipBot").innerHTML = `<div class="mono">${sp.smiles}</div>${sp.spect ? `<div class="mut">with ${sp.spect}</div>` : ""}
+    ${twins.length ? `<div class="mut" style="margin-top:4px">${twins.length + 1} arrangements of these molecules (Na⁺ and water placed differently) drawn as one${ts.length ? `; ${ts.length} step${ts.length === 1 ? "" : "s"} between them` : ""}</div>` : ""}
+    <div class="mut" style="margin-top:4px">${id === D.start ? "start" : id === D.end ? "target" : "first seen " + fmtT(S.P[id].t)}</div>`;
+  placeTip(e);
+}
+function tipChip(e, id) {
+  const list = S.chips[id].list.sort((a, b) => a[1].kcal - b[1].kcal);
+  $("#tipTop").innerHTML = `<div class="ttl">${list.length} more step${list.length === 1 ? "" : "s"}</div><div class="mut">lowest TS more than ${FOLD} kcal/mol above the best route</div>`;
+  show3d(null);
+  $("#tipBot").innerHTML = list.slice(0, 8).map(([ed, l]) => `<div class="mono">${l.kcal.toFixed(1)} · ${nm(ed.a)} ⇄ ${nm(ed.b)}</div>`).join("") + (list.length > 8 ? `<div class="mut">…</div>` : "");
+  placeTip(e);
+}
+function tipPiece(e) { $("#tipTop").innerHTML = `<div class="mut">${t >= S.T - 0.01 ? "left open when the budget ran out" : "opened, not yet searched in full"}</div>`; show3d(null); $("#tipBot").innerHTML = ""; placeTip(e); }
+
+$("#keyBtn").addEventListener("click", () => $("#keypop").classList.toggle("show"));
+$("#keypop").innerHTML = `
+  <div><svg width="26" height="16"><circle cx="13" cy="8" r="4.6" fill="#fff" stroke="#b03a9a" stroke-width="1.6"/></svg>a path search running (hover: its TS target)</div>
+  <div><svg width="26" height="16"><line x1="0" y1="8" x2="26" y2="8" stroke="#c3cdd6" stroke-width="1.6"/><circle cx="13" cy="8" r="5.5" fill="#17324a"/></svg>a pair joined by an IRC; dark = TS near the best route</div>
+  <div><svg width="26" height="16"><rect x="1" y="1" width="24" height="14" rx="3" fill="#f1f0ea" stroke="#c9d1d8"/></svg>steps more than ${FOLD} kcal/mol above the best route</div>
+  <div><svg width="26" height="16"><line x1="0" y1="8" x2="26" y2="8" stroke="#8ea3b7" stroke-width="1.3" stroke-dasharray="5 5"/></svg>open pair, not yet searched in full</div>
+  <div><svg width="26" height="16"><line x1="0" y1="8" x2="26" y2="8" stroke="#b5651d" stroke-width="9" opacity=".32"/></svg>best route (lowest highest TS)</div>`;
+
+// --------------------------------------------------------------------- playback
+function setPlaying(p) {
+  playing = p;
+  $("#playIcon").setAttribute("d", p ? "M2.5 1.5 h3.2 v11 h-3.2 Z M8.3 1.5 h3.2 v11 h-3.2 Z" : "M3 1.5 L12.5 7 L3 12.5 Z");
+  $("#play").setAttribute("aria-label", p ? "Pause" : "Play");
+  lastFrame = performance.now();
+  if (p) requestAnimationFrame(loop);
+}
+function loop(now) {
+  if (!playing) return;
+  const dt = Math.min(0.1, (now - lastFrame) / 1000);
+  if (dt >= 1 / 30) {
+    lastFrame = now; t += dt * (S.T / REPLAY_SECONDS) * speed;
+    if (t >= S.T) { t = S.T; render(); setPlaying(false); return; }
+    render();
+  }
+  requestAnimationFrame(loop);
+}
+$("#play").addEventListener("click", () => { if (!playing && t >= S.T) t = 0; setPlaying(!playing); });
+$("#speed").addEventListener("click", () => { speed = speed === 1 ? 2 : speed === 2 ? 4 : 1; $("#speed").textContent = speed + "×"; });
+document.addEventListener("keydown", (e) => { if (e.key === " " && e.target === document.body) { e.preventDefault(); $("#play").click(); } });
+window.addEventListener("resize", () => { if (!S) return; const keep = t; prepare(S.name); t = keep; render(); });
+const qs = new URLSearchParams(location.search);
+// a running search has no end yet
+const fix = (d) => { d.searches.forEach((s) => { if (s.t1 == null) s.t1 = Infinity; }); return d; };
+const DATA0 = JSON.parse($("#data").textContent);
+if (DATA0) {                       // a replay: the run's last timeline is in this file
+  RUNS.run = fix(DATA0);
+  prepare("run");
+  t = qs.has("t") ? clamp(parseFloat(qs.get("t")), 0, 1) * S.T : S.T;
+  render();
+  if (qs.has("play")) { t = 0; setPlaying(true); }
+} else {                           // live: the helper rewrites stream/timeline.js every 2 s
+  $("#runName").textContent = "Waiting for the run…";
+  let stopped = false, sig = null;
+  window.mepdStream = (d) => {
+    const follow = !S || t >= S.T - 0.5;
+    fix(d); RUNS.run = d;
+    if (d.sig !== sig || !S) { sig = d.sig; hideTip(); prepare("run"); }
+    else { D = d; S.T = d.T; buildScrub(); }
+    if (follow && !playing) t = S.T;
+    render();
+    if (!d.live || d.done) stopped = true;
+  };
+  const poll = () => {
+    if (stopped) return;
+    const s = document.createElement("script");
+    s.src = "stream/timeline.js?" + Date.now();
+    s.onload = s.onerror = () => s.remove();
+    document.head.appendChild(s);
+  };
+  poll(); setInterval(poll, 2000);
+}
+</script>
+</body>
+</html>

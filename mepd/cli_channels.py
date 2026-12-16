@@ -527,6 +527,10 @@ def channels(
         "twice) both sides share one pool and every IRC-verified step between two conformers is written to "
         "channels/. Off (default): ends of one molecule are not searched. Ends of different molecules: no effect.",
     ),
+    stream_results: bool = typer.Option(
+        False, "--stream-results",
+        help="Open a window that shows the search as it runs: the species found so far, the steps joining them and the best route. Writes <output>/stream.html, which opens later as a replay.",
+    ),
     output: Optional[Path] = typer.Option(
         None, "--output", "-o", show_default=False,
         help="Directory to write seed pools, per-seed trees, TS-opt+IRC "
@@ -605,7 +609,8 @@ def channels(
     else:
         _run_with_view(start_node, end_node, run_inputs, options, output, guesses,
                        labels=_endpoint_labels(start, end, reaction), level=_level_name(args["inputs"]),
-                       n_smiles=sum(not Path(x).is_file() for x in _reaction_sides(start, end, reaction)))
+                       n_smiles=sum(not Path(x).is_file() for x in _reaction_sides(start, end, reaction)),
+                       stream=stream_results)
     if options.method in ("minmax", "gses") and options.minmax_rounds > 0 and not options.conformers_only:
         import sys
 
@@ -776,7 +781,7 @@ def _level_name(inputs: Optional[Path]) -> str:
 
 
 def _run_with_view(start_node, end_node, run_inputs, options, output: Path, guesses: bool, *,
-                   labels: tuple[str, str], level: str, n_smiles: int) -> None:
+                   labels: tuple[str, str], level: str, n_smiles: int, stream: bool = False) -> None:
     """run_channels with the terminal view (mepd.cli_channels_view), then the summary
     (summary.json), the report (report.html) and what was found."""
     import importlib.util
@@ -795,6 +800,12 @@ def _run_with_view(start_node, end_node, run_inputs, options, output: Path, gues
     view = ChannelsView(output, start=labels[0], end=labels[1], level=level, cpus=available_cpus(),
                         endpoints_from_smiles=n_smiles if guesses else 0)
     error = early = None
+    helper = None
+    if stream:
+        from mepd import stream_view
+
+        helper = stream_view.start(output, "channels", title=f"{labels[0]} → {labels[1]}", level=level)
+        typer.echo(f"Live view: {output.resolve() / 'stream.html'}")
     try:
         with view:
             _echo_run_inputs_summary(run_inputs)       # into mepd.log
@@ -848,6 +859,11 @@ def _run_with_view(start_node, end_node, run_inputs, options, output: Path, gues
         typer.echo(f"\nStopped. Rerun the same command to continue where it stopped (results in {output}/).",
                    err=True)
         raise typer.Exit(code=130)
+    finally:
+        if helper is not None:
+            from mepd import stream_view
+
+            stream_view.stop(helper)
     if error is not None:
         raise typer.Exit(code=1)
 

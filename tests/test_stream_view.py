@@ -1,0 +1,86 @@
+"""mepd.stream_view: the live window's helper reads a channels folder as it fills (no engine calls)."""
+import json
+import re
+import subprocess
+import sys
+
+import numpy as np
+
+from mepd import stream_view
+from mepd.stream_view import HARTREE_KCAL, Watcher
+
+BOHR_A = 0.529177
+SYM = ["C", "O", "H", "H", "H", "H"]
+START = np.array([[0.0, 0.0, 0.0], [2.70, 0.0, 0.0], [-0.70, 1.94, 0.0], [-0.70, -0.97, 1.68],
+                  [-0.70, -0.97, -1.68], [3.30, 1.70, 0.0]]) * BOHR_A          # methanol
+END = START.copy()
+END[5] = np.array([0.0, 0.0, 2.05]) * BOHR_A                                   # its O-H hydrogen on carbon
+
+
+def frames(*xyzs):
+    return "".join(f"{len(SYM)}\n\n" + "".join(f"{s} {x:.5f} {y:.5f} {z:.5f}\n" for s, (x, y, z) in zip(SYM, xyz))
+                   for xyz in xyzs)
+
+
+def channels_folder(out):
+    (out / "conformers").mkdir(parents=True)
+    (out / "conformers" / "start.xyz").write_text(frames(START, START + 0.01))
+    (out / "conformers" / "start.energies").write_text("-1.000\n-1.010\n")
+    (out / "conformers" / "end.xyz").write_text(frames(END))
+    (out / "pairs" / "pair_0_0" / "tree").mkdir(parents=True)
+    (out / "pairs" / "pair_0_0" / "tree" / "adj_matrix.txt").write_text("0\n")
+    (out / "pairs" / "pair_1_0").mkdir(parents=True)                           # still running
+    (out / "pair_mechanisms.json").write_text(json.dumps([{"pair": "pair_0_0", "mechanism": "break H5-O1"}]))
+    ts = out / "ts"
+    ts.mkdir()
+    (ts / "ts_pair_0_0_leaf_0.xyz").write_text(frames((START + END) / 2))
+    (ts / "ts_pair_0_0_leaf_0.energies").write_text("-0.950\n")
+    (ts / "ts_pair_0_0_leaf_0_irc.xyz").write_text(frames(START, (START + END) / 2, END))
+
+
+def test_a_running_folder_reads_as_searches_and_steps(tmp_path):
+    channels_folder(tmp_path)
+    w = Watcher(tmp_path, "channels", title="a → b", once=True)
+    D = w.scan()
+    assert (D["start"], D["end"]) == ("s0", "s1")
+    by_id = {s["id"]: s for s in D["searches"]}
+    assert by_id["pair_0_0"]["t1"] is not None and by_id["pair_1_0"]["t1"] is None
+    assert by_id["pair_0_0"]["mechstr"] == "break H5-O1" and by_id["pair_0_0"]["outcome"] == "step"
+    [leaf] = D["leaves"]
+    assert {leaf["a"], leaf["b"]} == {"s0", "s1"} and leaf["kind"] == "direct"
+    assert abs(leaf["kcal"] - (-0.950 + 1.010) * HARTREE_KCAL) < 0.01        # from the lowest start conformer
+    assert not D["done"] and D["t_classify"] is None
+    (tmp_path / "channels").mkdir()
+    (tmp_path / "summary.json").write_text("{}")
+    D = w.scan()
+    assert D["done"] and D["t_classify"] is not None
+    events = [json.loads(x)["event"] for x in (tmp_path / "stream" / "events.jsonl").read_text().splitlines()]
+    assert events[0] == "session" and "irc_done" in events and "classify" in events
+
+
+def test_a_continued_runs_old_summary_does_not_end_the_watch(tmp_path):
+    channels_folder(tmp_path)
+    (tmp_path / "summary.json").write_text("{}")
+    import os
+    import time
+
+    old = time.time() - 3600
+    os.utime(tmp_path / "summary.json", (old, old))
+    assert not Watcher(tmp_path, "channels").scan()["done"]
+
+
+def test_the_page_is_live_until_the_helper_writes_the_replay(tmp_path):
+    channels_folder(tmp_path)
+    page = stream_view.write_page(tmp_path)
+    html = page.read_text()
+    assert '<script id="data" type="application/json">null</script>' in html and "stream/timeline.js" in html
+    assert "googleapis" not in html and "cdn.jsdelivr" not in html
+    # a parent that is gone: one scan, then the replay
+    dead = subprocess.Popen([sys.executable, "-c", "pass"])
+    dead.wait()
+    stream_view.watch(tmp_path, "channels", parent=dead.pid, title="a → b")
+    html = page.read_text()
+    data = json.loads(re.search(r'<script id="data" type="application/json">(.*?)</script>', html, re.S)
+                      .group(1).replace("<\\/", "</"))
+    assert data["live"] is False and len(data["leaves"]) == 1
+    assert (tmp_path / "stream" / "timeline.js").read_text().startswith("window.mepdStream")
