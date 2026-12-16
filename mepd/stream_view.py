@@ -229,12 +229,12 @@ class Watcher:
                 if not en or not kk:
                     continue         # still being written; next tick
                 a, b = (self._species(n, k) for k, n in kk)
-                kcal = round((en[0] - floor) * HARTREE_KCAL, 2)
-                self.ts[key] = {"a": a, "b": b, "kcal": kcal, "search": prefix + m.group(1),
+                self.ts[key] = {"a": a, "b": b, "e": en[0], "search": prefix + m.group(1),
                                 "tsxyz": _first_frame(tsfp), "broken": [], "formed": []}
                 self._see("irc:" + key, {"event": "irc_done", "search": prefix + m.group(1), "ts": fp.name,
-                                         "kcal": kcal, "a": a, "b": b})
-            leaf = dict(self.ts[key], t=self.seen["irc:" + key])
+                                         "hartree": en[0], "a": a, "b": b})
+            leaf = {k: v for k, v in self.ts[key].items() if k != "e"}
+            leaf.update(t=self.seen["irc:" + key], kcal=round((self.ts[key]["e"] - floor) * HARTREE_KCAL, 2))
             leaf["kind"] = "direct" if {leaf["a"], leaf["b"]} == set(ends) else "offtarget"
             D["leaves"].append(leaf)
 
@@ -250,13 +250,28 @@ class Watcher:
             calls = [(self.out, "", 0)]
             root = self.out
         else:
-            calls = []
+            # a decision's depth is in its decision.json, written when its depth ends; the decisions without
+            # one belong to the depth running now
+            calls, decs = [], []
             for d in sorted((self.out / "decisions").glob("d*"), key=lambda x: int(x.name[1:]) if x.name[1:].isdigit() else 0):
-                for c in sorted(d.iterdir()) if d.is_dir() else []:
+                if d.is_dir():
+                    decs.append((d, (_jload(d / "decision.json") or {}).get("depth")))
+            now = max([k for _, k in decs if k is not None], default=-1) + 1
+            for d, depth in decs:
+                for c in sorted(d.iterdir()):
                     if c.is_dir() and ((c / "conformers").is_dir() or (c / "pairs").is_dir()):
-                        calls.append((c, f"{d.name}/{c.name}/", int(d.name[1:]) if d.name[1:].isdigit() else 0))
+                        calls.append((c, f"{d.name}/{c.name}/", now if depth is None else depth))
             root = self.out / "decisions" / "d0" / "full"
         en = _floats(root / "conformers" / "start.energies") or _floats(root / "conformers" / "start_pool.energies")
+        levels = []
+        if self.kind == "deep":
+            # the run's floor: a lower start conformer found later (a split piece's end) lowers it
+            try:
+                levels = [json.loads(x) for x in (self.out / "levels.jsonl").read_text().splitlines() if x.strip()]
+            except (OSError, ValueError):
+                levels = []
+            en += [x["floor_hartree"] for x in levels if x.get("floor_hartree") is not None]
+            en += [x for x in [(_jload(self.out / "run.json") or {}).get("floor_hartree")] if x is not None]
         floor = min(en) if en else None
         depth_seen = set()
         for call, prefix, depth in calls:
@@ -265,6 +280,10 @@ class Watcher:
                 phases.append({"t": self._see(f"depth:{depth}", {"event": "depth_started", "depth": depth}),
                                "label": f"depth {depth}"})
             self._call(call, prefix, floor, depth, D)
+        # deep: the best route as the run itself states it at the end of each depth
+        D["levels"] = [{"t": self._see(f"level:{x.get('depth')}", {"event": "depth_done", "depth": x.get("depth"),
+                                                                    "best_kcal": x.get("best_kcal")}),
+                        "kcal": x.get("best_kcal"), "depth": x.get("depth")} for x in levels]
         starts = [s["t0"] for s in D["searches"]]
         if self.kind == "channels" and starts:
             phases.append({"t": min(starts), "label": "path searches"})

@@ -417,8 +417,14 @@ function hud(best, running) {
   if ($("#cOpen")) $("#cOpen").textContent = openCount();
   if ($("#cWait")) $("#cWait").textContent = D.planned != null ? Math.max(0, D.planned - real.filter((s) => s.t0 <= t).length) : real.filter((s) => s.t0 > t).length;
   const num = $("#bestNum");
-  if (best.kcal == null) { num.textContent = "—"; num.className = "best-num none"; } else { num.textContent = best.kcal.toFixed(1); num.className = "best-num"; }
-  $("#bestTag").textContent = best.kcal != null && unclassified() ? "unclassified" : "";
+  // the headline is the run's own answer: after classify (channels), or as each depth ends (deep)
+  let shownK = best.kcal, wait = "";
+  if (D.kind === "deep" && D.live !== undefined) {
+    const lv = (D.levels || []).filter((x) => x.t <= t).pop();
+    shownK = lv ? lv.kcal : null; if (!lv && best.kcal != null) wait = "when depth 0 ends";
+  } else if (best.kcal != null && unclassified()) { shownK = null; wait = "after classify"; }
+  if (shownK == null) { num.textContent = "—"; num.className = "best-num none"; } else { num.textContent = shownK.toFixed(1); num.className = "best-num"; }
+  $("#bestTag").textContent = wait;
   const sp = $("#spark"), hist = S.bestHist.filter((h) => h.kcal != null);
   if (hist.length && hist[0].t <= t) {
     const lo = Math.min(...hist.map((h) => h.kcal)), hi = Math.max(...hist.map((h) => h.kcal));
@@ -430,7 +436,7 @@ function hud(best, running) {
   } else sp.innerHTML = `<text x="2" y="15" style="font:500 12px var(--font-ui);fill:#5e6d78">no route to the target yet</text>`;
   const depth = D.phases.filter((p) => p.t <= t).pop();
   let ph;
-  if (D.done && t >= T - 0.01) ph = D.stop === "budget" ? `budget spent · <em>${openCount()} open pairs</em>` : `done · route classified`;
+  if (D.done && t >= T - 0.01) ph = D.stop === "budget" ? (D.open_pairs && D.open_pairs.length ? `budget spent · <em>${openCount()} open pairs</em>` : "budget spent") : `done · route classified`;
   else if (D.t_classify != null && t >= D.t_classify) ph = "classifying";
   else if (running) ph = `${D.kind === "deep" ? depth.label + " · " : ""}<i>${running} running</i>`;
   else ph = depth ? depth.label : "";
@@ -513,7 +519,8 @@ function placeTip(e) {
   let x = e.clientX - r.left + 16; if (x + w > r.width - 8) x = e.clientX - r.left - w - 16;
   tip.style.left = x + "px"; tip.style.top = clamp(e.clientY - r.top - h / 2, 8, r.height - h - 8) + "px";
 }
-function hideTip() { $("#tip").classList.remove("show"); }
+let pending = null;          // live data that came in while a panel was open: drawn when it closes
+function hideTip() { $("#tip").classList.remove("show"); if (pending) { const d = pending; pending = null; window.mepdStream(d); } }
 const nm = (id) => (id === D.start ? "start" : id === D.end ? "target" : D.species[id].draw);
 function tipSearch(e, s) {
   const run = t < s.t1 ? `running ${fmtT(t - s.t0)}` : `ran ${fmtT(s.t1 - s.t0)}`;
@@ -596,9 +603,10 @@ if (DATA0) {                       // a replay: the run's last timeline is in th
   $("#runName").textContent = "Waiting for the run…";
   let stopped = false, sig = null;
   window.mepdStream = (d) => {
+    if (S && $("#tip").classList.contains("show") && d.sig !== sig) { pending = d; return; }
     const follow = !S || t >= S.T - 0.5;
     fix(d); RUNS.run = d;
-    if (d.sig !== sig || !S) { sig = d.sig; hideTip(); prepare("run"); }
+    if (d.sig !== sig || !S) { sig = d.sig; prepare("run"); }
     else { D = d; S.T = d.T; buildScrub(); }
     if (follow && !playing) t = S.T;
     render();
