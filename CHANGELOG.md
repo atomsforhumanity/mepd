@@ -17,6 +17,17 @@ frequency check) also bumps that method's epoch in `mepd/numerics.py` and says s
 
 First release on PyPI (`pip install mepd`).
 
+### Changed
+
+- **A plain `pip install mepd` holds what `mepd channels` needs and no more.** The web app, template
+  retrosynthesis and Sella (with JAX, about 330 MB) are add-ons: `mepd[web]` (`mepd web`),
+  `mepd[retro]` (`mepd retro`), `mepd[sella]` (TS searches and IRCs through ASE; the `mlip` add-on
+  includes it). g-xTB's TS searches and IRCs use qcopt, so a channel search is unchanged: Claisen with
+  three conformers per end gives the same three channels (32.8, 70.3, 75.8 kcal/mol) with the add-ons
+  and without them, at the lockfile's versions. The `web` extra is now the web app only (it was
+  everything; `mepd[all]` still is), `server` is the same as `web`, and `retro` is no longer empty.
+  `mepd web` without the add-on prints its install command.
+
 ### Added
 
 - **Single-ended GSM: how near a string's top was to a saddle.** Each TS + IRC descent records the RMSD between the grown string's highest node and the TS optimized from it (`top_ts_rmsd_A`, after a rigid fit) and the largest atomic force on that node (`top_fmax_eV_A`), beside `top_kcal` and `ts_kcal`. Claisen sweep (`mepd segsm`, 8 searches per setting): at `ssm_dqmax` 0.8 the median top was 0.21 Å from its TS with `conv_tol` 0.0005 and 0.006 Å with 0.0001; at 0.2 and 0.05 it was 0.44–0.49 Å, about 20 kcal/mol above the TS. `mepd/pathminimizers/segsm.py`.

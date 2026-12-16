@@ -1912,9 +1912,9 @@ def web(
 
         from mepd.web.app import create_app
     except ImportError as exc:
-        from mepd.addons import pip_install
+        from mepd.addons import install_hint
 
-        typer.echo(f"mepd web needs FastAPI and uvicorn, which a plain install includes ({pip_install()}): {exc}")
+        typer.echo(f"mepd web needs the web add-on (FastAPI, uvicorn): {install_hint('web')}")
         raise typer.Exit(code=1)
 
     local_only = host in ("127.0.0.1", "localhost", "::1")

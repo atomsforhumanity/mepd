@@ -1,6 +1,6 @@
 """Add-ons: the optional parts a plain `pip install mepd` leaves out.
 
-The default install runs the quickstarts, `mepd web` and the g-xTB/GFN2-xTB
+The default install runs `mepd channels`, the quickstarts and the g-xTB/GFN2-xTB
 levels. A feature that needs an add-on imports its packages only when it runs,
 so a missing add-on surfaces as an ImportError there; `missing_addon` turns it
 into the one line that says what to install.
@@ -11,6 +11,10 @@ from typing import Optional
 
 # name -> (what it adds, top-level modules it provides)
 ADDONS: dict[str, tuple[str, tuple[str, ...]]] = {
+    "web": ("the browser app, mepd web (FastAPI)",
+            ("fastapi", "starlette", "uvicorn", "multipart", "python_multipart", "markdown")),
+    "retro": ("template retrosynthesis, mepd retro (rdchiral, ONNX Runtime)", ("rdchiral", "onnxruntime")),
+    "sella": ("Sella, for TS searches and IRCs through ASE (with JAX, about 300 MB)", ("sella", "jax", "jaxlib")),
     "ml": ("machine-learned potentials and ReactionT5 retrosynthesis (PyTorch, about 3 GB)",
            ("torch", "fairchem", "aimnet", "torchani", "e3nn", "torchtnt", "transformers", "tokenizers")),
     "qmmm": ("QM/MM with OpenMM, protein docking and protein preparation",

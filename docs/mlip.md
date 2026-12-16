@@ -53,11 +53,11 @@ Orb and MACE pin versions that conflict with fairchem-core, so each goes in an
 environment of its own:
 
 ```bash
-uv venv .venv-orb && uv pip install --python .venv-orb -e ".[ase,server]" "orb-models>=0.7.0"
-uv venv .venv-mace && uv pip install --python .venv-mace -e ".[ase,server]" "mace-torch>=0.3.16"
+uv venv .venv-orb && uv pip install --python .venv-orb -e ".[sella,web]" "orb-models>=0.7.0"
+uv venv .venv-mace && uv pip install --python .venv-mace -e ".[sella,web]" "mace-torch>=0.3.16"
 ```
 
-(`server` is the web app without the `mlip` extra, which `web` includes; drop it for a
+(`sella` is the TS search and IRC these engines use; `web` is the web app, drop it for a
 CLI-only environment.)
 
 ## Your own model

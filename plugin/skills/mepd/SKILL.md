@@ -19,8 +19,8 @@ mepd is one implementation of it. Read [LESSONS.md](LESSONS.md) before a new kin
 ## Install and check
 
 `pip install mepd` installs the default set
-(about 350 MB): every command below except ML potentials and QM/MM with OpenMM, g-xTB included.
-Add-ons: `mepd[ml]` (ML potentials, ReactionT5; PyTorch, about 3 GB), `mepd[qmmm]`, `mepd[all]`; a
+(about 1 GB): every command below except `mepd web`, `mepd retro`, ML potentials and QM/MM with OpenMM, g-xTB included.
+Add-ons: `mepd[web]`, `mepd[retro]`, `mepd[sella]`, `mepd[ml]` (ML potentials, ReactionT5; PyTorch, about 3 GB), `mepd[qmmm]`, `mepd[all]`; a
 command that needs a missing one says which in one line. In a clone, `uv sync` installs everything. `mepd --help` lists the commands; every command has `--help` with its defaults. `mepd web`
 starts the browser UI.
 

@@ -20,6 +20,13 @@ set +e; mepd optimize water.xyz -i ml.toml -o ml > ml.log 2>&1; rc=$?; set -e
 cat ml.log
 [ "$rc" = 2 ] && grep -q 'mepd\[ml\]' ml.log || { echo "expected exit 2 naming mepd[ml], got $rc"; exit 1; }
 
+# The plain install holds no web app: `mepd web` names its add-on. Then the add-on is installed.
+set +e; mepd web --no-open ws > noweb.log 2>&1; rc=$?; set -e
+cat noweb.log
+[ "$rc" = 1 ] && grep -q 'mepd\[web\]' noweb.log || { echo "expected exit 1 naming mepd[web], got $rc"; exit 1; }
+python -c "import importlib.util as u, sys; sys.exit([m for m in ('fastapi', 'jax', 'sella', 'onnxruntime') if u.find_spec(m)] or 0)"
+step "web add-on" pip install --quiet "$(ls "$GITHUB_WORKSPACE"/dist/*.whl)[web]"
+
 step "web app starts" bash -c '
   mepd web --no-open --port 8899 ws > web.log 2>&1 & pid=$!
   for i in $(seq 60); do curl -sf -o /dev/null http://127.0.0.1:8899/ && break; sleep 1; done

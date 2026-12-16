@@ -45,27 +45,19 @@ dependencies = [
     "tomli-w>=1.2.0",
     "typer>=0.17.4",
     # Everything below is the default install's working set: `pip install mepd`
-    # runs the quickstarts, `mepd web` and the g-xTB level with nothing else.
-    # The ML potentials (`ml`, ~3 GB with PyTorch) and QM/MM (`qmmm`) are add-ons.
-    # mepd web: the browser app (FastAPI; its JS libraries are vendored).
-    "fastapi>=0.115",
-    "uvicorn>=0.30",
-    "python-multipart>=0.0.9",
-    "markdown>=3.5",          # the manual (docs/manual), served at /manual
+    # runs `mepd channels` and the quickstarts at the g-xTB level with nothing else.
+    # The web app (`web`), the ML potentials (`ml`, ~3 GB with PyTorch), QM/MM
+    # (`qmmm`), template retrosynthesis (`retro`) and Sella (`sella`) are add-ons.
     "rich>=13.0.0",
-    # g-xTB and GFN2-xTB through ASE, with Sella and qcopt for TS searches and IRCs.
+    # g-xTB and GFN2-xTB through ASE, with qcopt for TS searches and IRCs.
     # axtb (g-xTB in process) has wheels for Linux x86_64 only; elsewhere mepd
     # downloads the official g-xTB program on first use (mepd/programs.py).
     "ase>=3.26.0",
-    "sella>=2.3.4",
     "tblite>=0.4",
     "qcopt>=0.2.0,<0.3",
     "axtb>=0.1.0,<0.2; sys_platform == 'linux' and platform_machine == 'x86_64'",
     # Atom mapping: SLAPMapper (Koda, ChemRxiv 2025, doi:10.26434/chemrxiv-2025-hthwn) is not on
     # PyPI, so it ships inside mepd (mepd/_vendor/slapmapper, MIT); it needs only numpy and scipy.
-    # `mepd retro` with templates (rdchiral) ranked by AiZynthFinder's ONNX policy.
-    "onnxruntime>=1.20",
-    "rdchiral>=1.1",
 ]
 
 [project.urls]
@@ -75,8 +67,26 @@ Issues = "https://github.com/atomsforhumanity/mepd/issues"
 Changelog = "https://github.com/atomsforhumanity/mepd/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
-# Add-ons. A plain install already holds the web app, g-xTB/GFN2-xTB, atom
-# mapping, discovery and template retrosynthesis.
+# Add-ons. A plain install holds `mepd channels`, g-xTB/GFN2-xTB, atom mapping
+# and discovery.
+#
+# mepd web: the browser app (FastAPI; its JS libraries are vendored).
+web = [
+    "fastapi>=0.115",
+    "uvicorn>=0.30",
+    "python-multipart>=0.0.9",
+    "markdown>=3.5",          # the manual (docs/manual), served at /manual
+]
+# `mepd retro` with templates (rdchiral) ranked by AiZynthFinder's ONNX policy.
+retro = [
+    "onnxruntime>=1.20",
+    "rdchiral>=1.1",
+]
+# Sella (TS searches and IRCs through ASE: the ase, mlip and fairchem engines,
+# or ts_optimizer="sella"). It brings JAX, about 300 MB. g-xTB uses qcopt.
+sella = [
+    "sella>=2.3.4",
+]
 #
 # Machine-learned potentials (engine_name="mlip"; `mepd models` lists them) and
 # ReactionT5 retrosynthesis. PyTorch with CUDA on Linux: about 3 GB.
@@ -97,7 +107,7 @@ qmmm = [
 ]
 # Everything: the default install plus every add-on.
 all = [
-    "mepd[ml,qmmm,viz]",
+    "mepd[web,retro,sella,ml,qmmm,viz]",
 ]
 # Notebooks: plots and 3D views in IPython/Jupyter.
 viz = [
@@ -109,6 +119,7 @@ mlip = [
     "fairchem-core>=2.23.0; python_version >= '3.11'",
     "aimnet[ase]>=0.2.0; python_version >= '3.11'",
     "torchani>=2.9.0",
+    "mepd[sella]",            # their TS searches and IRCs run through ASE with Sella
 ]
 # `mepd retro --method reactiont5`: local ReactionT5 models.
 retro-ml = [
@@ -121,15 +132,13 @@ retro-ml = [
 # be installed with the others breaks `uv sync --all-extras`): install one
 # into an environment of its own, see docs/mlip.md.
 #
-# Earlier names, kept so existing install commands still work. `web` is
-# everything, as before; the rest are now part of the default install.
-web = ["mepd[all]"]
-server = []
+# Earlier names, kept so existing install commands still work: `server` is the
+# web app; the rest are part of the default install.
+server = ["mepd[web]"]
 discovery = []
 ase = []
 gxtb = []
 aam = []
-retro = []
 
 [project.scripts]
 mepd = "mepd.cli:app"

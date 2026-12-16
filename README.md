@@ -12,8 +12,8 @@ pip install mepd
 mepd --help
 ```
 
-This is the default install, about 350 MB. It runs path searches, TS optimization and IRC, reaction
-channels, networks, the nanoreactor, `mepd web` and template retrosynthesis, at g-xTB or GFN2-xTB.
+This is the default install, about 1 GB on disk. It runs `mepd channels`, path searches, TS
+optimization and IRC, networks and the nanoreactor, at g-xTB or GFN2-xTB.
 No QM program needs installing: on Linux x86_64 g-xTB runs in process (axtb); elsewhere mepd
 downloads the official g-xTB program the first time it is needed.
 
@@ -28,13 +28,16 @@ Add-ons, when you need them:
 
 | Add-on | Adds | Size |
 |---|---|---|
+| `web` | The browser app, `mepd web` | 10 MB |
+| `retro` | Template retrosynthesis, `mepd retro` (rdchiral, ONNX Runtime) | 75 MB |
+| `sella` | Sella for TS searches and IRCs through ASE (g-xTB uses qcopt) | 330 MB (JAX) |
 | `ml` | Machine-learned potentials (UMA, AIMNet2, ANI) and ReactionT5 retrosynthesis | about 3 GB (PyTorch) |
 | `qmmm` | QM/MM with OpenMM, protein docking (Vina) and preparation (PDBFixer) | 25 MB; Vina builds from source on macOS, see below |
 | `viz` | Plots and 3D views in notebooks | 30 MB |
 | `all` | Everything | |
 
 ```bash
-pip install "mepd[ml]"
+pip install "mepd[web]"
 ```
 
 A command that needs an add-on you don't have stops before any calculation and gives its install command.
