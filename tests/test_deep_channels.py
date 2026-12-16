@@ -46,3 +46,58 @@ def test_route_takes_the_lowest_highest_ts():
 
 def test_route_none_without_a_connection():
     assert _route([{"ids": ["s0", "s2"], "ts_e": -0.9}], "s0", "s1", -1.0, bottleneck, path_to) == (None, [])
+
+
+def test_write_channels_folder_lays_out_a_run_as_channels_does(tmp_path):
+    import json
+    from pathlib import Path
+
+    from mepd.deep_channels import _write_nodes, write_channels_folder
+
+    out = tmp_path / "run"
+    a, b = node(SYM, XYZ), node(SYM, XYZ + 0.02)
+    a._cached_energy, b._cached_energy = -1.0, -0.99
+    _write_nodes([a, b], out / "species" / "s0" / "pool.xyz")
+    _write_nodes([a], out / "species" / "s1" / "pool.xyz")
+    low = node(SYM, XYZ + 0.03)
+    low._cached_energy = -1.2
+    _write_nodes([low], out / "species" / "s0" / "floor.xyz")          # a split end below the pool
+
+    def step(rel, members):
+        d = out / rel
+        _write_nodes([a], d / "ts.xyz")
+        (d / "members.txt").write_text("connects: x\n" + "\n".join(members) + "\n")
+        return str(Path("elsewhere") / rel)              # edges keep the folder as the run was given it
+
+    edges = [
+        {"ids": ["s0", "s1"], "ts_e": -0.5, "dir": step("decisions/d0/full/channels/channel_0", ["ts_pair_1_leaf0"]),
+         "decision": "d0"},
+        {"ids": ["s1", "s0"], "ts_e": -0.6, "dir": step("decisions/d4/cand0_0/offtarget-exit-channels/"
+                                                         "offtarget_exit_channel_0", ["ts_pair_0_leaf0"]),
+         "decision": "d4"},
+        {"ids": ["s0", "s2"], "ts_e": -0.9, "dir": step("decisions/d1/full/channels/channel_0", ["ts_pair_2"]),
+         "decision": "d1"},
+        {"ids": ["s2", "s1"], "ts_e": -0.8, "dir": step("decisions/d2/full/channels/channel_0", ["ts_pair_3"]),
+         "decision": "d2"},
+    ]
+    (out / "edges.jsonl").write_text("".join(json.dumps(e) + "\n" for e in edges))
+    (out / "species" / "registry.json").write_text(json.dumps({"labels": {"s0": "A", "s1": "B", "s2": "I"}}))
+    (out / "decisions" / "d0" / "full" / "stats.json").write_text(json.dumps({"n_pairs": 9, "n_path_searches": 3}))
+    steps = [{"from": "s0", "to": "s2", "to_label": "I", "folder": edges[2]["dir"]},
+             {"from": "s2", "to": "s1", "to_label": "B", "folder": edges[3]["dir"]}]
+    (out / "run.json").write_text(json.dumps({"start_species": "s0", "end_species": "s1", "status": "budget",
+                                              "path_searches": 40, "route_steps": steps}))
+    got = write_channels_folder(out)
+    assert got == {"channels": 2, "multistep_routes": 1, "offtarget_exits": 1}
+    # direct channels lowest first, from any species pair's search; the other searches' pairs renamed
+    assert (out / "channels" / "channel_0" / "members.txt").read_text().splitlines()[1] == "d4/ts_pair_0_leaf0"
+    assert (out / "channels" / "channel_1" / "members.txt").read_text().splitlines()[1] == "ts_pair_1_leaf0"
+    route = out / "alternate-channels" / "alternate_channel_0"
+    assert sorted(p.name for p in route.iterdir()) == ["path.txt", "step_0", "step_1"]
+    assert "-> I" in (route / "path.txt").read_text()
+    assert (out / "offtarget-exit-channels" / "offtarget_exit_channel_0" / "ts.xyz").is_file()
+    # the reactant pool carries the geometry the energies are measured from
+    e = [float(x) for x in (out / "conformers" / "start.energies").read_text().split()]
+    assert min(e) == -1.2 and len(e) == 3
+    stats = json.loads((out / "stats.json").read_text())
+    assert stats["n_path_searches"] == 40 and "n_pairs" not in stats

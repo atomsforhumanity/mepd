@@ -13,14 +13,163 @@ from typing import Optional
 
 import typer
 
-FILES = [
-    ("summary.json", "the best route and its steps, for scripts and agents"),
-    ("levels.jsonl", "one line per depth: pairs, species, best route so far"),
-    ("edges.jsonl", "every verified step found, with its TS energy"),
+from mepd.cli_channels_view import ChannelsView, _n, _Stage
+
+FILES = [               # beside the channels files the summary lists
     ("decisions/", "one folder per species pair; each search a `mepd channels` folder"),
     ("species/", "every species found, with its conformers"),
-    ("mepd.log", "everything this run printed"),
+    ("levels.jsonl", "one line per depth: pairs, species, best route so far"),
+    ("edges.jsonl", "every step found, with its TS energy"),
 ]
+
+
+class DeepView(ChannelsView):
+    """The `mepd channels` terminal view with deep channels' stages: Endpoints, one line per depth, Report."""
+
+    def __init__(self, output: Path, *, start: str, end: str, level: str, cpus: int):
+        super().__init__(output, start=start, end=end, level=level, cpus=cpus, endpoints_from_smiles=0)
+        self.stages = {"endpoints": _Stage("endpoints", "Endpoints"), "report": _Stage("report", "Report")}
+
+    def _start(self, stages, PROGRESS_LOGGERS):
+        view = super()._start(stages, PROGRESS_LOGGERS)
+        stages.listen(None)          # the channel searches run in worker processes; their stages are not ours
+        return view
+
+    def _header(self) -> None:
+        line = f"mepd deep-channels  {self.start_label}  →  {self.end_label}"
+        meta = f"{self.level} · {_n(self.cpus, 'CPU')} · results in {self._rel(self.output)}/"
+        if self._console is not None:
+            from rich.text import Text
+
+            self._console.print(Text(line, style="bold"))
+            self._console.print(Text(meta, style="dim"))
+            self._console.print()
+        else:
+            self._out(line)
+            self._out(meta)
+            self._out()
+
+    def _observe(self) -> None:      # the stage notes come from the run's progress events
+        pass
+
+    def _key(self, depth: int) -> str:
+        return f"depth{depth}"
+
+    def note(self, key: str, text: str) -> None:
+        with self._lock:
+            self._begin(key)
+            self.stages[key].note = text
+            self._refresh()
+
+    def done(self, key: str, text: str) -> None:
+        with self._lock:
+            self._begin(key)
+            self._end(key, "done", text)
+            self._flush_plain()
+
+    def fail(self, text: str) -> None:
+        with self._lock:
+            running = [st for st in self.stages.values() if st.state == "running"]
+            for st in running or [self.stages["endpoints"]]:
+                st.state, st.ended, st.note, st.final = "failed", time.monotonic(), text, True
+            self._flush_plain(force=True)
+            self._refresh()
+
+    def depth_begins(self, depth: int, text: str) -> None:
+        key = self._key(depth)
+        with self._lock:
+            report = self.stages.pop("report")
+            self.stages[key] = _Stage(key, f"Depth {depth}")
+            self.stages["report"] = report
+            self.note(key, text)
+
+    def depth_ends(self, depth: int, text: str) -> None:
+        self.done(self._key(depth), text)
+
+
+def _shown(text: str) -> str:
+    return Path(text).name if Path(text).is_file() else text
+
+
+def _finished(output: Path) -> bool:
+    try:
+        return json.loads((output / "run.json").read_text()).get("status") in ("budget", "closed")
+    except (OSError, ValueError):
+        return False
+
+
+def _finish(view: DeepView, output: Path, run: dict, *, labels: tuple, level: str, wall_s: float) -> dict:
+    """The channels-shaped folder, report.html and summary.json, as `mepd channels` writes them."""
+    import importlib.util
+
+    from mepd.cli_channels_view import build_summary, write_summary
+    from mepd.deep_channels import write_channels_folder
+
+    write_channels_folder(output)
+    report = None
+    if importlib.util.find_spec("mepd.channels_report") is not None:
+        def make(progress):
+            from mepd.channels_report import write_report
+
+            return write_report(output, progress=progress).name
+        view.stage("report", make)
+        report = output / "report.html"
+    summary = build_summary(output, start=labels[0], end=labels[1], level=level, wall_s=wall_s, report=report)
+    for name, what in FILES:
+        if (output / name.rstrip("/")).exists():
+            summary["files"][name] = what
+    if "mepd.log" in summary["files"]:          # last, as channels lists it
+        summary["files"]["mepd.log"] = summary["files"].pop("mepd.log")
+    summary["deep_channels"] = {k: run.get(k) for k in ("status", "caps", "path_searches", "pairs", "species",
+                                                        "depth_reached", "openings_left", "best_route_kcal",
+                                                        "route_labels", "route_steps")}
+    write_summary(output, summary)
+    return summary
+
+
+def _deep_lines(run: dict) -> list[str]:
+    """What only deep channels adds to the channels summary: how far it searched."""
+    n = f"{_n(run.get('path_searches') or 0, 'path search', 'path searches')} over " \
+        f"{_n(run.get('pairs') or 0, 'species pair')} and {_n(max(1, run.get('depth_reached') or 0), 'depth')}"
+    left = run.get("openings_left") or 0
+    if left:
+        return [f"  {n}; stopped at the budget with {_n(left, 'pair')} left. A larger --budget may find a "
+                "lower route."]
+    return [f"  {n}; nothing left to search."]
+
+
+def _print_summary(view: DeepView, summary: dict, run: dict) -> None:
+    """The channels summary, with how far deep channels searched above its Results block."""
+    from rich.text import Text
+
+    from mepd.cli_channels_view import summary_lines
+
+    lines = summary_lines(summary, view._rel(view.output))
+    at = next((i for i, ln in enumerate(lines) if ln.startswith("[bold]Results")), len(lines)) - 1
+    lines[at:at] = [f"[dim]{ln}[/dim]" for ln in _deep_lines(run)]
+    for line in lines:
+        if view._console is not None:
+            view._console.print(line, highlight=False)
+        else:
+            view._out(Text.from_markup(line).plain)
+
+
+def _report_only(output: Path, inputs: Optional[Path]) -> None:
+    """A finished run's folder: write its report and summary again (no new searches)."""
+    from mepd.cli_channels import _level_name
+
+    run = json.loads((output / "run.json").read_text())
+    rx = json.loads((output / "reaction.json").read_text()) if (output / "reaction.json").is_file() else {}
+    given = rx.get("given") or {}
+    view = DeepView(output, start=_shown(given.get("start", "start")), end=_shown(given.get("end", "end")),
+                    level=_level_name(inputs), cpus=int((run.get("caps") or {}).get("workers") or 1))
+    with view:
+        view.done("endpoints", f"finished run ({run['status']}); writing its report again")
+        summary = _finish(view, output, run, labels=(view.start_label, view.end_label), level=view.level,
+                          wall_s=float(run.get("seconds") or 0))
+        view.close_stages()
+        _print_summary(view, summary, run)
+
 
 
 def deep_channels(
@@ -63,7 +212,7 @@ def deep_channels(
     Example: mepd deep-channels start.xyz end.xyz --budget 300
     """
     from mepd.cli_channels import _endpoint_inputs, _input_identity, _reaction_sides, _side_name
-    from mepd.cli_channels_view import _ToLog
+    from mepd.cli_channels import _level_name
     from mepd.cli_common import _load_structure_from_smiles_or_xyz, _reaction_endpoints
     from mepd.nodes.node import StructureNode
 
@@ -79,6 +228,9 @@ def deep_channels(
     a_text, b_text = _reaction_sides(start, end, reaction)
     if output is None:
         output = Path(f"{_side_name(a_text)}_to_{_side_name(b_text)}_deep")
+    if (output / "run.json").exists() and _finished(output):
+        _report_only(output, inputs)
+        return
     if (output / "run.json").exists():
         raise typer.BadParameter(f"{output} already holds a deep-channels run, and continuing one is not supported "
                                  "yet. Use another --output, or delete that folder.")
@@ -99,77 +251,56 @@ def deep_channels(
     if mapper is not None:
         opts["atom_mapping_mapper"] = mapper
 
-    with _ToLog(output / "mepd.log") as tl:
-        term = tl.term
+    level = _level_name(inputs)
+    view = DeepView(output, start=_shown(a_text), end=_shown(b_text), level=level, cpus=workers)
+    t_run = time.monotonic()
+    run = None
+    try:
+        with view:
+            def progress(event: str, info: dict) -> None:
+                if event == "depth":
+                    what = [_n(info["pairs"], "new pair")]
+                    if info["as_found"]:
+                        what.append(_n(info["as_found"], "as-found search", "as-found searches"))
+                    view.depth_begins(info["depth"], f"{', '.join(what)}; {info['spent']} of {info['budget']} "
+                                                     "path searches spent")
+                else:
+                    best = info.get("best_kcal")
+                    view.depth_ends(info["depth"], f"{_n(info['species'], 'species', 'species')}, "
+                                                   f"{_n(info['opened'], 'piece')} opened; best route "
+                                                   f"{'none yet' if best is None else f'{best:.1f} kcal/mol'}")
 
-        def label(t: str) -> str:
-            return Path(t).name if Path(t).is_file() else t
+            try:
+                if guesses:
+                    view.note("endpoints", "minimizing the ends (given as SMILES)")
+                    from mepd.compute import minimize
+                    from mepd.inputs import RunInputs
 
-        term.write(f"mepd deep-channels  {label(a_text)} → {label(b_text)}\n"
-                   f"  budget {budget} path searches, {workers} cores; writing to {output}/\n\n")
-        t0 = {"run": time.time(), "depth": time.time()}
+                    ri = RunInputs.open(inputs) if inputs else RunInputs()
+                    a, b = minimize(a, ri.engine), minimize(b, ri.engine)
+                    view.done("endpoints", "minimized from SMILES")
+                else:
+                    view.done("endpoints", "from xyz files")
+                from mepd.deep_channels import run_deep_channels
 
-        def progress(event: str, info: dict) -> None:
-            if event == "depth":
-                t0["depth"] = time.time()
-                what = [f"{info['pairs']} new pair{'s' * (info['pairs'] != 1)}"]
-                if info["as_found"]:
-                    what.append(f"{info['as_found']} as-found search{'es' * (info['as_found'] != 1)}")
-                term.write(f"  … depth {info['depth']}: {', '.join(what)} "
-                           f"({info['spent']} of {info['budget']} searches spent)\n")
+                run = run_deep_channels(a, b, output=output, profile=inputs, budget=budget, per_mechanism=per_mechanism,
+                                        as_found=as_found, max_depth=max_depth, workers=workers, log=print,
+                                        progress=progress, **opts)
+            except Exception as exc:
+                import traceback
+
+                traceback.print_exc()          # into mepd.log
+                view.fail(f"failed: {type(exc).__name__}: {exc}")
+            summary = _finish(view, output, run, labels=(view.start_label, view.end_label), level=level,
+                              wall_s=time.monotonic() - t_run) if run is not None else None
+            view.close_stages()
+            if summary is not None:
+                _print_summary(view, summary, run)
             else:
-                best = info.get("best_kcal")
-                term.write(f"  ✓ depth {info['depth']}: {info['species']} species, {info['opened']} pieces opened; "
-                           f"best route {'none yet' if best is None else f'{best:.1f} kcal/mol'}  "
-                           f"[{_secs(time.time() - t0['depth'])}]\n")
-            term.flush()
-
-        try:
-            if guesses:
-                term.write("  … minimizing the ends (given as SMILES)\n")
-                from mepd.compute import minimize
-                from mepd.inputs import RunInputs
-
-                ri = RunInputs.open(inputs) if inputs else RunInputs()
-                a, b = minimize(a, ri.engine), minimize(b, ri.engine)
-            from mepd.deep_channels import run_deep_channels
-
-            run = run_deep_channels(a, b, output=output, profile=inputs, budget=budget, per_mechanism=per_mechanism,
-                                    as_found=as_found, max_depth=max_depth, workers=workers, log=print,
-                                    progress=progress, **opts)
-        except KeyboardInterrupt:
-            term.write(f"\n  ✗ stopped. What was found so far is in {output}/ (levels.jsonl, edges.jsonl); "
-                       "continuing a run is not supported yet.\n")
-            raise typer.Exit(130)
-        except Exception as exc:
-            term.write(f"\n  ✗ failed: {type(exc).__name__}: {exc}\n  details: {output}/mepd.log\n")
-            import traceback
-
-            traceback.print_exc()          # into mepd.log
-            raise typer.Exit(1)
-        summary = {k: run.get(k) for k in ("status", "best_route_kcal", "route_labels", "route_steps",
-                                           "path_searches", "pairs", "species", "depth_reached", "openings_left",
-                                           "seconds")}
-        (output / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-        term.write("\n")
-        if run.get("best_route_kcal") is None:
-            term.write("  No route from start to end yet.\n")
-        else:
-            steps = run["route_steps"]
-            term.write(f"  Lowest route: highest barrier {run['best_route_kcal']:.1f} kcal/mol, "
-                       f"{len(steps)} step{'s' * (len(steps) != 1)}\n")
-            for k, st in enumerate(steps, 1):
-                term.write(f"    {k}. {st['from_label']} → {st['to_label']}   TS {st['ts_kcal']:.1f}\n")
-        if run["status"] == "budget":
-            term.write(f"\n  Stopped at the budget with {run['openings_left']} pairs left to search; a larger "
-                       "--budget may find a lower route.\n")
-        else:
-            term.write("\n  Closed: nothing left to search.\n")
-        term.write(f"\n  Results in {output}/  [{_secs(time.time() - t0['run'])}]\n")
-        for name, what in FILES:
-            if (output / name.rstrip("/")).exists():
-                term.write(f"    {name:<14}{what}\n")
-
-
-def _secs(s: float) -> str:
-    return f"{s:.0f} s" if s < 90 else (f"{s / 60:.0f} min" if s < 5400 else f"{s / 3600:.1f} h")
+                view._out(f"\nThe full log is in {output}/mepd.log.")
+    except KeyboardInterrupt:
+        typer.echo(f"\nStopped. What was found so far is in {output}/ (levels.jsonl, edges.jsonl); continuing a "
+                   "run is not supported yet.", err=True)
+        raise typer.Exit(code=130)
+    if run is None:
+        raise typer.Exit(code=1)

@@ -435,9 +435,10 @@ def run_deep_channels(start, end, *, output, profile=None, budget: int = 2000, p
                         n._cached_energy = x["energy"]
                 ids = [reg.id(n) for n in ends]
                 if r_id in ids:
-                    for sid, x in zip(ids, pc["ends"]):
-                        if sid == r_id and x.get("energy") is not None:
-                            floor[0] = min(floor[0], float(x["energy"]))
+                    for sid, n, x in zip(ids, ends, pc["ends"]):
+                        if sid == r_id and x.get("energy") is not None and float(x["energy"]) < floor[0]:
+                            floor[0] = float(x["energy"])
+                            _write_nodes([n], out / "species" / r_id / "floor.xyz")   # the report's reference
                 if ids[0] == ids[1]:
                     continue                          # a conformer change
                 nxt.append((tuple(ids), tuple(ends), {"decision": rec["id"], "kind": "piece"}, j["depth"] + 1))
@@ -510,3 +511,113 @@ def _route_steps(edges, route, floor, labels) -> list:
 
 def _fmt(x) -> str:
     return "none" if x is None else f"{x:.2f}"
+
+
+# ---------------------------------------------------------------- the channels-shaped results folder
+
+def _edge_folder(out: Path, d: str) -> Path:
+    """An edge's step folder, wherever the run was started from (edges.jsonl keeps it as given)."""
+    k = str(d).find("decisions/")
+    return out / str(d)[k:] if k >= 0 else Path(d)
+
+
+def _copy_step(src: Path, dest: Path, decision: str) -> None:
+    """A step folder's files (ts, irc, energies) into `dest`. Its members name the decision's own pairs, so they
+    are prefixed with it (the report links ts_pair_* members to the root's pair table)."""
+    import shutil
+
+    dest.mkdir(parents=True, exist_ok=True)
+    for fp in src.iterdir():
+        if fp.is_file() and fp.name != "members.txt":
+            shutil.copy2(fp, dest / fp.name)
+    mf = src / "members.txt"
+    if mf.is_file():
+        lines = mf.read_text().splitlines()
+        if decision != "d0":
+            lines = [ln if (ln.startswith("connects:") or not ln.strip()) else f"{decision}/{ln.strip()}"
+                     for ln in lines]
+        (dest / "members.txt").write_text("\n".join(lines) + "\n")
+
+
+def write_channels_folder(output) -> dict:
+    """Lay a finished deep-channels run out as `mepd channels` lays out its results, so the channels report and
+    summary read it: conformers/ (the reactant's and product's pools; the reactant's with the geometry the
+    energies are measured from), channels/ (every step found between the reactant and product species, lowest
+    first), alternate-channels/alternate_channel_0 (the lowest multistep route, when it has more than one step),
+    offtarget-exit-channels/ (the lowest step from the reactant to each other species), and the root search's
+    stats, pair tables and provenance. Earlier copies are replaced. Returns what it wrote."""
+    import shutil
+
+    out = Path(output)
+    run = json.loads((out / "run.json").read_text())
+    r_id, p_id = run["start_species"], run["end_species"]
+    rx = json.loads((out / "reaction.json").read_text()) if (out / "reaction.json").is_file() else {}
+    edges = [json.loads(ln) for ln in (out / "edges.jsonl").read_text().splitlines() if ln.strip()] \
+        if (out / "edges.jsonl").is_file() else []
+    labels = json.loads((out / "species" / "registry.json").read_text()).get("labels", {}) \
+        if (out / "species" / "registry.json").is_file() else {}
+    for name in ("conformers", "channels", "alternate-channels", "offtarget-exit-channels"):
+        if (out / name).is_dir():
+            shutil.rmtree(out / name)
+
+    # conformers: the species pools; the reactant's lowest geometry first if a split found one below its pool
+    q, m = int(rx.get("charge", 0)), int(rx.get("multiplicity", 1))
+    for side, sid in (("start", r_id), ("end", p_id)):
+        nodes = []
+        for fp in (out / "species" / sid / "floor.xyz", out / "species" / sid / "pool.xyz"):
+            if fp.is_file():
+                nodes += _read_nodes(fp, q, m)
+        if nodes:
+            _write_nodes(nodes, out / "conformers" / f"{side}.xyz")
+
+    root = out / "decisions" / "d0" / "full"
+    for name in ("pair_mechanisms.json", "pair_candidates.json", "atom_mapping.json"):
+        if (root / name).is_file():
+            shutil.copy2(root / name, out / name)
+    if (root / "provenance.json").is_file() and not (out / "provenance.json").is_file():
+        shutil.copy2(root / "provenance.json", out / "provenance.json")
+    stats = json.loads((root / "stats.json").read_text()) if (root / "stats.json").is_file() else {}
+    for k in ("n_pairs_possible", "n_pairs"):     # the root's pairs are not the run's; no "searched X of Y"
+        stats.pop(k, None)
+    stats["n_path_searches"] = run.get("path_searches")
+    stats["deep_channels"] = {k: run.get(k) for k in ("status", "caps", "pairs", "species", "depth_reached",
+                                                       "openings_left", "best_route_kcal", "route_labels")}
+    (out / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
+
+    def lowest(es):
+        """Lowest first, one per step folder."""
+        seen, keep = set(), []
+        for e in sorted(es, key=lambda e: e["ts_e"]):
+            f = _edge_folder(out, e["dir"])
+            if f.is_dir() and f not in seen:
+                seen.add(f)
+                keep.append(e)
+        return keep
+
+    direct = lowest([e for e in edges if set(e["ids"]) == {r_id, p_id}])
+    for k, e in enumerate(direct):
+        _copy_step(_edge_folder(out, e["dir"]), out / "channels" / f"channel_{k}", e["decision"])
+    route_steps = run.get("route_steps")
+    if route_steps is None and run.get("route") and run.get("floor_hartree") is not None:    # older runs
+        route_steps = _route_steps(edges, run["route"], run["floor_hartree"], labels)
+    route_steps = route_steps or []
+    multistep = len(route_steps) > 1
+    if multistep:
+        d = out / "alternate-channels" / "alternate_channel_0"
+        lines = [labels.get(r_id, r_id)]
+        for k, st in enumerate(route_steps):
+            e = next((x for x in edges if str(_edge_folder(out, x["dir"])) == str(_edge_folder(out, st["folder"]))),
+                     {"decision": "?"})
+            _copy_step(_edge_folder(out, st["folder"]), d / f"step_{k}", e["decision"])
+            lines += [f"  step_{k}", f"  -> {st['to_label']}"]
+        (d / "path.txt").write_text("\n".join(lines) + "\n")
+    exits = {}
+    for e in sorted(edges, key=lambda e: e["ts_e"]):
+        if r_id in e["ids"] and p_id not in e["ids"]:
+            other = next(i for i in e["ids"] if i != r_id)
+            if other not in exits and _edge_folder(out, e["dir"]).is_dir():
+                exits[other] = e
+    for k, e in enumerate(exits.values()):
+        _copy_step(_edge_folder(out, e["dir"]), out / "offtarget-exit-channels" / f"offtarget_exit_channel_{k}",
+                   e["decision"])
+    return {"channels": len(direct), "multistep_routes": int(multistep), "offtarget_exits": len(exits)}
