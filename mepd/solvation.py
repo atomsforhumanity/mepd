@@ -86,6 +86,7 @@ class Solvent:
 SOLVENTS: dict[str, Solvent] = {s.key: s for s in [
     Solvent("water", "Water", "protic", 78.4, 100.0, 0.0),
     Solvent("methanol", "Methanol", "protic", 32.7, 64.7, -97.6, ("alpb", "gbsa")),
+    Solvent("ethanol", "Ethanol", "protic", 24.6, 78.4, -114.1, ("alpb",)),
     Solvent("octanol", "1-Octanol", "protic", 10.3, 195.0, -16.0, ("alpb", "cpcmx")),
     Solvent("dmso", "DMSO", "polar aprotic", 46.7, 189.0, 19.0, cpcmx_name="dimethylsulfoxide"),
     Solvent("acetonitrile", "Acetonitrile", "polar aprotic", 37.5, 81.6, -45.0),

@@ -1,0 +1,9 @@
+name = "recurveflow"
+label = "ReCurveflow"
+summary = "Flow-matching TS guess (midpoint of a 50-step trajectory from reactant to product) from a pair; H, C, N, O, F; trained on Transition1x."
+tasks = ["ts"]
+reads = ["xyz", "atom-map"]
+command = ["/home/user/astera/data/models/ReCurveflow/.venv/bin/python", "/home/user/astera/data/models/mepd-adapters/recurveflow_infer.py", "{request}", "{response}"]
+license = "MIT (code and released weights)"
+references = ["Baek, Gim and Kang, ReCurveflow: A Flow Matching Framework that Learns Curved Reaction Trajectories to Predict Transition State Geometries (2026), github.com/dmis-lab/ReCurveflow"]
+gpu = true

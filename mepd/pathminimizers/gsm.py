@@ -245,6 +245,7 @@ KCAL_PER_HARTREE = 627.5
 SOCKET_PATH = "engine.sock"
 READY_MARKER = SOCKET_PATH + ".ready"
 LIVE_PATH = "live_string.xyz0000"
+STOP_PATH = "stop_now"
 
 # GSM's own optimization loop runs entirely inside the compiled binary, so
 # per-node energy/gradient requests reaching this server are the only
@@ -289,6 +290,13 @@ def handle(endstr, engine, template_node, e_reactant):
     with open("scratch/structure" + endstr) as fh:
         lines = fh.read().splitlines()
     natoms = int(lines[0].strip())
+    if os.path.exists(STOP_PATH):
+        # mepd asked for the run to end (SE-GSM at the top of its string, or a timeout where the process cannot
+        # be signalled): a NaN gradient makes molecularGSM's next geometry NaN, and it exits on a NaN geometry by
+        # itself. Not counted, not logged, not in the live string.
+        with open("scratch/GRAD" + endstr, "w") as fh:
+            fh.write("nan\\n" + "nan nan nan\\n" * natoms)
+        return
     coords = []
     for row in lines[2:2 + natoms]:
         fields = row.split()
@@ -487,6 +495,7 @@ class GSM(PathMinimizer):
 
         # Cost of evaluating the two endpoints, mirrors FreezingNEB.optimize_chain.
         self.gsm_attempts = []
+        self.search_converged = False
         self.engine.compute_energies([reactant, product])
         self.grad_calls_made += 2
         e_reactant = float(reactant.energy)
@@ -511,6 +520,7 @@ class GSM(PathMinimizer):
         # Every other PathMinimizer sets this after a successful optimize_chain()
         # -- msmep.run_minimize_chain reads it unconditionally right afterward.
         self.optimized = final_chain
+        self.search_converged = self.gsm_converged   # GSM's own -TS-/-XTS- end, not its iteration limit
 
         elem_step_results = (
             self._check_elem_step(final_chain) if do_elem_step_checks else IS_ELEM_STEP
@@ -537,6 +547,7 @@ class GSM(PathMinimizer):
             self.chain_trajectory.extend(resume_history)
             self.chain_trajectory.append(final_chain)
             self.optimized = final_chain
+            self.search_converged = self.gsm_converged
             elem_step_results = (
                 self._check_elem_step(final_chain)
                 if do_elem_step_checks

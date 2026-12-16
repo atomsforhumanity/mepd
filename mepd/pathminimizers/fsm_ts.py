@@ -121,12 +121,17 @@ class FSMTS(PathMinimizer):
         app), not the transient status line: each FSM-TS step is part of the
         record of how a pair was decided."""
         if getattr(self.parameters, "verbosity", 1) >= 1:
-            print_persistent(("FSM-TS: " if level != "warning" else "FSM-TS ⚠ ") + " ".join(str(p) for p in parts))
+            name = getattr(self, "log_name", "FSM-TS")
+            print_persistent((f"{name}: " if level != "warning" else f"{name} ⚠ ") + " ".join(str(p) for p in parts))
 
     # ------------------------------------------------------------------ run
     def optimize_chain(self) -> ElemStepResults:
         from mepd.pathminimizers.fneb import FreezingNEB
 
+        # FSM-TS's own stopping criterion: the string is complete and (with the TS check) its TS
+        # optimization converged to one imaginary mode and the pseudo-IRC decided the pair. After a
+        # fallback: what the GSM or NEB that made the path reports.
+        self.search_converged = False
         fsm = FreezingNEB(initial_chain=self.initial_chain, engine=self.engine, optimizer=self.optimizer,
                           parameters=SimpleNamespace(**{**vars(self.parameters), "do_elem_step_checks": False}),
                           gi_inputs=self.gi_inputs)
@@ -140,8 +145,10 @@ class FSMTS(PathMinimizer):
         self.grad_calls_made += fsm.grad_calls_made
         self.geom_grad_calls_made += fsm.geom_grad_calls_made
         chain = self.chain_trajectory[-1] if self.chain_trajectory else None
+        self._string_complete = getattr(fsm, "search_converged", None)
         # No interior image: FSM found no barrier to split on (as FNEB treats it).
         if not self._p("do_elem_step_checks") or chain is None or len(chain) <= 2:
+            self.search_converged = self._string_complete
             self._log("no TS check: " + ("do_elem_step_checks is off" if not self._p("do_elem_step_checks")
                                           else "FSM found no barrier between the ends") + "; kept as one step")
             return IS_ELEM_STEP
@@ -151,8 +158,7 @@ class FSMTS(PathMinimizer):
     def _ts_and_pseudo_irc(self, chain: Chain) -> ElemStepResults:
         guess = chain.get_ts_node()
         peak = (chain.energies.max() - chain.energies[0]) * 627.509474
-        self._log(f"FSM path done ({len(chain)} images, peak {peak:.1f} kcal/mol); optimizing the TS from its "
-                  f"highest image (step 2 of 4)")
+        self._log(self._guess_line(chain, peak))
         try:
             try:
                 ts = self.engine.compute_transition_state(node=guess, keywords={"maxiter": int(self._p("ts_maxiter")),
@@ -204,6 +210,10 @@ class FSMTS(PathMinimizer):
                   + {"elementary": "an elementary step (step 4 of 4: no split)",
                      "split": "not elementary: splitting at the new species (step 4 of 4)",
                      "not connected": "this TS does not join the pair"}[verdict])
+        if verdict in ("elementary", "split"):
+            # FSM's string, when this check follows one; a caller that checks its own string (MODEL-TS's guess,
+            # SE-GSM's step check) keeps the value it set
+            self.search_converged = getattr(self, "_string_complete", getattr(self, "search_converged", None))
         if verdict == "elementary":
             self.ts_node = ts
             self._end_on_ts(chain, ts)
@@ -220,6 +230,10 @@ class FSMTS(PathMinimizer):
         side = "reactant" if labels[0] == "reactant" else "product"
         return self._fallback(f"pseudo-IRC: both sides of the TS minimize to the {side}, so this TS does not "
                               f"join the pair", chain)
+
+    def _guess_line(self, chain: Chain, peak: float) -> str:
+        return (f"FSM path done ({len(chain)} images, peak {peak:.1f} kcal/mol); optimizing the TS from its "
+                f"highest image (step 2 of 4)")
 
     def _end_on_ts(self, chain: Chain, ts: StructureNode) -> None:
         """The result's last chain becomes [reactant, converged TS, product]
@@ -369,6 +383,7 @@ class FSMTS(PathMinimizer):
         try:
             result = minimizer.optimize_chain()
         finally:   # MSMEP reads the trajectory, also when the fallback did not converge
+            self.search_converged = getattr(minimizer, "search_converged", None)
             self.chain_trajectory = list(getattr(minimizer, "chain_trajectory", None) or []) or self.chain_trajectory
             self.optimized = getattr(minimizer, "optimized", None) or (self.chain_trajectory[-1] if self.chain_trajectory else None)
             self.grad_calls_made += getattr(minimizer, "grad_calls_made", 0)

@@ -139,6 +139,24 @@ _OTHER = [
         ],
     },
     {
+        "feature": "ML TS generators",
+        "where": "Transition state › ML model guess; Settings › Path method › ML model + TS check",
+        "items": [
+            {"what": "MolGEN (flow matching from noise, conditioned on reactant and product)",
+             "cite": ["P. Tuo, J. Chen, J. Li, “Flow matching for reaction pathway generation”, Nat. Commun. 17, "
+                      "8769 (2026), doi:10.1038/s41467-026-75654-w"]},
+            {"what": "ReCurveflow (flow along a curved reaction trajectory; TS at its midpoint)",
+             "cite": ["S. Baek, M. Gim, J. Kang, “ReCurveflow: A Flow Matching Framework that Learns Curved "
+                      "Reaction Trajectories to Predict Transition State Geometries”, arXiv:2608.20869 (2026)"]},
+            {"what": "Drift-React (one-pass reaction path)",
+             "cite": ["M. Schlama, P. Schwaller, “Drift-React: One-step Generation of Reaction Pathways via SE(3) "
+                      "Drifting Fields”, arXiv:2605.22990 (2026)"]},
+            {"what": "Transition1x, the training set of all three",
+             "cite": ["M. Schreiner, A. Bhowmik, T. Vegge, J. Busk, O. Winther, Sci. Data 9, 779 (2022), "
+                      "doi:10.1038/s41597-022-01870-w"]},
+        ],
+    },
+    {
         "feature": "Atom mapping",
         "where": "Transition state, Reaction channels › Atom mapping",
         "items": [
@@ -369,6 +387,7 @@ LABELS = {
                           "ONIOM: A Multilayered Integrated MO + MM Method for Geometry Optimizations and Single "
                           "Point Energy Predictions"),
     "10.1002/anie.200802019": ("Senn and Thiel, Angew. Chem. 2009", "QM/MM Methods for Biomolecular Systems"),
+    "10.1038/s41467-026-75654-w": ("Tuo et al., Nat. Commun. 2026", "Flow matching for reaction pathway generation"),
     "10.1021/acs.jcim.1c00203": ("Eberhardt et al., J. Chem. Inf. Model. 2021",
                                  "AutoDock Vina 1.2.0: New Docking Methods, Expanded Force Field, and Python Bindings"),
 }
@@ -400,6 +419,7 @@ FURTHER_READING = {
     "job:ts": _PATHS,
     # Single-ended GSM driven by bond changes (Zimmerman's SE-GSM), on mepd's path search
     "job:segsm": {"refs": "Path search", "dois": ["10.1002/jcc.23271", _MSMEP]},
+    "job:generate-ts": {"refs": "ML TS generators", "dois": ["10.1038/s41467-026-75654-w"]},
     "job:network-splits": _PATHS,
     "job:conformers": {"refs": "Conformers", "dois": ["10.1021/acs.jcim.5b00654", "10.1039/C9CP06869D"]},
     "job:complex": {"refs": "Complexes", "dois": ["10.1002/anie.202214477"]},
@@ -419,7 +439,7 @@ FURTHER_READING = {
 # Pages with no published work in references() to point at (yet): no button is shown.
 FURTHER_READING_NONE_YET = {
     "react": "the three steps in one window: each step runs a tool that has its own reading (Nanoreactor, Single-ended GSM)",
-    "draw": "ReShiki's editor; its credit and links are on the page and under References › Drawing (ReShiki)",
+    "draw": "mepd's own editor (Design), and ReShiki's behind a button: its credit and links show with it and under References › Drawing (ReShiki)",
     "jobs": "the list of calculations",
     "design": "molecule builder (RDKit); its orbital panels have their own References sections",
     "analyze:landscape": "mepd's own drawing of the kinetics run",
@@ -427,7 +447,7 @@ FURTHER_READING_NONE_YET = {
     "job:reaction-retry": "its \"?\" points at a References section (Solvation) that does not exist",
     **{f"job:{op}": "no References section for this operation" for op in [
         "tsopt", "design-tsopt", "optimize", "design-optimize", "hessian-sample", "hessian-global",
-        "mechanochem", "variant-fast", "variant-reopt", "orbitals"]},
+        "mechanochem", "variant-fast", "variant-reopt", "orbitals", "addmol-test"]},
 }
 
 

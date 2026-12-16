@@ -12,6 +12,7 @@ Units: files are Angstrom. Inside the Python API, coordinates are Bohr and energ
 - `mepd discovery expand SMILES_or_xyz`: you have one molecule and ask what it can turn into. Proposes products by breaking and forming bonds, optimizes them, and repeats; `--connect` searches a path for every proposed reaction.
 - `mepd discovery nanoreactor`: reactions in a box of many molecules, from hot piston MD; each reaction is cut out as the small set of molecules it needs.
 - `mepd network-splits`: connect every pair of a set of minima into one network.
+- `mepd generate ts start.xyz end.xyz -m MODEL -n 8 -o out`: ask a generative ML model (a model file in `~/.config/mepd/generators/`; `mepd generate models` lists them, `geodesic` is built in) for TS guesses between two minima in one atom order. Each guess is TS-optimized, its IRC run and its ends compared with the pair (`out/check.json`). Profile `path_min_method = "MODEL-TS"` with `[path_min_inputs] model = "..."` uses a model's guess in place of FSM-TS's string inside any path search.
 - `mepd optimize`, `mepd conformers`, `mepd solvent`, `mepd qmmm ...`, `mepd retro`: minimize (`-H` checks the Hessian), conformer ensembles, solvent effects on a profile, QM/MM systems, retrosynthesis.
 - `mepd visualize OUTPUT --no-open`: a self-contained HTML viewer for any output folder or xyz path.
 - `mepd web`: the same operations in a browser, over a workspace of structures and reactions.
@@ -128,7 +129,7 @@ A profile (`-i profile.toml`, the same file in the CLI, the API's `engine_from_p
 - `engine_name = "gxtb"`: g-xTB 2.0.1, in process through axtb when it is installed (the default install on Linux x86_64, with analytic Hessians); otherwise the g-xTB program, downloaded on first use. Minimizations, TS searches and IRCs use qcopt.
 - `path_min_method = "FSM-TS"`: the freezing string method grows a path, its peak is optimized to a TS, and a pseudo-IRC (one Hessian, a push both ways, two minimizations) checks that the TS joins the two ends. If it doesn't, the pair is searched again with the fallback (`[path_min_inputs] fallback = "GSM"`, which becomes NEB when no `gsm` program is installed). Others: `NEB`, `FNEB`, `GSM`, `MLPGI`, `NEB-DLF`, `GEOMETRIC-NEB`.
 - `[ts_inputs]`: `fmax = 0.001` (eV/Å), `maxiter = 1000`, `imaginary_cutoff_cm = 10`, `check_frequencies = true`.
-- Channels: `--n-conformers 50` per end (RDKit ETKDG; `--backend crest` for CREST), `--pairs-per-mechanism 5`, mechanisms from SLAPMapper atom mappings, pairs ranked by endpoint RMSD (`--atom-mapping-metric endpoint-rmsd`; the GI-based scorings are opt-in).
+- Channels: `--n-conformers 50` per end (RDKit ETKDG; `--backend crest` for CREST), `--pairs-per-mechanism 5` (twice that when only one end is achiral), mechanisms from SLAPMapper atom mappings, pairs ranked by endpoint RMSD (`--atom-mapping-metric endpoint-rmsd`; the GI-based scorings are opt-in).
 
 Other levels:
 

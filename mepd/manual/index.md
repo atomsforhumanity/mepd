@@ -27,11 +27,17 @@ the left: **Draw** (ReShiki's editor, to draw what goes into the others),
   the easiest way in, a barrier filter, and each molecule's neighbourhood.
 - [Orbitals](orbitals): the whole system's HOMO and LUMO, and each
   molecule's own orbitals and how they overlap (fragment orbitals).
+- [Add a molecule](add-molecule): what one more molecule in the flask (a
+  possible catalyst, an additive) does to a product you want more of.
 - [Reaction channels](channels): every transition state of one reaction its
   conformers and atom mappings lead to, each checked by an IRC; set up step by
   step, choosing the conformers, mechanisms and paths that get searched.
 - [Nanoreactor](nanoreactor): a box of the molecules you choose (SMILES,
   how many, charge, spin), run on its own or steered by hand.
+- [TS guesses from ML models](generative-ts): generative models (Drift-React,
+  MolGEN, ReCurveflow, or any model file) propose TS guesses between two
+  structures; each is optimized, checked by IRC and sorted by what it joins.
+  The same models can stand in for the freezing string (ML model + TS check).
 - [Network expansion](network-expansion): growing a reaction network in four
   stages -- grow, connect, steer, run -- and what each choice does.
 - [Drawing with ReShiki](reshiki): the Draw tool, ReShiki's editor by

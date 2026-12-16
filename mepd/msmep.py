@@ -62,7 +62,7 @@ def _disregard_stereochem(inputs: RunInputs) -> bool:
     return bool(getattr(inputs.path_min_inputs, "disregard_stereochem", False))
 
 
-PATH_METHODS = ["NEB", "FNEB", "FSM-TS", "MLPGI", "NEB-DLF", "GEOMETRIC-NEB", "GSM", "SE-GSM"]
+PATH_METHODS = ["NEB", "FNEB", "FSM-TS", "MODEL-TS", "MLPGI", "NEB-DLF", "GEOMETRIC-NEB", "GSM", "SE-GSM"]
 DEFAULT_CONSECUTIVE_SAME_PAIR_SPLIT_LIMIT = 5
 DEFAULT_CYCLE_REVISITS = 5  # see NEBInputs.recursive_cycle_revisits
 
@@ -421,6 +421,8 @@ class MSMEP:
     ) -> None:
         if attempt_payload is None:
             return
+        # "converged" here is "optimize_chain returned" (run_minimize_chain sets it), kept under this
+        # key in the persisted payload; it is not the minimizer's `search_converged` (tree.json).
         converged = self._chain_result_converged(neb_obj)
         is_elem_step = bool(getattr(elem_step_results, "is_elem_step", False))
         attempt_payload.update(
@@ -798,8 +800,14 @@ class MSMEP:
             )
             obj = getattr(e, "obj", None)
             if hasattr(obj, "save"):
+                # a file of its own (a fixed /tmp/failed_output.qcio was overwritten by concurrent runs)
                 with contextlib.suppress(Exception):
-                    obj.save("/tmp/failed_output.qcio")
+                    import tempfile
+
+                    fd, failed = tempfile.mkstemp(prefix="mepd-failed-output-", suffix=".qcio")
+                    os.close(fd)
+                    obj.save(failed)
+                    self._say(f"The failed calculation's output is in {failed}")
             return _failed_leaf(
                 tree_node_index, status="electronic_structure_error", exc=e, chain=input_chain
             ), []
@@ -967,7 +975,8 @@ class MSMEP:
             return _empty_leaf(tree_node_index, status="attempted_elsewhere"), []
 
         identical_msg = "Endpoints are identical. Returning nothing"
-        if getattr(self.inputs.path_min_inputs, "skip_identical_graphs", True) and input_chain[0].has_molecular_graph:
+        if getattr(self.inputs.path_min_inputs, "skip_identical_graphs", True) and input_chain[0].has_molecular_graph \
+                and not _segsm_piece(input_chain):
             if not _get_verbose(self.inputs):
                 update_status(self._endpoint_connectivity_status(input_chain))
             if _is_connectivity_identical(
@@ -1021,7 +1030,8 @@ class MSMEP:
             kcal_mol_cutoff=self.inputs.chain_inputs.node_ene_thre,
             verbose=False,
             disregard_stereochem=_disregard_stereochem(self.inputs),
-        ) if cc_cutoff is None else _same_conformer(input_chain[0], input_chain[-1], cc_cutoff)):
+        ) if cc_cutoff is None else _same_conformer(input_chain[0], input_chain[-1], cc_cutoff)) \
+                and not _segsm_piece(input_chain):
             self._say(identical_msg)
             return _empty_leaf(tree_node_index, status="identical_endpoints"), []
 
@@ -1449,6 +1459,18 @@ class MSMEP:
                 gi_inputs=self.inputs.gi_inputs,
             )
 
+        elif path_method == "MODEL-TS":
+            from mepd.pathminimizers.model_ts import ModelTS
+
+            self._say("Using MODEL-TS (a generative model's TS guess, TS + pseudo-IRC check, fallback)")
+            n = ModelTS(
+                initial_chain=initial_chain,
+                engine=self.inputs.engine,
+                parameters=self.inputs.path_min_inputs,
+                optimizer=self._build_neb_optimizer(),
+                neb_optimizer=self._build_neb_optimizer(),
+                gi_inputs=self.inputs.gi_inputs,
+            )
         elif path_method == "MLPGI":
             from mepd.pathminimizers.mlpgi import MLPGI
             self._say("Using MLP-GI (geodesic path length on the PES)")
@@ -1493,7 +1515,7 @@ class MSMEP:
             )
         else:
             raise NotImplementedError(
-                "Invalid path minimization method. Select from NEB, FNEB, FSM-TS, MLPGI, NEB-DLF, GEOMETRIC-NEB, or GSM.")
+                "Invalid path minimization method. Select from NEB, FNEB, FSM-TS, MODEL-TS, MLPGI, NEB-DLF, GEOMETRIC-NEB, or GSM.")
 
         return n
 
@@ -1533,6 +1555,9 @@ class MSMEP:
             n = self._construct_path_minimizer(initial_chain=interpolation)
             with search_control.interruptible():
                 elem_step_results = n.optimize_chain()
+            # This `converged` means "optimize_chain returned": it drives only the attempted-pairs skip
+            # rule (_mark_attempted_pair_result; "already searched with these inputs"). Whether the search
+            # reached its own stopping criterion is the minimizer's `search_converged`, tree.json's key.
             setattr(n, "converged", True)
             out_chain = n.optimized
             from mepd.engines.mean_force import apply_free_energy_profile
@@ -1951,6 +1976,14 @@ def _parallel_recursive_step_worker_from_payload(
                 max_depth=max_depth,
                 attempted_pairs_payload=attempted_pairs_payload,
             )
+
+
+def _segsm_piece(chain) -> bool:
+    """A piece SE-GSM split off itself and kept its string for (mepd.pathminimizers.segsm.is_piece): searched even
+    when its ends are one molecule, as SE-GSM splits at a new conformer of its start."""
+    from mepd.pathminimizers.segsm import is_piece
+
+    return is_piece(chain[0], chain[-1])
 
 
 def _same_conformer(a, b, rmsd_cutoff: float) -> bool:

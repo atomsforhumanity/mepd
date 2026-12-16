@@ -1,0 +1,23 @@
+{
+ "rule": "split.py within category; from_single keeps the single set's split",
+ "split": {
+  "zmc_001_002": "dev",
+  "zmc_016_027": "heldout",
+  "zmc_042_045": "dev",
+  "zmc_030_031": "heldout",
+  "zmc_088_092": "dev",
+  "zmc_075_078": "heldout",
+  "zmc_096_097": "heldout",
+  "zmc_011_015": "dev",
+  "zmc_061_071": "dev",
+  "zmc_039_040": "dev",
+  "ms_imine": "heldout",
+  "ms_aldol_enol": "dev",
+  "ms_acetal": "heldout",
+  "ms_staudinger": "dev",
+  "ms_isoprene_ma_para": "heldout",
+  "ms_t1x_rxn8095": "heldout",
+  "ms_zm087": "dev",
+  "ms_zm095": "heldout"
+ }
+}

@@ -132,11 +132,24 @@ class LiveWalk:
                      "start_label": start_label, "target_label": target_label, "status": "starting", "stop": None,
                      "strings": []}
         self._t = 0.0
+        # MSMEP searches split branches in threads (up to 4, one walk per pair): each string is its own entry, and
+        # every change goes through this lock (before: all wrote to "the newest string", and one branch's growth
+        # overwrote another's finished string)
+        import threading
+
+        self._lock = threading.RLock()
+
+    def _entry(self, entry):
+        return entry if entry is not None else (self.data["strings"][-1] if self.data["strings"] else None)
 
     def _kcal(self, e_hartree):
         return None if e_hartree is None or self.e_ref is None else round((float(e_hartree) - self.e_ref) * KCAL, 3)
 
     def _write(self, force: bool = False) -> None:
+        with self._lock:
+            self._write_locked(force)
+
+    def _write_locked(self, force: bool) -> None:
         if not self.on or (not force and time.time() - self._t < 0.4):
             return
         from mepd.progress import write_live_state
@@ -172,59 +185,93 @@ class LiveWalk:
                 out[f"{i}-{j}"] = [round(math.dist(f[3 * i:3 * i + 3], f[3 * j:3 * j + 3]), 3) for f in frames_ang]
         return out
 
-    def begin(self, index: int, drive: dict, node, came: str) -> None:
+    def begin(self, index: Optional[int], drive: dict, node, came: str) -> dict:
+        """A new string: its entry, which the string's other calls pass back (`entry=`)."""
+        with self._lock:
+            return self._begin(index, drive, node, came)
+
+    def _begin(self, index, drive, node, came) -> dict:
         b = 0.529177210903
+        if index is None:
+            index = len(self.data["strings"])
         flat = [round(float(c) * b, 4) for r in node.structure.geometry for c in r]
         e0 = self._kcal(getattr(node, "_cached_energy", None))
-        prev = self.data["strings"][-1] if self.data["strings"] else None
-        if prev and prev.get("split") and prev.get("frames"):
-            # how far the split point moved when it was minimized (string node -> the next string's start)
-            k = min(int(prev["split"].get("image") or 0), len(prev["frames"]) - 1)
-            arc = self._arc([prev["frames"][k], flat])
-            if arc:
-                prev["split"]["relax"] = arc[-1]
         self.data["status"] = "growing"
-        self.data["strings"].append({"index": index, "came": came, "drive": {k: [list(p) for p in v] for k, v in drive.items()},
-                                     "e0": e0, "energies": [e0], "frames": [flat], "arc": [0.0],
-                                     "dist": self._dists(drive, [flat]), "split": None, "outcome": None, "gsm": None})
+        st = {"index": index, "came": came, "drive": {k: [list(p) for p in v] for k, v in drive.items()},
+              "e0": e0, "energies": [e0], "frames": [flat], "arc": [0.0],
+              "dist": self._dists(drive, [flat]), "split": None, "outcome": None, "gsm": None}
+        self.data["strings"].append(st)
         self._write(force=True)
+        return st
 
-    def grow(self, blocks) -> None:
-        st = self.data["strings"][-1]
-        e0 = st["e0"] or 0.0
+    def grow(self, blocks, entry: Optional[dict] = None) -> None:
         frames = [[round(float(c), 4) for xyz in coords for c in xyz] for _, coords in blocks]
-        st["energies"] = [round(e0 + float(v), 3) for v, _ in blocks]
-        st["frames"] = frames
-        st["arc"] = self._arc(frames)
-        st["dist"] = self._dists(st["drive"], frames)
-        self._write()
+        arc = self._arc(frames)
+        with self._lock:
+            st = self._entry(entry)
+            if st is None or st.get("done"):     # a finished string keeps its final nodes
+                return
+            e0 = st["e0"] or 0.0
+            st["energies"] = [round(e0 + float(v), 3) for v, _ in blocks]
+            st["frames"] = frames
+            st["arc"] = arc
+            st["dist"] = self._dists(st["drive"], frames)
+            self._write()
 
     def string_done(self, energies_hartree: list, nodes, gsm_stop: Optional[str], growth: Optional[list] = None,
-                    arc: Optional[list] = None) -> None:
+                    arc: Optional[list] = None, jumps: Optional[list] = None, entry: Optional[dict] = None) -> None:
         """`arc`: each node's path length when the string was thinned (a windowed string keeps a sample of its nodes;
-        the lengths come from all of them), else measured from `nodes`."""
+        the lengths come from all of them), else measured from `nodes`. `jumps`: node i to i + 1 is not a computed
+        path (a conformer change on the way up): the view draws a gap there."""
         b = 0.529177210903
-        st = self.data["strings"][-1]
         frames = [[round(float(c) * b, 4) for r in n.structure.geometry for c in r] for n in nodes]
         arc = list(arc) if arc is not None and len(arc) == len(frames) else self._arc(frames)
+        with self._lock:
+            self._string_done(self._entry(entry), energies_hartree, frames, arc, gsm_stop, growth, jumps)
+
+    def _string_done(self, st, energies_hartree, frames, arc, gsm_stop, growth, jumps) -> None:
+        if st is None:
+            return
         st.update(energies=[self._kcal(e) for e in energies_hartree], frames=frames, arc=arc,
-                  dist=self._dists(st["drive"], frames), gsm=gsm_stop)
+                  dist=self._dists(st["drive"], frames), gsm=gsm_stop, done=True)
+        st.pop("jumps", None)
+        if jumps:
+            st["jumps"] = [int(j) for j in jumps if 0 <= int(j) < len(frames) - 1]
         if growth:
             st["growth"] = [{"e": [self._kcal(x) for x in g["energies"]], "tip": g["tip"],
                              **({"arc": [round(x, 2) for x in g["arc"]]} if g.get("arc") else {})} for g in growth]
         self.data["status"] = "splitting"
         self._write(force=True)
 
-    def split(self, label: str, image: int, energy_hartree, outcome: str, smiles: str = "") -> None:
-        st = self.data["strings"][-1]
+    def split(self, label: str, image: int, energy_hartree, outcome: str, smiles: str = "",
+              entry: Optional[dict] = None) -> None:
+        with self._lock:
+            st = self._entry(entry)
+            if st is None:
+                return
+            self._split(st, label, image, energy_hartree, outcome, smiles)
+
+    def _split(self, st, label, image, energy_hartree, outcome, smiles) -> None:
         st["split"] = {"label": label, "image": int(image), "energy": self._kcal(energy_hartree), "smiles": smiles}
+        if outcome == "another conformer":
+            st["split"]["conformer"] = True       # the start's molecule, another conformer: a split, not a return
         st["outcome"] = outcome
         self._write(force=True)
 
-    def failed(self, why: str) -> None:
-        if self.data["strings"]:
-            self.data["strings"][-1]["outcome"] = why
-        self._write(force=True)
+    def failed(self, why: str, entry: Optional[dict] = None) -> None:
+        with self._lock:
+            st = self._entry(entry)
+            if st is not None:
+                st["outcome"] = why
+            self._write(force=True)
+
+    def note(self, entry: Optional[dict], **fields) -> None:
+        """Extra fields on a string's entry (e.g. its step check)."""
+        with self._lock:
+            st = self._entry(entry)
+            if st is not None:
+                st.update(fields)
+            self._write(force=True)
 
     def finish(self, stop: Optional[str], reached: bool) -> None:
         self.data.update(status="done", stop=stop, reached=bool(reached))
@@ -253,7 +300,10 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
     from mepd.chain import Chain
     from mepd.compare import same_molecule
     from mepd.compute import minimize
+    from mepd.conformer_changes import same_conformer
     from mepd.pathminimizers.segsm import MAX_DRIVE, SEGSM, SSMFailed
+
+    cutoff = float(ssm.get("conformer_rmsd_cutoff") or 0.1)
 
     def label(node, ref) -> str:
         return "A" if same_molecule(node, ref) else "B" if same_molecule(node, target) else "new"
@@ -271,6 +321,7 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
 
     target_bonds = bonds(target.structure)
     steps, pairs, seen = [], [], set()
+    visited = [start]          # minima the route has stood on: a conformer split back onto one of them ends it
     node, came, node_key = start, "start", "start"
     n_cont = n_ret = grad_calls = 0
     stop, reached = None, False
@@ -282,7 +333,7 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
             reached = same_molecule(node, target)
             stop = "target reached" if reached else "the target's bond graph, another stereoisomer"
             break
-        if came != "returned":
+        if came not in ("returned", "conformer"):
             if now in seen:
                 stop = "a bond graph repeats"
                 break
@@ -322,9 +373,10 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
         e = [float(n.energy) for n in string.nodes]
         if live is not None:
             live.string_done(e, string.nodes, s.record.get("stop"), s.record.pop("growth", None),
-                             arc=s.record.get("arc"))
+                             arc=s.record.get("arc"), jumps=(s.record.get("descent") or {}).get("jumps"))
         rec["ssm"] = dict(s.record)
         grad_calls += int(s.record.get("grad_calls") or 0)
+        irc_ok = "ts_kcal" in (s.record.get("descent") or {})      # down by the TS's IRC to a minimized end
         rec["string"] = {"energies": e}
         if keep_strings:
             rec["string"]["structures"] = [plain(n) for n in string.nodes]
@@ -341,7 +393,7 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
                 else:
                     y_node, y_image = mid, k
             if y_node is None:
-                y_node = minimize(string.nodes[-1], engine, check_frequencies=False)
+                y_node = string.nodes[-1] if irc_ok else minimize(string.nodes[-1], engine, check_frequencies=False)
         except Exception as exc:  # noqa: BLE001
             rec["split"] = {"problem": f"{type(exc).__name__}: {exc}"[:300]}
             stop = "the split point did not minimize"
@@ -349,7 +401,12 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
                 live.failed(stop)
             break
         y_label = label(y_node, node)
+        # down by IRC to another conformer of the start's molecule: a step of its own, split there
+        conformer = (irc_ok and y_label == "A" and y_image == len(e) - 1
+                     and not same_conformer(y_node, node, cutoff))
         rec["split"] = {"x_image": x_image, "y_image": y_image, "label": y_label, "energy": energy(y_node)}
+        if conformer:
+            rec["split"]["conformer"] = True
         if live is not None:
             smi = ""
             try:
@@ -358,9 +415,13 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
                 smi = perceive_smiles(y_node.structure) or ""
             except Exception:  # noqa: BLE001
                 pass
-            live.split(y_label, y_image, energy(y_node), {"A": "returned", "B": "reached the other end"}.get(
-                y_label, "new intermediate"), smi)
-        if y_label == "A":
+            live.split(y_label, y_image, energy(y_node), "another conformer" if conformer else
+                       {"A": "returned", "B": "reached the other end"}.get(y_label, "new intermediate"), smi)
+        if conformer and any(same_conformer(y_node, v, cutoff) for v in visited):
+            rec["outcome"] = "back to a conformer already on the route"
+            stop = "a conformer repeats"
+            break
+        if y_label == "A" and not conformer:
             rec["outcome"] = "returned"
             if n_ret >= max_returns:
                 stop = "the strings return to their start's molecule"
@@ -371,10 +432,13 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
         pair = {"step": rec["index"], "from_key": node_key, "x": plain(x_node), "y": plain(y_node),
                 "e_x": energy(x_node), "e_y": energy(y_node), "label": y_label,
                 "string_top": max(e[x_image:y_image + 1])}
+        if conformer:
+            pair["conformer"] = True
         pairs.append(pair)
         if on_pair is not None:
             pair["key"] = on_pair(pair)
-        rec["outcome"] = "split to the target" if y_label == "B" else "split to a new molecule"
+        rec["outcome"] = ("split to the target" if y_label == "B" else "split at another conformer" if conformer
+                          else "split to a new molecule")
         if y_label == "B":
             reached, stop = True, "target reached"
             break
@@ -382,7 +446,8 @@ def discover_route(start, target, engine, *, ssm: dict, chain_parameters, remap:
             stop = "continuation limit"
             break
         n_cont += 1
-        node, came, node_key = y_node, "split point", pair.get("key") or node_key
+        node, came, node_key = y_node, "conformer" if conformer else "split point", pair.get("key") or node_key
+        visited.append(node)
         if remap is not None:
             try:
                 new_target, info = remap(node)

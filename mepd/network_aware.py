@@ -68,6 +68,16 @@ def eyring_cutoff_kcal(temperature: float, time_s: float) -> float:
     return rt * math.log(Boltzmann * T * float(time_s) / (Planck * math.log(2.0)))
 
 
+def closure_bound(barrier_kcal: float, temperature: float, time_s: float) -> float:
+    """The largest fraction a first-order route with barrier `barrier_kcal` (kcal/mol) carries from its start in
+    `time_s` at `temperature` (K): 1 - exp(-k t), k = (k_B T / h) exp(-barrier / RT) (Eyring). A closure ladder
+    closed to a rung c bounds what a route not found yet can carry by closure_bound(c, T, t)."""
+    T = float(temperature)
+    rt = gas_constant * T / _KCAL
+    k = Boltzmann * T / Planck * math.exp(-float(barrier_kcal) / rt)
+    return float(-math.expm1(-k * float(time_s)))
+
+
 def resolve_cutoff(path_min_inputs: Any) -> Optional[float]:
     """The barrier cutoff (kcal/mol) the path-min inputs ask for, or None
     (network-aware pruning off)."""

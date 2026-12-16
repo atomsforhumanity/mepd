@@ -47,6 +47,8 @@ def _normalized_path_method(path_min_method: str) -> str:
         "FSMTS": "FSM-TS",  # FSM, TS opt + pseudo-IRC check, GSM/NEB fallback
         "FNEB-TS": "FSM-TS",
         "FNEBTS": "FSM-TS",
+        "MODELTS": "MODEL-TS",  # a generative model's TS guess, then FSM-TS's TS + pseudo-IRC check
+        "GENERATE": "MODEL-TS",
         "MLP-GI": "MLPGI",
         "SEGSM": "SE-GSM",
         "SSM": "SE-GSM",
@@ -513,6 +515,9 @@ class AtomMappingInputs:
         (snap + GI + xtb) and, in channels, searched as its own mechanism;
         those in which a molecule takes part and is regenerated are labelled
         "[catalytic: ...]". Default 0 (off).
+    `explore_molecule`: a SMILES. Of the explored mechanisms, only those in
+        which this molecule of the start takes part (a bond that breaks or
+        forms has one of its atoms); SLAPMapper's own are always kept.
     `mapper`: which atom mapper proposes the mechanisms of a conformer pair
         (`mepd.atom_mapping.suggest_mechanism_candidates`). "slap" (default):
         SLAPMapper's equal-minimal-cost mappings. "mappa" (opt-in, needs the
@@ -534,6 +539,7 @@ class AtomMappingInputs:
     veto_margin: float = 0.0
     recheck_on_split: bool = False
     explore_mechanisms: int = 0
+    explore_molecule: str = None
     # snap-gi-xtb: relax the paths of the best this many mechanisms (by raw xtb
     # peak) with their changing bonds held, and keep the lowest relaxed barrier
     # (raw interpolation peaks are mostly atoms colliding mid-path). 0 = off.
@@ -671,6 +677,10 @@ class RunInputs:
             from mepd.pathminimizers.fsm_ts import fsm_ts_defaults
 
             default_kwds = fsm_ts_defaults()
+        elif path_method == "MODEL-TS":
+            from mepd.pathminimizers.model_ts import model_ts_defaults
+
+            default_kwds = model_ts_defaults()
         elif path_method == "NEB-DLF":
             default_kwds = {
                 "nstep": 200,
@@ -786,7 +796,8 @@ class RunInputs:
             if path_method == "SE-GSM":
                 # Single-ended GSM inside MSMEP (mepd.pathminimizers.segsm.SEGSMPath): split first, remap.
                 default_kwds.update({"nnodes": 30, "remap": False, "explore_mechanisms": 5, "split_drop_kcal": 0.5,
-                                     "max_returns": 2, "timeout_s": 3600.0, "early_stop_on_minima": False})
+                                     "max_returns": 2, "timeout_s": 3600.0, "early_stop_on_minima": False,
+                                     "descent": "irc"})
 
         if self.path_min_inputs is None:
             self.path_min_inputs = SimpleNamespace(**default_kwds)

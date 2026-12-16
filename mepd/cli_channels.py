@@ -149,6 +149,13 @@ def channels(
         "scored like SLAPMapper's (snap + GI + xtb); ones in which a molecule takes part and is "
         "regenerated are labelled [catalytic: ...]. 0 = off.",
     ),
+    explore_molecule: Optional[str] = typer.Option(
+        None, "--explore-molecule",
+        help="With --explore-mechanisms N: a SMILES of one molecule of the start (a catalyst added on both sides, "
+        "say). The N explored mechanisms are then the best-ranked in which that molecule takes part (a bond "
+        "that breaks or forms has one of its atoms); SLAPMapper's own mechanisms, which may leave it "
+        "untouched, are always kept.",
+    ),
     relax_mechanisms: Optional[int] = typer.Option(
         None, "--relax-mechanisms",
         help="snap-gi-xtb: rank mappings by relaxed path energy. The N best by raw xtb peak (plus SLAPMapper's own "
@@ -367,7 +374,9 @@ def channels(
         help="--atom-mapping: every conformer pair is mapped once per mechanism "
         "SLAPMapper allows (e.g. [3,3] and [1,3] shifts for a Claisen); for each "
         "mechanism, only the K pairs that rank best (--atom-mapping-metric, endpoint "
-        "RMSD by default) get a path search. 0 = every pair x every mechanism (slow, "
+        "RMSD by default) get a path search. When one end is achiral and the other is "
+        "not, mirror images are added to the achiral end's pool and K pairs of each half "
+        "are searched (2K per mechanism). 0 = every pair x every mechanism (slow, "
         "mostly redundant). Sampled pairs only: --pair-from builds are capped by "
         "--atom-mapping-candidates. See docs/channels_candidates.md.",
     ),
@@ -430,6 +439,16 @@ def channels(
         help="When an end has more distinct conformers than --n-conformers: diverse (default) keeps the most "
         "different ones (farthest-point by snap-RMSD, the input first), lowest the most stable (the input, then "
         "the lowest in energy).",
+    ),
+    mirror_closed: bool = typer.Option(
+        False, "--mirror-closed/--no-mirror-closed",
+        help="When both ends are their own mirror image as molecules: before mirror-image twins are merged in one "
+        "pool, the other pool gets the missing mirror image of each of its conformers (energy copied, nothing "
+        "computed), so every pair of sampled conformers is a candidate up to a mirror image of the whole pair, "
+        "whichever twin the merge keeps. The side merged is the one that leaves fewer pairs, counted with the "
+        "closed pool. Same search budget; the candidate list grows. Off (default): the other pool is taken as it "
+        "is. A folder with paired results from the other setting is refused (pair folders would name other pairs); "
+        "--keep-conformers indices then number this setting's final pools.",
     ),
     pools_only: bool = typer.Option(
         False, "--pools-only",
@@ -507,6 +526,10 @@ def channels(
         "(a methyl rotation) is kept as a degenerate step. With --start and --end one conformer (e.g. one SMILES "
         "twice) both sides share one pool and every IRC-verified step between two conformers is written to "
         "channels/. Off (default): ends of one molecule are not searched. Ends of different molecules: no effect.",
+    ),
+    stream_results: bool = typer.Option(
+        False, "--stream-results",
+        help="Open a window that shows the search as it runs: the species found so far, the steps joining them and the best route. Writes <output>/stream.html, which opens later as a replay.",
     ),
     output: Optional[Path] = typer.Option(
         None, "--output", "-o", show_default=False,
@@ -586,7 +609,8 @@ def channels(
     else:
         _run_with_view(start_node, end_node, run_inputs, options, output, guesses,
                        labels=_endpoint_labels(start, end, reaction), level=_level_name(args["inputs"]),
-                       n_smiles=sum(not Path(x).is_file() for x in _reaction_sides(start, end, reaction)))
+                       n_smiles=sum(not Path(x).is_file() for x in _reaction_sides(start, end, reaction)),
+                       stream=stream_results)
     if options.method in ("minmax", "gses") and options.minmax_rounds > 0 and not options.conformers_only:
         import sys
 
@@ -757,7 +781,7 @@ def _level_name(inputs: Optional[Path]) -> str:
 
 
 def _run_with_view(start_node, end_node, run_inputs, options, output: Path, guesses: bool, *,
-                   labels: tuple[str, str], level: str, n_smiles: int) -> None:
+                   labels: tuple[str, str], level: str, n_smiles: int, stream: bool = False) -> None:
     """run_channels with the terminal view (mepd.cli_channels_view), then the summary
     (summary.json), the report (report.html) and what was found."""
     import importlib.util
@@ -776,6 +800,12 @@ def _run_with_view(start_node, end_node, run_inputs, options, output: Path, gues
     view = ChannelsView(output, start=labels[0], end=labels[1], level=level, cpus=available_cpus(),
                         endpoints_from_smiles=n_smiles if guesses else 0)
     error = early = None
+    helper = None
+    if stream:
+        from mepd import stream_view
+
+        helper = stream_view.start(output, "channels", title=f"{labels[0]} → {labels[1]}", level=level)
+        typer.echo(f"Live view: {output.resolve() / 'stream.html'}")
     try:
         with view:
             _echo_run_inputs_summary(run_inputs)       # into mepd.log
@@ -829,6 +859,11 @@ def _run_with_view(start_node, end_node, run_inputs, options, output: Path, gues
         typer.echo(f"\nStopped. Rerun the same command to continue where it stopped (results in {output}/).",
                    err=True)
         raise typer.Exit(code=130)
+    finally:
+        if helper is not None:
+            from mepd import stream_view
+
+            stream_view.stop(helper)
     if error is not None:
         raise typer.Exit(code=1)
 

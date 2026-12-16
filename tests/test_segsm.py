@@ -133,7 +133,7 @@ def test_growth_snapshots_carry_the_path_length(tmp_path):
     assert len(snaps[0]["arc"]) == 1
 
 
-def test_live_walk_records_path_length_and_how_far_a_split_point_relaxed():
+def test_live_walk_records_path_length():
     from types import SimpleNamespace
 
     import numpy as np
@@ -152,8 +152,7 @@ def test_live_walk_records_path_length_and_how_far_a_split_point_relaxed():
     w.string_done([-1.0, -0.99, -0.98], nodes, "XTS", [{"energies": [-1.0], "tip": 0, "arc": [0.0]}])
     assert len(w.data["strings"][0]["arc"]) == 3 and w.data["strings"][0]["growth"][0]["arc"] == [0.0]
     w.split("new", 2, -0.985, "split")
-    w.begin(1, {"break": [], "add": [[0, 1]]}, node([[0, 0, 0], [3.0, 0, 0]]), "split point")
-    assert w.data["strings"][0]["split"]["relax"] == pytest.approx(1.0 / 2 ** 0.5, abs=1e-3)
+    assert w.data["strings"][0]["split"]["image"] == 2 and w.data["strings"][0]["outcome"] == "split"
 
 
 # ------------------------------------------------------------------ long strings: windows of molecularGSM runs
@@ -242,7 +241,8 @@ def _segsm(nnodes, window, fake):
 
     a = _hh(1.4, -1.0)
     s = SEGSM(initial_chain=Chain.model_validate({"nodes": [a, a]}), engine=None,
-              parameters=SimpleNamespace(nnodes=nnodes, window_nodes=window, product_limit=100.0),
+              parameters=SimpleNamespace(nnodes=nnodes, window_nodes=window, product_limit=100.0,
+                                         descent="gsm"),     # molecularGSM's own runs, window by window
               drive={"break": [[0, 1]], "add": []})
     s._run = lambda start, p, window=False: fake(s, start, p, window)
     return s
@@ -337,6 +337,62 @@ def test_a_top_crossed_between_windows_ends_the_string():
     assert max(e) == pytest.approx(-0.992) and e[-1] == pytest.approx(-1.02)
 
 
+def _windowed_irc(runs):
+    from mepd.pathminimizers.segsm import _NoDescent
+
+    s = _segsm(10000004, 6, None)
+    s.parameters.descent = "irc"
+    s._run = lambda start, p, window=False, **kw: runs(s, start, p, window)
+
+    def no_descent(nodes, dx=None, at_top=True):
+        raise _NoDescent("the TS does not lead back to the string's start")
+    s._descend = no_descent
+    return s
+
+
+def test_a_failed_descent_past_the_first_window_is_not_run_again_from_a_node_on_the_climb():
+    """The Dakin, 2026-12-15: molecularGSM run again from the last window's first node (38 kcal/mol up the climb)
+    held it as its reactant, and the string slid down from it. Past the first window there is no rerun."""
+    from mepd.chain import Chain
+
+    calls = []
+
+    def runs(seg, start, p, window=False):
+        n0 = int(round((float(start.structure.geometry[1][2]) - 1.4) / 0.01))
+        calls.append(n0)
+        span = range(n0, n0 + p.nnodes - 1)
+        nodes = [_hh(1.4 + 0.01 * i, -1.0 + 0.001 * min(i, 20 - i)) for i in span]
+        if n0 < 8:
+            return {"status": "full", "chain": Chain.model_validate({"nodes": nodes}),
+                    "rec": {"grad_calls": 10, "n_nodes": len(nodes), "over_the_hill": False}}
+        return {"status": "top", "chain": Chain.model_validate({"nodes": nodes[:4]}),   # its top, past window 1
+                "rec": {"grad_calls": 10, "n_nodes": 4, "stop": "over the top"}}
+
+    s = _windowed_irc(runs)
+    s.optimize_chain()
+    assert calls == [0, 4, 8]                       # grown, and not run again from node 8
+    d = s.record["descent"]
+    assert "does not lead back" in d["problem"] and "first window" in d["tries"][-1]["rerun"]
+    assert float(s.optimized.nodes[0].structure.geometry[1][2]) == pytest.approx(1.4)
+
+
+def test_a_failed_descent_in_the_first_window_is_still_run_again_from_the_start():
+    from mepd.chain import Chain
+
+    calls = []
+
+    def runs(seg, start, p, window=False):
+        n0 = int(round((float(start.structure.geometry[1][2]) - 1.4) / 0.01))
+        calls.append(n0)
+        nodes = [_hh(1.4 + 0.01 * i, -1.0 + 0.001 * min(i, 6 - i)) for i in range(n0, n0 + 5)]
+        return {"status": "top", "chain": Chain.model_validate({"nodes": nodes}),
+                "rec": {"grad_calls": 10, "n_nodes": len(nodes), "stop": "over the top"}}
+
+    s = _windowed_irc(runs)
+    s.optimize_chain()
+    assert calls == [0, 0]                          # the rerun starts where the string does
+
+
 def test_gsm_live_history_stays_bounded_and_keeps_the_newest():
     from mepd.pathminimizers.gsm import LIVE_HISTORY_MAX, _keep_live
 
@@ -345,3 +401,396 @@ def test_gsm_live_history_stays_bounded_and_keeps_the_newest():
         _keep_live(h, i)
         assert len(h) <= LIVE_HISTORY_MAX and h[-1] == i
     assert h == sorted(h) and h[0] < 200      # still spans the run from its start
+
+
+# ---------------------------------------------------------------- past the top: TS + IRC (descent = "irc")
+
+def test_top_watch_stops_only_once_growth_has_ended_over_the_top():
+    from mepd.pathminimizers.segsm import _TopWatch
+
+    w = _TopWatch()
+    assert not w.feed(" growing iter: 5 \n over the hill(1)! \n")
+    assert not w.feed(" gopt_iter: SSM string done growing \n copying last node, opting \n SSM run, gro")
+    assert w.feed("wth phase over \n")                             # a line split across two reads
+    # growth that ended without a hill in its last iteration (out of nodes) is not stopped
+    w = _TopWatch()
+    assert not w.feed(" growing iter: 3 \n over the hill(1)! \n growing iter: 4 \n"
+                      " gopt_iter: SSM string done growing \n SSM run, growth phase over \n")
+    # a positive constraint gradient is past the TS too; "flatland!" undoes a hill
+    w = _TopWatch()
+    assert w.feed(" growing iter: 9 \n constraint gradient positive! \n SSM string done growing \n"
+                  " SSM run, growth phase over \n")
+    w = _TopWatch()
+    assert not w.feed(" growing iter: 9 \n over the hill(2)! \n SSM string done growing \n flatland! \n"
+                      " SSM run, growth phase over \n")
+
+
+def test_engine_server_answers_nan_once_asked_to_stop(tmp_path, monkeypatch):
+    """molecularGSM exits by itself on the NaN geometry that follows: no signal to the process is needed."""
+    from mepd.pathminimizers.gsm import _ENGINE_SERVER_SOURCE
+
+    ns = {"__name__": "engine_server"}
+    exec(compile(_ENGINE_SERVER_SOURCE, "engine_server.py", "exec"), ns)
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "scratch").mkdir()
+    (tmp_path / "scratch" / "structure0000.03").write_text("2\n\nH 0 0 0\nH 0 0 0.74\n")
+    (tmp_path / "stop_now").write_text("top")
+    ns["handle"]("0000.03", None, None, 0.0)
+    words = (tmp_path / "scratch" / "GRAD0000.03").read_text().split()
+    assert words == ["nan"] * 7                       # the energy, then x y z for each atom
+    assert not (tmp_path / "grad_calls.count").exists() and not (tmp_path / "requests.log").exists()
+
+
+def _ethane(phi=0.0, cc=1.54, e=-1.0):
+    """Ethane (Angstrom in, bohr stored): the second methyl turned by `phi` degrees (0 staggered, 60 eclipsed),
+    C-C `cc` long."""
+    import math
+
+    from qcdata import Structure
+
+    from mepd.nodes.node import StructureNode
+
+    ring = lambda x, a0: [(x, 1.028 * math.cos(math.radians(a0 + a)), 1.028 * math.sin(math.radians(a0 + a)))  # noqa: E731
+                          for a in (0, 120, 240)]
+    xyz = [(0.0, 0.0, 0.0), (cc, 0.0, 0.0), *ring(-0.363, 0.0), *ring(cc + 0.363, 180.0 + phi)]
+    n = StructureNode(structure=Structure(symbols=["C", "C"] + ["H"] * 6,
+                                          geometry=[[c * 1.8897261246 for c in p] for p in xyz]))
+    n._cached_energy = float(e)
+    return n
+
+
+def _breaking(k, n=41):
+    """Frame k of n along ethane's C-C bond breaking (1.54 to 4 Angstrom), its energy over a hill at t = 0.475."""
+    import math
+
+    t = k / (n - 1)
+    return _ethane(cc=1.54 + 2.46 * t, e=-1.0 + 0.04 * math.sin(math.pi * t) - 0.01 * t)
+
+
+def _fake_irc(monkeypatch, nodes, ways=None):
+    """mepd.compute.irc gives `nodes` as its raw path; mepd.minimize goes from an end down `ways[id(end)]` (frames
+    after the end), or finds the end already at its minimum."""
+    from types import SimpleNamespace
+
+    import mepd.compute as compute
+
+    monkeypatch.setattr(compute, "irc", lambda ts, engine, **kw: SimpleNamespace(irc_path=SimpleNamespace(nodes=nodes)))
+
+    def minimize(node, engine, path=None, **kw):
+        way = [node, *(ways or {}).get(id(node), [])]
+        if path is not None:
+            path.extend(way)
+        return way[-1]
+
+    monkeypatch.setattr(compute, "minimize", minimize)
+
+
+def test_descent_follows_the_irc_branch_that_leads_back_to_the_start(monkeypatch):
+    from types import SimpleNamespace
+
+    import mepd.compute as compute
+    from mepd.pathminimizers.segsm import SEGSM
+    from mepd.chain import Chain
+
+    frames = [_breaking(k) for k in range(41)]
+    monkeypatch.setattr(compute, "find_ts", lambda guess, engine, **kw: frames[19])
+    # the IRC handed over product first: the branches are told apart by where they end, not by their names
+    _fake_irc(monkeypatch, frames[::-1])
+    a = frames[0]
+    s = SEGSM(initial_chain=Chain.model_validate({"nodes": [a, a]}), engine=None,
+              parameters=SimpleNamespace(nnodes=30), drive={"break": [[0, 1]], "add": []})
+    climb = frames[:23]                                     # grown up to just past the top
+    new, info = s._descend(climb)
+    assert new[0] is a and float(new[-1].energy) == pytest.approx(float(frames[-1].energy))
+    assert info["back"] == "the start" and info["down"] == "another molecule" and "jumps" not in info
+    assert len(new) == 41 and info["ts_node"] == 19
+
+
+def test_descent_keeps_the_minimizers_way_down_where_the_irc_stopped_short(monkeypatch):
+    # Claisen 1,3-shift (2026-12-09): Sella's IRC stopped one side at the TS itself (71.2 kcal/mol) and the minimized
+    # end lay at -20.2; the string dropped 91 kcal/mol in one 3.7 Angstrom step. The minimizer's frames fill it.
+    from types import SimpleNamespace
+
+    import mepd.compute as compute
+    from mepd.chain import Chain
+    from mepd.pathminimizers.segsm import SEGSM
+
+    frames = [_breaking(k) for k in range(41)]
+    monkeypatch.setattr(compute, "find_ts", lambda guess, engine, **kw: frames[19])
+    stalled = _breaking(19)                                # the IRC's last node: the TS again, a copy
+    _fake_irc(monkeypatch, [*frames[:20], stalled], ways={id(stalled): frames[20:]})
+    a = frames[0]
+    s = SEGSM(initial_chain=Chain.model_validate({"nodes": [a, a]}), engine=None,
+              parameters=SimpleNamespace(nnodes=30), drive={"break": [[0, 1]], "add": []})
+    new, info = s._descend(frames[:23])
+    e = [float(n.energy) * 627.5 for n in new]
+    assert new[-1] is frames[-1] and info["down"] == "another molecule" and "jumps" not in info
+    assert max(abs(y - x) for x, y in zip(e, e[1:])) < 3.0           # no drop in one step
+    assert info["minimizer_frames"] == [1, 22] and len(new) == 42      # the stalled end (the TS again) kept
+
+
+def test_descent_from_another_conformer_keeps_no_climb_node_above_the_ts(monkeypatch):
+    # The Claisen (2026-12-09): the string grew to 57.2 kcal/mol, the TS optimization slid down to the chair at 32.8
+    # and its IRC led back to another conformer of the start. The string must not keep the climb above the TS.
+    import math
+    from types import SimpleNamespace
+
+    import mepd.compute as compute
+    from mepd.pathminimizers.segsm import SEGSM
+    from mepd.chain import Chain
+
+    a = _ethane(phi=0.0, e=-1.0)
+    path = [_ethane(phi=60.0, cc=1.54 + 2.46 * k / 40, e=-0.999 + 0.04 * math.sin(math.pi * k / 40) - 0.01 * k / 40)
+            for k in range(41)]                         # the IRC: from the eclipsed conformer over the TS, C-C broken
+    its = max(range(41), key=lambda k: float(path[k].energy))
+    monkeypatch.setattr(compute, "find_ts", lambda guess, engine, **kw: path[its])
+    _fake_irc(monkeypatch, path)
+    climb = [a, *[_ethane(phi=0.0, cc=1.54 + 0.05 * k, e=-1.0 + 0.012 * k) for k in range(1, 12)]]   # up to -0.868
+    eng = SimpleNamespace(compute_energies=lambda nodes: [-0.995] * len(nodes))
+    s = SEGSM(initial_chain=Chain.model_validate({"nodes": [a, a]}), engine=eng,
+              parameters=SimpleNamespace(nnodes=30), drive={"break": [[0, 1]], "add": []})
+    new, info = s._descend(climb)
+    e = [float(n.energy) for n in new]
+    assert new[0] is a and new[info["ts_node"]] is path[its] and max(e) == pytest.approx(float(path[its].energy))
+    assert not any(n in new for n in climb[1:])
+    # the conformer change on the way up is not searched: one jump from the start to the IRC's end, said so and
+    # marked for the views (drawn as a gap)
+    assert new[1] is path[0] and info["back"] == "another conformer of the start" and info["jumps"] == [0]
+    assert info["conformer_jump_A"] > 1.0
+
+
+def test_an_irc_that_stops_next_to_the_ts_is_taken_again_at_sellas_step(monkeypatch):
+    # A Claisen 1,3-shift TS: Sella's IRC at dx 0.005 stopped both sides within 0.01 Angstrom of the TS; at 0.1 it
+    # went 6.3 Angstrom down to both minima.
+    from types import SimpleNamespace
+
+    import mepd.compute as compute
+    from mepd.chain import Chain
+    from mepd.pathminimizers.segsm import SEGSM
+
+    frames = [_breaking(k) for k in range(41)]
+    monkeypatch.setattr(compute, "find_ts", lambda guess, engine, **kw: frames[19])
+    _fake_irc(monkeypatch, frames)
+    steps = []
+    good = compute.irc
+    monkeypatch.setattr(compute, "irc", lambda ts, engine, **kw: steps.append(kw["dx"]) or (
+        good(ts, engine) if kw["dx"] >= 0.1 else SimpleNamespace(irc_path=SimpleNamespace(nodes=frames[18:21]))))
+    eng = SimpleNamespace(compute_irc_chain=lambda *a, **k: None, compute_energies=lambda nodes: [])
+    a = frames[0]
+    s = SEGSM(initial_chain=Chain.model_validate({"nodes": [a, a]}), engine=eng,
+              parameters=SimpleNamespace(nnodes=30), drive={"break": [[0, 1]], "add": []})
+    new, info = s._descend(frames[:23], dx=0.005)
+    assert steps == [0.005, 0.1] and info["dx"] == 0.1 and info["dx_first"] == 0.005 and len(new) == 41
+
+
+def test_a_jump_stays_on_the_stretch_that_spans_it_after_thinning():
+    from mepd.pathminimizers.segsm import _jumps_after_thinning
+
+    full = [object() for _ in range(10)]
+    assert _jumps_after_thinning(full, [full[i] for i in (0, 3, 6, 9)], [0, 4]) == [0, 1]
+    assert _jumps_after_thinning(full, [full[i] for i in (0, 1, 5, 9)], [0, 1]) == [0, 1]
+
+
+def test_a_conformer_ts_far_below_the_top_is_not_the_strings_barrier(monkeypatch):
+    # The Claisen from one conformer (2026-12-09): grown top 55.7 kcal/mol, the TS optimization slid to a conformer
+    # saddle at 2.3, and its splits cascaded. From another conformer the top was a real conformer bump (5.5 and 1.2).
+    import math
+    from types import SimpleNamespace
+
+    import mepd.compute as compute
+    from mepd.pathminimizers.segsm import SEGSM, _NoDescent
+    from mepd.chain import Chain
+
+    a = _ethane(0.0, e=-1.0)
+    path = [_ethane(60.0 * k / 20, e=-1.0 + 0.002 * math.sin(math.pi * k / 20) + 0.0005 * k / 20) for k in range(21)]
+    monkeypatch.setattr(compute, "find_ts", lambda guess, engine, **kw: path[10])
+    _fake_irc(monkeypatch, path)
+    s = SEGSM(initial_chain=Chain.model_validate({"nodes": [a, a]}), engine=None,
+              parameters=SimpleNamespace(nnodes=30), drive={"break": [[0, 1]], "add": []})
+    high = [a, *[_ethane(0.0, cc=1.54 + 0.05 * k, e=-1.0 + 0.008 * k) for k in range(1, 12)]]    # top 55 kcal/mol
+    with pytest.raises(_NoDescent, match="not the string's barrier"):
+        s._descend(high)
+    bump = [a, *[_ethane(4.0 * k, e=-1.0 + 0.0008 * min(k, 10 - k)) for k in range(1, 9)]]     # top 2.5 kcal/mol
+    new, info = s._descend(bump)
+    assert info["down"] == "another conformer of the start" and info["ts_kcal"] < 1.5
+
+
+def test_descent_that_does_not_lead_back_falls_back_to_molecularGSM(monkeypatch):
+    from types import SimpleNamespace
+
+    import mepd.compute as compute
+    from mepd.chain import Chain
+    from mepd.pathminimizers.segsm import SEGSM
+
+    frames = [_breaking(k) for k in range(41)]
+    far = frames[30:]                                       # both IRC ends broken: not the start's molecule
+    monkeypatch.setattr(compute, "find_ts", lambda guess, engine, **kw: far[3])
+    _fake_irc(monkeypatch, far)
+    a = frames[0]
+    s = SEGSM(initial_chain=Chain.model_validate({"nodes": [a, a]}), engine=None,
+              parameters=SimpleNamespace(nnodes=30, descent="irc"), drive={"break": [[0, 1]], "add": []})
+    reruns = []
+
+    def rerun():
+        reruns.append(1)
+        return {"status": "done", "chain": Chain.model_validate({"nodes": frames}),
+                "rec": {"stop": "XTS", "converged": True, "grad_calls": 500}}
+
+    out = s._descended({"status": "top", "chain": Chain.model_validate({"nodes": frames[:23]}),
+                        "rec": {"stop": "over the top", "grad_calls": 40}}, rerun)
+    assert reruns == [1] and out["status"] == "done" and out["rec"]["stop"] == "XTS"
+    assert out["rec"]["grad_calls"] == 540 and len(out["rec"]["descent"]["tries"]) == 2
+    assert "does not lead back" in out["rec"]["descent"]["problem"]
+
+
+def test_op_splits_at_a_new_conformer_and_ends_when_one_repeats(monkeypatch):
+    import mepd.pathminimizers.segsm as seg
+    from mepd.chain import Chain
+    from mepd.inputs import ChainInputs
+    from mepd.segsm_discover import discover_route
+
+    staggered, broken = _ethane(0.0), _ethane(0.0, cc=4.0, e=-0.98)
+    ends = iter([_ethane(60.0, e=-0.999), _ethane(0.0, e=-1.0)])   # eclipsed, then staggered again
+
+    class FakeSEGSM:
+        def __init__(self, initial_chain, engine, parameters, drive):
+            self.start = initial_chain.nodes[0]
+
+        def optimize_chain(self):
+            top = _ethane(30.0, e=-0.9)
+            self.optimized = Chain.model_validate({"nodes": [self.start, top, next(ends)]})
+            self.record = {"descent": {"ts_kcal": 60.0}, "grad_calls": 1, "stop": "TS + IRC"}
+
+    monkeypatch.setattr(seg, "SEGSM", FakeSEGSM)
+    res = discover_route(staggered, broken, None, ssm={}, chain_parameters=ChainInputs())
+    assert len(res["steps"]) == 2 and res["stop"] == "a conformer repeats"
+    (pair,) = res["pairs"]
+    assert pair["conformer"] and pair["label"] == "A"
+    assert res["steps"][0]["outcome"] == "split at another conformer"
+
+
+def test_a_split_after_an_irc_descent_hands_its_ts_to_the_first_piece(monkeypatch):
+    # The first piece (start -> where the IRC went down) is one step whose TS is already optimized and IRC-checked:
+    # MSMEP's TS stage must reuse it, not optimize again from the piece's highest node (a geodesic gap node maybe).
+    from types import SimpleNamespace
+
+    import mepd.pathminimizers.segsm as seg
+    from mepd.chain import Chain
+
+    start, end = _ethane(0.0), _ethane(0.0, cc=4.0, e=-0.98)
+    hydrogen_off = _ethane(0.0, e=-0.97)
+    g = [list(x) for x in hydrogen_off.structure.geometry]
+    g[2] = [g[2][0] - 20.0, g[2][1], g[2][2]]          # one C-H broken: neither end's molecule
+    from qcdata import Structure
+
+    hydrogen_off = type(hydrogen_off)(structure=Structure(symbols=list(hydrogen_off.structure.symbols), geometry=g))
+    hydrogen_off._cached_energy = -0.97
+    ts = _ethane(0.0, cc=1.9, e=-0.9)
+
+    class FakeSEGSM:
+        def __init__(self, initial_chain, engine, parameters, drive):
+            self.start, self.grad_calls_made, self.search_converged = initial_chain.nodes[0], 1, True
+
+        def optimize_chain(self):
+            self.optimized = Chain.model_validate({"nodes": [self.start, ts, hydrogen_off]})
+            self.record = {"descent": {"ts_kcal": 60.0, "back": "the start", "down": "another molecule"}, "stop": "TS + IRC"}
+            self.ts_node = ts
+
+    monkeypatch.setattr(seg, "SEGSM", FakeSEGSM)
+    try:
+        first = seg.SEGSMPath(initial_chain=Chain.model_validate({"nodes": [start, end]}), engine=None,
+                              parameters=SimpleNamespace(nnodes=30))
+        res = first.optimize_chain()
+        assert not res.is_elem_step and first.split_points == [hydrogen_off]
+        piece = seg.SEGSMPath(initial_chain=Chain.model_validate({"nodes": [start, hydrogen_off]}), engine=None,
+                              parameters=SimpleNamespace(nnodes=30))
+        assert piece.optimize_chain().is_elem_step
+        assert piece.ts_node is ts and piece.pseudo_irc["verdict"] == "elementary"
+    finally:
+        seg._DONE.pop(seg._key(start, hydrogen_off), None)
+
+
+def test_msmep_keeps_a_piece_segsm_split_off_even_when_its_ends_are_one_molecule():
+    from mepd.msmep import _segsm_piece
+    from mepd.pathminimizers import segsm as seg
+
+    a, b = _ethane(0.0), _ethane(60.0, e=-0.999)
+    assert not _segsm_piece([a, b])
+    seg._DONE[seg._key(a, b)] = {"path": [a, b], "ts": None}
+    try:
+        assert _segsm_piece([a, b])
+    finally:
+        seg._DONE.pop(seg._key(a, b), None)
+
+
+def test_ts_plus_irc_is_the_descent_in_the_web_and_in_mepd():
+    from mepd.inputs import RunInputs
+    from mepd.web.operations import SegsmParams, generic_flags
+    from mepd.web.profile_form import _apply_method
+
+    new = {"path_min_method": "FSM-TS", "path_min_inputs": {}}
+    _apply_method(new, "SE-GSM")
+    assert new["path_min_inputs"]["descent"] == "irc"
+    flags = generic_flags(SegsmParams())
+    assert flags[flags.index("--descent") + 1] == "irc"
+    # mepd's own default too since 2026-12-14 (Jan), also for parameters that do not name it
+    from types import SimpleNamespace
+
+    from mepd.pathminimizers.segsm import SEGSM
+
+    assert RunInputs(path_min_method="SE-GSM").path_min_inputs.descent == "irc"
+    assert SEGSM._irc(SimpleNamespace(parameters=SimpleNamespace(nnodes=30)))
+    assert not SEGSM._irc(SimpleNamespace(parameters=SimpleNamespace(descent="gsm")))
+
+
+def test_live_walk_keeps_each_branchs_string_apart(monkeypatch):
+    # MSMEP searches split branches in threads that share one walk per pair. Each string writes to its own entry:
+    # before, all wrote to "the newest string", and one branch's growth overwrote another's finished string.
+    import threading
+
+    import mepd.progress as progress
+    from mepd.segsm_discover import LiveWalk
+
+    monkeypatch.setattr(progress, "live_viewer_attached", lambda: False)
+    walk = LiveWalk("segsm_t", tag="t", direction="forward", mechanism=0, symbols=["H", "H"], e_ref=-1.0,
+                    start_label="start", target_label="end")
+    start = _ethane()
+    done = threading.Barrier(2)
+
+    def branch(k):
+        st = walk.begin(None, {"break": [], "add": []}, start, "piece")
+        walk.grow([(float(k + i), [[0.0, 0.0, 0.0], [0.0, 0.0, 0.74 + i]]) for i in range(3 + k)], st)
+        done.wait()                                       # both strings exist before either finishes
+        walk.string_done([-1.0] * (5 + k), [start] * (5 + k), "TS + IRC", entry=st)
+        walk.grow([(99.0, [[0.0, 0.0, 0.0], [0.0, 0.0, 9.0]])], st)      # late growth: ignored
+        walk.split("B", 4 + k, -1.0, "reached the end", entry=st)
+
+    threads = [threading.Thread(target=branch, args=(k,)) for k in (0, 1)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    got = sorted((len(st["energies"]), st["split"]["image"], st["outcome"]) for st in walk.data["strings"])
+    assert got == [(5, 4, "reached the end"), (6, 5, "reached the end")]
+
+
+def test_a_descent_records_how_near_its_top_was_to_the_ts():
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from mepd.pathminimizers.segsm import _top_vs_ts
+
+    g = np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 1.4], [1.2, 0.0, 1.9]])
+    rot = np.array([[0.0, -1.0, 0.0], [1.0, 0.0, 0.0], [0.0, 0.0, 1.0]])        # a rigid turn is no distance
+    top = SimpleNamespace(coords=g @ rot.T + 3.0, _cached_gradient=np.array([[0.0, 0.0, 0.01], [0.0, 0.0, 0.0],
+                                                                                [0.0, 0.0, -0.01]]))
+    out = _top_vs_ts(top, SimpleNamespace(coords=g), engine=None)
+    assert out["top_ts_rmsd_A"] == 0.0
+    assert abs(out["top_fmax_eV_A"] - 0.01 * 27.211386245988 / 0.529177210903) < 1e-3
+    moved = SimpleNamespace(coords=g + np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.3, 0.0]]),
+                            _cached_gradient=None)
+    eng = SimpleNamespace(compute_gradients=lambda nodes: np.zeros((1, 3, 3)))
+    out = _top_vs_ts(moved, SimpleNamespace(coords=g), eng)
+    assert 0 < out["top_ts_rmsd_A"] < 0.3 * 0.53 and out["top_fmax_eV_A"] == 0.0
+    assert _top_vs_ts(SimpleNamespace(coords=None), SimpleNamespace(coords=g), None) == {}

@@ -25,8 +25,8 @@ export const RailIcon = {
 export const TOOLS = [
   // the three steps in one window (Reactivity.js)
   { key: 'react', name: 'Reactivity', short: 'React' },
-  // ReShiki's editor (Ameyanagi and contributors): the tag credits it in the rail too.
-  { key: 'draw', name: 'Draw', short: 'Draw', tag: 'ReShiki' },
+  // mepd's own editor; ReShiki's (Ameyanagi and contributors) is a button there, credited where it is shown.
+  { key: 'draw', name: 'Draw', short: 'Draw' },
   { key: 'channels', name: 'Reaction channels', short: 'Channels' },
   { key: 'nanoreactor', name: 'Nanoreactor', short: 'Nanoreactor' },
   { key: 'networks', name: 'Reaction networks', short: 'Networks', experimental: true },

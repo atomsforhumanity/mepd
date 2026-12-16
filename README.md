@@ -101,6 +101,11 @@ then the channels it found with their barriers. The results go to a folder named
 Running the same command again continues in that folder; `-o` names another. An AI agent can run
 it the same way: piped, each stage prints one plain line, and `summary.json` holds the results.
 
+`--stream-results` (also on `mepd deep-channels`) opens a window that follows the run: the species
+found so far, the steps joining them, the path searches running and the best route, redrawn every
+2 s from the run's folder. The window is `stream.html` in the results folder; once the run ends it
+opens there as a replay.
+
 ## Quick Start
 
 ```python

@@ -33,6 +33,7 @@ from mepd.cli_common import print_log_on_stdout
 print_log_on_stdout()   # commands print mepd's progress log, as they always printed it
 from mepd.cli_conformers import conformers
 from mepd.cli_segsm import segsm
+from mepd.cli_deep import deep_channels
 from mepd.cli_solvent import solvent
 from mepd.cli_force import force
 from mepd.cli_substituents import substituents
@@ -193,6 +194,19 @@ def _build_path_minimizer(initial_chain: Chain, run_inputs: RunInputs):
             neb_optimizer=copy.deepcopy(run_inputs.optimizer),
             gi_inputs=run_inputs.gi_inputs,
         )
+    if method == "MODEL-TS":
+        import copy
+
+        from mepd.pathminimizers.model_ts import ModelTS
+
+        return ModelTS(
+            initial_chain=initial_chain,
+            engine=run_inputs.engine,
+            parameters=run_inputs.path_min_inputs,
+            optimizer=run_inputs.optimizer,
+            neb_optimizer=copy.deepcopy(run_inputs.optimizer),
+            gi_inputs=run_inputs.gi_inputs,
+        )
     if method == "NEB-DLF":
         return DLFindNEB(
             initial_chain=initial_chain,
@@ -224,7 +238,7 @@ def _build_path_minimizer(initial_chain: Chain, run_inputs: RunInputs):
         )
     raise typer.BadParameter(
         f"Unsupported path_min_method '{run_inputs.path_min_method}'. "
-        "This build supports: NEB, FNEB, FSM-TS, NEB-DLF, GEOMETRIC-NEB, GSM, MLPGI."
+        "This build supports: NEB, FNEB, FSM-TS, MODEL-TS, NEB-DLF, GEOMETRIC-NEB, GSM, MLPGI."
     )
 
 
@@ -1594,6 +1608,7 @@ def network_splits(
 app.command("channels")(channels)
 app.command("conformers")(conformers)
 app.command("segsm")(segsm)
+app.command("deep-channels")(deep_channels)
 app.command("solvent")(solvent)
 app.command("force")(force)
 app.command("substituents")(substituents)
@@ -1633,6 +1648,7 @@ def optimize(
 ) -> None:
     """Geometry-optimize structures at the level of theory in --inputs.
 
+    Up to 3000 optimizer steps per structure, or [geometry_optimizer_kwds] maxit.
     Writes opt_<i>.xyz (+ .energies) for every structure that converged, in
     input order, and summary.json with one record per structure
     ({index, source, converged, energy, error, and with Hessian validation
@@ -1659,7 +1675,10 @@ def optimize(
             nodes.append(StructureNode(structure=st.model_copy(update=updates) if updates else st))
             sources.append(f"{fp.name}" + (f"[{k}]" if len(frames) > 1 else ""))
 
-    keywords = _geometry_optimizer_keywords(run_inputs)
+    # 3000 steps unless the profile's [geometry_optimizer_kwds] maxit says otherwise: a box of
+    # molecules settles slowly (14 small molecules, the Design tab's: 539 qcopt steps, the energy
+    # still falling at 500), and a molecule takes tens, so the budget costs only runs that would fail.
+    keywords = _geometry_optimizer_keywords(run_inputs, default_maxiter=3000)
     engine = run_inputs.engine
     results: list = [None] * len(nodes)
     errors: list = [None] * len(nodes)
@@ -1781,7 +1800,7 @@ def optimize(
         raise typer.Exit(code=1)
 
 
-_DEFAULT_INPUTS_PATH_METHODS = ("NEB", "FNEB", "FSM-TS", "NEB-DLF", "GEOMETRIC-NEB", "GSM", "SE-GSM", "MLPGI")
+_DEFAULT_INPUTS_PATH_METHODS = ("NEB", "FNEB", "FSM-TS", "MODEL-TS", "NEB-DLF", "GEOMETRIC-NEB", "GSM", "SE-GSM", "MLPGI")
 
 
 @app.command("models")
@@ -1995,6 +2014,10 @@ from mepd.cli_retro import retro_app  # noqa: E402
 
 app.add_typer(retro_app, name="retro")
 
+from mepd.cli_generate import generate_app  # noqa: E402
+
+app.add_typer(generate_app, name="generate")
+
 from mepd.cli_reshiki import reshiki_app  # noqa: E402
 
 app.add_typer(reshiki_app, name="reshiki")
@@ -2002,6 +2025,10 @@ app.add_typer(reshiki_app, name="reshiki")
 from mepd.cli_qmmm import qmmm_app  # noqa: E402
 
 app.add_typer(qmmm_app, name="qmmm")
+
+from mepd.cli_addmol import addmol_app  # noqa: E402
+
+app.add_typer(addmol_app, name="addmol")
 
 try:
     from mepd.discovery.cli import discovery_app  # noqa: E402

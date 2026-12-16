@@ -376,6 +376,68 @@ class ChannelsParams(Params):
         requires="validate_minima_with_hessian", gt=0)
 
 
+def _ts_models() -> tuple:
+    """The generative models on this machine that answer `ts` (mepd generate models), built-in first."""
+    try:
+        from mepd.generative.models import all_models
+
+        names = tuple(m.name for m in all_models().values() if "ts" in m.tasks)
+    except Exception:
+        names = ()
+    return names or ("geodesic",)
+
+
+_TS_MODELS = _ts_models()
+
+
+def _ts_model_labels() -> dict:
+    try:
+        from mepd.generative.models import all_models
+
+        return {m.name: m.label or m.name for m in all_models().values() if m.name in _TS_MODELS}
+    except Exception:
+        return {}
+
+
+class GenerateTsParams(Params):
+    model: Literal[_TS_MODELS] = P(
+        "molgen" if "molgen" in _TS_MODELS else _TS_MODELS[0], "Model",
+        "The generative model asked for TS guesses: a model file in ~/.config/mepd/generators (mepd generate "
+        "models lists them). 'geodesic' is mepd's own baseline, the highest frame of a geodesic interpolation.",
+        cli="--model", labels=_ts_model_labels())
+    n: int = P(8, "Guesses", "How many TS guesses to ask for. Each is optimized to a TS and checked by IRC.",
+               cli="-n", ge=1, le=100)
+    seed: int = P(0, "Seed", "Random seed passed to the model; sampling models give other guesses per seed.",
+                  cli="--seed", advanced=True)
+    options: str = P("", "Model options", "key=value pairs for the model, one per line or comma-separated "
+                     "(e.g. frames=20 for Drift-React, steps=50 for MolGEN).", kind="custom", advanced=True)
+    check: bool = P(True, "Check each guess", "Optimize each guess to a TS, require one imaginary mode, run an IRC "
+                    "and compare its minimized ends with the pair. Off: only collect the guesses.", kind="custom")
+    stereo: bool = P(True, "Compare stereochemistry", "A TS joins the pair only if its IRC ends match the pair's "
+                     "stereochemistry too. Off: bonds only.", kind="custom", advanced=True)
+
+
+def _build_generate_ts(ctx: JobContext, p: GenerateTsParams) -> list[str]:
+    a, b = ctx.structures
+    for key in ("charge", "multiplicity"):
+        if a[key] != b[key]:
+            raise WorkspaceError(f"endpoints disagree on {key}: {a['name']}={a[key]}, {b['name']}={b[key]}")
+    argv = ["generate", "ts", str(ctx.snapshot_structure(a, "start")), str(ctx.snapshot_structure(b, "end")),
+            *generic_flags(p), *ctx.common_flags()]
+    for item in re.split(r"[,\n]", p.options or ""):
+        item = item.strip()
+        if not item:
+            continue
+        if "=" not in item:
+            raise WorkspaceError(f"model option {item!r} is not key=value")
+        argv += ["--option", item]
+    if not p.check:
+        argv.append("--no-check")
+    if not p.stereo:
+        argv.append("--no-stereo")
+    return argv + ["--output", str(ctx.output_dir)]
+
+
 class TsOptParams(Params):
     irc: bool = P(True, "Run IRC", cli="--irc", kind="switch")
 
@@ -787,6 +849,10 @@ class JobContext:
             prof = self.job_dir / "inputs" / "profile.toml"
             prof.parent.mkdir(parents=True, exist_ok=True)
             text = self.ws.read_profile(self.profile) if self.profile else ""
+            if text:
+                from mepd.web.profile_form import web_profile_text
+
+                text = web_profile_text(text)     # the web's defaults where the profile leaves them unset
             if qmmm:
                 # The profile is the QM level; the system's region embeds it.
                 import tomllib
@@ -1043,6 +1109,11 @@ class SegsmParams(Params):
                                    "SSM_DQMAX, internal coordinates; empty: 0.8, the smallest step a quarter of it). "
                                    "Smaller: closer nodes, more of them (raise Nodes per string with it).",
                                    cli="--ssm-dqmax", gt=0, group="Strings")
+    descent: Literal["irc", "gsm"] = P(
+        "irc", "Past the top", "TS + IRC: the string stops at its top, the TS is optimized there and its IRC goes "
+        "down to the next minimum with steps as long as the climb's; a new run starts there, also from a new "
+        "conformer. molecularGSM: molecularGSM optimizes the whole string itself (coarser on the way down).",
+        cli="--descent", group="Strings", labels={"irc": "TS + IRC", "gsm": "molecularGSM's optimization"})
     nnodes: int = P(30, "Nodes per string", "Most nodes one string may grow. Past 150 it grows in runs of 50 nodes, "
                     "each from the last one's tip, so memory stays bounded however large this is.", cli="--nnodes", ge=5,
                     group="Strings", advanced=True)
@@ -2160,6 +2231,46 @@ class VariantParams(Params):
     pass
 
 
+class AddmolTestParams(Params):
+    query: str = P("", "Query", "The query (target and conditions) the candidates are tested against.", kind="custom")
+    steps: Optional[int] = P(None, "Steps", "Bystander estimates for the first N steps of the order of work only.",
+                             kind="custom")
+    verify: Optional[int] = P(None, "Verify", "Verify the first N steps of the order of work only (0: none).",
+                              kind="custom")
+    scan: int = P(25, "Scans", "At most N reactions scanned for transition states with the molecule taking part "
+                  "(the scans end earlier once no reaction is left that could lower the target's route).",
+                  kind="custom", ge=0, le=200)
+    side: bool = P(False, "Side reactions", "Also scan the reactions that could divert material if the molecule "
+                   "opened them (listed, not scanned, by default).", kind="custom")
+    workers: int = P(4, "Cores", "CPUs for the whole test: the scan lanes and the estimates and the verification "
+                     "share them (`--cores`, and as many processes for the estimates).", kind="custom", ge=1, le=64)
+    names: list[str] = P([], "Results", "The result files this job writes.", kind="custom")
+
+
+def _build_addmol_test(ctx: JobContext, p: AddmolTestParams) -> list[str]:
+    """Candidates against a query of this workspace (mepd.web.addpage): the result files go to the
+    query's own folder, where the page reads them as they are rewritten."""
+    from mepd.web import addpage
+
+    base = addpage.folder(ctx.ws, p.query)
+    src = base / addpage.PENDING
+    if not (base / "query.json").exists() or not src.exists():
+        raise WorkspaceError("candidates are tested from the Add a molecule page")
+    dst = ctx.job_dir / "inputs" / "candidates.json"
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(src, dst)
+    argv = ["addmol", "test", str(base / "query.json"), "--candidates", str(dst), "--workers", str(p.workers),
+            "--cores", str(p.workers)]
+    if p.steps is not None:
+        argv += ["--steps", str(p.steps)]
+    if p.verify is not None:
+        argv += ["--verify", str(p.verify)]
+    argv += ["--scan", str(p.scan)]
+    if p.side:
+        argv += ["--scan-side-reactions"]
+    return [*argv, "--output", str(base / "results")]
+
+
 def _build_variant(mode: str):
     def build(ctx: JobContext, p: VariantParams) -> list[str]:
         """A network variant's reaction (mepd.web.variants): its spec,
@@ -2518,6 +2629,19 @@ OPERATIONS: dict[str, Operation] = {op.key: op for op in [
                        "again from there, and the next string starts. Each step found joins Explore as a proposed "
                        "reaction: select them and run Transition state to connect them. Experimental."},)),
     Operation(
+        "generate-ts", "TS guesses from an ML model", "Ask a generative model (Drift-React, MolGEN, ReCurveflow, "
+        "or any model file) for TS guesses between the two structures, then optimize each to a TS and check its "
+        "IRC against the pair. (`mepd generate ts`)",
+        "pair", PAIR, GenerateTsParams, _build_generate_ts, min_structures=2,
+        produces=["transition states from the model's guesses", "IRC paths"], cli_path=("generate", "ts"),
+        cli_extra_flags=("--charge", "--multiplicity", "--inputs", "--output", "--option", "--no-check",
+                         "--no-stereo"),
+        family=TS_FAMILY, methods=({
+            "label": "ML model guess", "rank": 3, "short": "A generative model's TS guesses, each checked",
+            "summary": "A generative model proposes TS geometries from the two ends. Each guess is optimized to a "
+                       "TS and its IRC compared with the pair. Works well on one step. From the ends of a multistep "
+                       "reaction the guesses usually reach other steps' saddles."},)),
+    Operation(
         "optimize", "Optimize geometry", "Minimize the selected structures at the chosen profile's level of "
         "theory, replacing their geometry and energy in place. (`mepd optimize`)",
         "set", EXPLORE, OptimizeParams, _build_optimize, min_structures=1,
@@ -2718,6 +2842,12 @@ OPERATIONS: dict[str, Operation] = {op.key: op for op in [
         "pair", "Reaction conditions", VariantParams, _build_variant("reoptimize"), hidden=True,
         cli_path=("variant",), cli_extra_flags=("--mode", "--charge", "--multiplicity", "--inputs", "--output"),
         produces=["a verified TS for the variant reaction"]),
+    Operation(
+        "addmol-test", "Add a molecule: test candidates", "What one more molecule in the flask does to a target: "
+        "the molecule beside every step, then the kinetics with it. (`mepd addmol test`)",
+        "set", "Reaction conditions", AddmolTestParams, _build_addmol_test, hidden=True,
+        cli_path=("addmol", "test"), cli_extra_flags=("--candidates", "--workers", "--cores", "--steps", "--verify", "--scan", "--scan-side-reactions", "--output"),
+        produces=["one result file per candidate"]),
     Operation(
         "substituents", "Substituent effects", "Swap hydrogens for functional groups, one at a time, and see how "
         "each shifts the barrier and which channel wins. (`mepd substituents`)",

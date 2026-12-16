@@ -134,9 +134,28 @@ def test_multistep_route_listed(run):
     (route / "path.txt").write_text("1 step(s), 0 intermediate(s)\n  C=CCOC=C\n  -> C=CCCC=O\n")
     lines = (route / "step_0" / "members.txt").read_text()
     (route / "step_0" / "members.txt").write_text("connects: C=CCOC=C <-> C=CCCC=O\n" + lines)
+    shutil.copytree(route, run / "alternate-channels" / "alternate_channel_1")    # a second route, same step
     page = channels_report.write_report(run).read_text()
-    assert "Route 1" in page and "1 step<" in page
-    assert 'id="multistep-1-1"' in page
+    routes = page.split('<section id="routes">', 1)[1].split("</section>", 1)[0]
+    assert 'id="route-1"' in routes and 'id="route-2"' in routes and "Energy along the route" in routes
+    assert "start → end" in routes
+    # The step both routes share is drawn once; the second route links to it.
+    assert 'id="multistep-1-1"' in page and 'id="multistep-2-1"' not in page
+    assert "same TS as Route 1 step 1" in routes
+    channels = page.split('<section id="channels">', 1)[1].split("</section>", 1)[0]
+    assert "No single step joins start and end" in channels
+
+
+def test_lowest_route_always_drawn(run, monkeypatch):
+    # With no room for cards at all, the lowest route's steps are still drawn in full.
+    route = run / "alternate-channels" / "alternate_channel_0"
+    shutil.copytree(run / "channels" / "channel_1", route / "step_0")
+    (route / "path.txt").write_text("1 step(s), 0 intermediate(s)\n  C=CCOC=C\n  -> C=CCCC=O\n")
+    monkeypatch.setattr(channels_report, "MAX_DETAIL", 0)
+    page = channels_report.write_report(run).read_text()
+    routes = page.split('<section id="routes">', 1)[1].split("</section>", 1)[0]
+    card = routes.split('<table class="steps">', 1)[1].split('href="#', 1)[1].split('"', 1)[0]
+    assert f'id="{card}"' in page                     # the route's step links to a card that is drawn
 
 
 def test_not_a_channels_folder(tmp_path):

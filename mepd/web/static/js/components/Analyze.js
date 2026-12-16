@@ -15,6 +15,7 @@ import { ReactionCard, findTs, tsState } from './Reactions.js';
 import { ReactorReactions } from './ReactorReactions.js';
 import { LandscapeView } from './Landscape.js';
 import { KineticsView } from './Kinetics.js';
+import { AddMoleculeView } from './AddMolecule.js';
 import { ReactionMaker } from './NewReaction.js';
 import { markQuest } from '../quests.js';
 
@@ -91,6 +92,7 @@ export function AnalyzeView() {
   const list = useStore((s) => (s.analyze || {}).list) || null;
   const runs = useStore((s) => Object.values(s.jobs).filter((j) => j.op === 'nanoreactor').length);
   if (mode === 'kinetics') return html`<div class="analyze-wrap"><${KineticsView} /></div>`;
+  if (mode === 'addmol') return html`<div class="analyze-wrap"><${AddMoleculeView} /></div>`;
   if (mode === 'landscape') return html`<div class="analyze-wrap"><${LandscapeView} /></div>`;
   // With Nanoreactor runs in the session: their reactions as one list, or every reaction by what it does.
   const pickList = (l) => set({ analyze: { ...(state.analyze || {}), list: l, reaction: null, compose: false } });

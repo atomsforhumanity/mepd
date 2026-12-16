@@ -9,7 +9,6 @@ import numpy as np
 from mepd.convergence_helpers import chain_converged
 from numpy.typing import NDArray
 from openbabel import pybel
-from mepd.errors import ExternalProgramError
 
 import mepd.chainhelpers as ch
 from mepd.chain import Chain
@@ -124,9 +123,15 @@ def _endpoint_energy_inversion_warning_text(
 def _drop_graphs(chain: Chain) -> None:
     """`chain`'s images without their bond graphs, as copies (an image can be shared with a later
     step's chain, which keeps its graph)."""
+    import inspect
+
+    from mepd.nodes.node import _LazyGraph
+
     nodes = []
     for node in chain.nodes:
-        if getattr(node, "graph", None) is not None:
+        # a deferred graph (never read, never built) is dropped too, without building it
+        deferred = "graph" not in vars(node) and isinstance(inspect.getattr_static(type(node), "graph", None), _LazyGraph)
+        if deferred or vars(node).get("graph") is not None:
             node = copy.copy(node)
             node.graph = None
         nodes.append(node)
@@ -643,6 +648,7 @@ class NEB(PathMinimizer):
         """
         import mepd.chainhelpers as ch
 
+        self.search_converged = False   # True only where the band met its convergence criteria, below
         nsteps = 1
         nsteps_minima_present = 0
         already_forced_check = False
@@ -712,7 +718,7 @@ class NEB(PathMinimizer):
             try:
                 new_chain = self.update_chain(chain=chain_previous)
 
-            except ExternalProgramError:
+            except ElectronicStructureError:   # ExternalProgramError is one; axtb raises the base class
                 msg = "Electronic structure error during NEB step, rolling back 5 steps and trying again."
                 if self.parameters.v:
                     print(f"\n!!!{msg}")
@@ -765,7 +771,14 @@ class NEB(PathMinimizer):
             grad_calls_made = len(new_chain) - n_nodes_frozen
             self.grad_calls_made += grad_calls_made
 
-            grad_corr = ch._gradient_correlation(new_chain, chain_previous)
+            if getattr(self.parameters, "use_geodesic_tangent", False):
+                grad_corr = ch._gradient_correlation(new_chain, chain_previous)
+            else:   # the same numbers, from the projections update_chain makes anyway
+                v1 = np.array(self._neb_gradient(new_chain)).flatten()
+                v1 = v1 / np.linalg.norm(v1)
+                v2 = np.array(self._neb_gradient(chain_previous)).flatten()
+                v2 = v2 / np.linalg.norm(v2)
+                grad_corr = np.dot(v1, v2) / np.dot(v1, v1)
             timestep_update = getattr(self.optimizer, "update_timestep_from_correlation", None)
             if callable(timestep_update):
                 timestep_message = timestep_update(grad_corr)
@@ -792,6 +805,7 @@ class NEB(PathMinimizer):
                 _drop_graphs(self.chain_trajectory[-HISTORY_GRAPH_STEPS - 1])
 
             if converged:
+                self.search_converged = True
                 if self.parameters.v:
                     print("\nChain converged!")
                 else:
@@ -863,6 +877,20 @@ class NEB(PathMinimizer):
                 node._cached_energy = ene
                 node._cached_gradient = grad
 
+    def _neb_gradient(self, chain: Chain) -> NDArray:
+        """ch.compute_NEB_gradient(chain) at this search's tangent, kept for the last few chains:
+        each step's gradient correlation asks again for the two chains update_chain projects.
+        Keyed by the chain, its node objects and their climbing flags (nodes are replaced, never
+        moved in place; do_climb is flipped in place)."""
+        key = (id(chain), tuple(map(id, chain.nodes)), tuple(bool(n.do_climb) for n in chain.nodes))
+        memo = self.__dict__.setdefault("_neb_gradient_memo", {})
+        if key not in memo:
+            memo[key] = (chain, ch.compute_NEB_gradient(
+                chain, geodesic_tangent=getattr(self.parameters, "use_geodesic_tangent", False)))
+            while len(memo) > 3:
+                memo.pop(next(iter(memo)))
+        return memo[key][1]
+
     def update_chain(self, chain: Chain) -> Chain:
         import mepd.chainhelpers as ch
 
@@ -882,10 +910,7 @@ class NEB(PathMinimizer):
         self._update_cache(chain, grads, enes)
 
         try:
-            grad_step = ch.compute_NEB_gradient(
-                chain,
-                geodesic_tangent=self.parameters.use_geodesic_tangent,
-            )
+            grad_step = self._neb_gradient(chain)
             converged_mask = np.array([node.converged for node in chain.nodes], dtype=bool)
             if converged_mask.any():
                 grad_step = np.array(grad_step, dtype=float, copy=True)
@@ -929,7 +954,7 @@ class NEB(PathMinimizer):
                     continue
                 grads_success = True
 
-            except ExternalProgramError:
+            except ElectronicStructureError:   # ExternalProgramError is one; axtb raises the base class
                 print("SHRINKING")
                 exploded = None
                 self.optimizer.g_old = None

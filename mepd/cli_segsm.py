@@ -44,6 +44,10 @@ def segsm(
         None, "--ssm-dqmax", help="How far each new node goes from the last (molecularGSM's SSM_DQMAX, internal "
         "coordinates; the smallest step is a quarter of it). Default: the profile's [path_min_inputs] ssm_dqmax, "
         "else molecularGSM's 0.8. Smaller: closer nodes, more of them (raise --nnodes with it)."),
+    descent: Optional[str] = typer.Option(
+        None, "--descent", help="Past a string's top: irc stops it there, optimizes the TS and follows its IRC down "
+        "to the next minimum (steps as long as the climb's; a run starts again there, also from a new conformer); "
+        "gsm lets molecularGSM optimize the whole string. Default: the profile's [path_min_inputs] descent, else irc."),
     max_opt_iters: int = typer.Option(500, "--max-opt-iters", help="molecularGSM's iteration limit per string."),
     minimize_ends: bool = typer.Option(True, "--minimize-ends/--no-minimize-ends",
                                        help="Minimize the two ends at the --inputs level first."),
@@ -96,13 +100,18 @@ def segsm(
            "executable": gsm.get("executable") or os.environ.get("GSM_EXECUTABLE") or "gsm",
            "workdir_root": str(output / "work"), "keep_workdirs": False}
     pmi = vars(ri.path_min_inputs) if hasattr(ri.path_min_inputs, "__dict__") else {}
-    for k in ("conv_tol", "ssm_dqmax", "product_limit", "step_opt_iters", "final_opt", "window_nodes"):
+    for k in ("conv_tol", "ssm_dqmax", "product_limit", "step_opt_iters", "final_opt", "window_nodes", "descent",
+              "conformer_rmsd_cutoff"):
         if k in gsm:
             ssm[k] = gsm[k]
         elif ri.path_min_method in ("GSM", "SE-GSM") and k in pmi:
             ssm[k] = pmi[k]
     if ssm_dqmax is not None:
         ssm["ssm_dqmax"] = float(ssm_dqmax)
+    if descent is not None:
+        if descent.lower() not in ("irc", "gsm"):
+            raise typer.BadParameter(f"--descent is irc or gsm, not {descent!r}")
+        ssm["descent"] = descent.lower()
     summary = scan(a, b, ri, output=output, inputs_path=inputs.resolve() if inputs else None, pools=pools,
                    directions=directions, remap=remap, ssm=ssm, workers=workers,
                    max_continuations=max_continuations, max_returns=max_returns, max_mechanisms=max_mechanisms,

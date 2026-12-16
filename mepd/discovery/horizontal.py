@@ -59,9 +59,19 @@ _CONNECTOR: dict = {}   # the connector whose jobs the forked workers run
 # Which waiting job starts first (lower first; within a rank, the lower priority given at submit, then queue
 # order): a TS search before a path search's next piece. The caller ranks its own kinds (`register`).
 _RANK = {"fast": 2, "ts": 2, "piece": 3}
+# ... but the seed's own reactions (a pair with species 0: its fast TS, path-search pieces at any depth and their
+# leaf TSs; not its steps' conformer pairs) start before anything else. In the scoreboard's runs (320, team29) a
+# seed piece ran a median 2-18 s but waited up to 1749 s (median 970 s in F0007), behind every fast TS, IRC,
+# steering single point and channel sampling of the whole network, while the prediction waited for it.
+SEED_RANK = -1
 
 
 _HELD = threading.local()   # .slots: the workers the job running in this thread holds (`_run_job`)
+
+
+class NotKept(str):
+    """What a caller's job (`register`) returns when it ran and kept nothing: the reason, in words. The job
+    log says it (`ok` false, `why`), and the job's callback gets it in place of a result."""
 
 
 def _run_job(method: str, args):
@@ -208,14 +218,20 @@ class HorizontalConnector:
             self._next_index.update(state.get("next_index", {}))
 
     # --- jobs -------------------------------------------------------------
-    def _write_ts(self, ts, label: str, ends=None) -> str:
-        """ts/<label>.xyz, and with `ends` (the two nodes its search started between, in its atom order)
-        ts/<label>_ends.xyz: what tells a TS's spectators from its reacting complex until it has an IRC
-        (free_energy.step_ends)."""
+    def _write_ts(self, ts, label: str, ends=None, cut=None, optimized: bool = True) -> str:
+        """ts/<label>.xyz, its comment saying what it was optimized on (free_energy.optimized_on_comment: the
+        subsystem `cut`, or the whole box), which is what it counts as; not for a path's highest image
+        (`optimized` False), which no TS optimization produced. A subsystem's TS is whole here, among
+        the reference's spectators where they sat: no stationary point of the box, and an atom of it may sit
+        within bonding distance of a spectator. With `ends` (the two nodes its search started between, in its
+        atom order) also ts/<label>_ends.xyz, which its IRC check starts from (cli_expand)."""
         import mepd
+        from mepd.discovery.free_energy import optimized_on_comment, unrecorded
 
         fp = self.ts_dir / f"{label}.xyz"
-        mepd.write_xyz(fp, ts, comments=[f"E={ts.energy:.10f}"])
+        record = f" {optimized_on_comment(cut.atoms if cut else None)}" if optimized else ""
+        # (without a record its structure brought along: a path's image made from a species that was a TS's IRC end)
+        mepd.write_xyz(fp, unrecorded(ts.structure), comments=[f"E={ts.energy:.10f}{record}"])
         if ends is not None:
             mepd.write_xyz(self.ts_dir / f"{label}_ends.xyz", list(ends))
         return str(fp)
@@ -240,10 +256,14 @@ class HorizontalConnector:
         import mepd
 
         label = label or f"fast_{i}_{j}"
+        from mepd.discovery.network_expansion import _xyz_energy, subsystem
+
         if (self.ts_dir / f"{label}.xyz").exists():
+            # (a run that stopped after writing it: with the energy its file gives, which the caller reads)
             ts = mepd.load(self.ts_dir / f"{label}.xyz")
+            if ts._cached_energy is None and _xyz_energy(ts.structure) is not None:
+                ts._cached_energy = _xyz_energy(ts.structure)
             return ts, label, self._ts_correction(ts, label, (a, b))
-        from mepd.discovery.network_expansion import subsystem
 
         # only the molecules the reaction takes part in (network_expansion.subsystem); the TS back among the rest,
         # unless it lands in a spectator's room (Subsystem.clashes): then the whole box, as without spectators
@@ -260,7 +280,7 @@ class HorizontalConnector:
                 break
         # a TS of the whole box keeps no ends file, so its IRC check runs on the whole box too (cli_expand: its
         # subsystem alone is no saddle); its spectators are then told from its step's species (step_ends)
-        self._write_ts(ts, label, None if first is not None and cut is None else (a, b))
+        self._write_ts(ts, label, None if first is not None and cut is None else (a, b), cut)
         return ts, label, self._ts_correction(ts, label, (a, b))
 
     def _piece(self, chain, index: int, depth: int, cut=None):
@@ -282,7 +302,7 @@ class HorizontalConnector:
         ends = (chain[0], chain[-1])
         if cut is not None:   # a subsystem's piece (_root_chain): the TS and its piece's ends back among the rest
             ts, ends = cut.whole(ts), tuple(cut.whole(n) for n in ends)
-        self._write_ts(ts, label, ends)
+        self._write_ts(ts, label, ends, cut)
         corr = self._ts_correction(ts, label, ends)
         if self.end_keywords is None:
             return ("with_ends", ts, None, corr)
@@ -310,7 +330,7 @@ class HorizontalConnector:
             ends = (nodes[0], nodes[-1])
             if cut is not None:
                 peak, ends = cut.whole(peak), tuple(cut.whole(n) for n in ends)
-            self._write_ts(peak, label, ends)
+            self._write_ts(peak, label, ends, cut, optimized=False)
             return peak
         except Exception:
             return None
@@ -481,9 +501,13 @@ class HorizontalConnector:
                 return now - queued_at.get(id(job[2]), now) > self.wide_wait_s
 
             def rank(job) -> tuple:
-                kind = job[0]
-                p = priority.get(id(job[2]), 0.0)
-                return self._jobs[kind[4:]][2] if kind.startswith("own:") else _RANK[kind], p() if callable(p) else p
+                kind, pair, args = job
+                p = priority.get(id(args), 0.0)
+                p = p() if callable(p) else p
+                # (a fast job with a label, len(args) > 4, is a conformer pair's)
+                if pair is not None and 0 in pair and not (kind == "fast" and len(args) > 4):
+                    return SEED_RANK, p
+                return self._jobs[kind[4:]][2] if kind.startswith("own:") else _RANK[kind], p
 
             def halted() -> bool:
                 return self.stop_when is not None and bool(self.stop_when())
@@ -639,10 +663,12 @@ class HorizontalConnector:
                     t_end = time.monotonic()
                     t_start = started.pop(fut, t_end)
                     exc = fut.exception()
+                    why = (f"{type(exc).__name__}: {exc}" if exc is not None
+                           else str(fut.result()) if isinstance(fut.result(), NotKept) else None)
                     log_event({"event": "job", "kind": kind.removeprefix("own:"), "what": what(kind, pair, args),
                                "wait_s": round(t_start - queued_at.pop(id(args), t_start), 1),
-                               "run_s": round(t_end - t_start, 1), "ok": exc is None,
-                               **({} if exc is None else {"why": f"{type(exc).__name__}: {exc}"})})
+                               "run_s": round(t_end - t_start, 1), "ok": why is None,
+                               **({} if why is None else {"why": why})})
                     rerun = False
                     try:
                         i, j = pair if pair is not None else (None, None)
@@ -662,7 +688,8 @@ class HorizontalConnector:
                         except Exception:
                             out = None
                         d, f = finished.get(kind.removeprefix("own:"), (0, 0))
-                        finished[kind.removeprefix("own:")] = (d + (out is not None), f + (out is None))
+                        kept = out is not None and not isinstance(out, NotKept)
+                        finished[kind.removeprefix("own:")] = (d + kept, f + (not kept))
                         if kind.startswith("own:"):
                             own_label.pop(id(args), None)
                             own_done.pop(id(args))(out)
@@ -680,6 +707,9 @@ class HorizontalConnector:
                                                   "pair": [i, j]}})
                             else:
                                 counts["fast_failed"] += 1
+                                # recording only: why its fast TS failed (a path peak's record, below)
+                                self.__dict__.setdefault("_fast_why", {})[pair] = (
+                                    None if exc is None else f"{type(exc).__name__}: {exc}"[:500])
                                 start_search(pair, *args[2:4])   # from the structures it was given
                         elif kind == "piece":
                             if out is None:
@@ -715,7 +745,12 @@ class HorizontalConnector:
                                     counts["path_peak"] += 1
                                     record({"start": ends[0], "end": ends[1], "ts": peak, "label": label,
                                             "files": {"ts": str(self.ts_dir / f"{label}.xyz"), "verified": True,
-                                                      "ts_kind": "path_peak"}})
+                                                      "ts_kind": "path_peak"},
+                                            # recording only (summary.json, steps[*].placeholder_reason)
+                                            "placeholder_reason": {
+                                                "why": "leaf_ts_failed",
+                                                "error": None if exc is None else f"{type(exc).__name__}: {exc}"[:500],
+                                                "fast_ts_error": getattr(self, "_fast_why", {}).get(pair)}})
                                 continue
                             counts["leaf_ts_ok"] += 1
                             minimized = None

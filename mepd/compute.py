@@ -151,7 +151,7 @@ def frequencies(structure: StructureNode, engine) -> Frequencies:
 
 def minimize(structure: StructureNode, engine, *, check_frequencies: bool = True, escape_saddles: int = 3,
              displacement_angstrom: float = 0.1, imaginary_cutoff_cm: float = IMAGINARY_CUTOFF_CM,
-             **keywords: Any) -> StructureNode:
+             path: list | None = None, **keywords: Any) -> StructureNode:
     """Minimize `structure` to a true minimum.
 
     The minimization must converge (`keywords` go to the engine's optimizer,
@@ -166,12 +166,27 @@ def minimize(structure: StructureNode, engine, *, check_frequencies: bool = True
     Escaping a saddle can lead to another species: compare the result with what
     you expected (`mepd.same_molecule`).
 
+    `path`, a list, gets every structure the minimization went through, in
+    order: the optimizer's frames (energies on them where the engine gives
+    them) and, after a saddle, the displaced structure and the frames from it
+    of the direction kept. Its last item is the result.
+
     >>> end = mepd.minimize(irc.ends[1], engine, fmax=0.001)
     """
     from mepd.errors import ElectronicStructureError, WrongStationaryPointError
     from mepd.units import ANGSTROM_TO_BOHR
 
-    current = optimize(structure, engine, **keywords)
+    def descend(start: StructureNode, frames: list | None) -> StructureNode:
+        if frames is None:
+            return optimize(start, engine, **keywords)
+        trajectory = list(_method(engine, "compute_geometry_optimization", "geometry optimization")(
+            start, **_kw(keywords)) or [])
+        if not trajectory:
+            raise ConvergenceError("The optimization of structure 0 returned no structures.")
+        frames.extend(trajectory)
+        return trajectory[-1]
+
+    current = descend(structure, path)
     current.saddle_escapes = 0
     if not check_frequencies:
         return current
@@ -186,15 +201,18 @@ def minimize(structure: StructureNode, engine, *, check_frequencies: bool = True
         step = mode / np.linalg.norm(mode, axis=1).max() * displacement_angstrom * ANGSTROM_TO_BOHR
         trials = []
         for sign in (1.0, -1.0):
+            frames = None if path is None else []
             try:
-                trials.append(optimize(current.update_coords(np.asarray(current.coords) + sign * step), engine,
-                                       **keywords))
+                trials.append((descend(current.update_coords(np.asarray(current.coords) + sign * step), frames),
+                               frames))
             except (ConvergenceError, ElectronicStructureError):   # this direction failed; try the other
                 continue
         if not trials:
             break
-        energies(trials, engine)
-        current = min(trials, key=lambda n: n.energy)
+        energies([t for t, _ in trials], engine)
+        current, frames = min(trials, key=lambda t: t[0].energy)
+        if path is not None:
+            path.extend(frames)
     raise WrongStationaryPointError(
         f"Minimization ended on a saddle point ({freqs.n_imaginary(imaginary_cutoff_cm)} imaginary modes below "
         f"-{imaginary_cutoff_cm:g} cm^-1; lowest {', '.join(f'{x:.0f}' for x in freqs.lowest())} cm^-1), "
@@ -327,7 +345,9 @@ def interpolate(start: StructureNode, end: StructureNode, *, nimages: int = 15, 
 def barrier_kcal(ts: StructureNode, reactants: StructureNode | Sequence[StructureNode], engine=None) -> float:
     """Barrier in kcal/mol: the TS energy minus the lowest energy among
     `reactants` (e.g. all reactant conformers found, so the barrier is measured
-    from the lowest one). Energies not yet computed are computed with `engine`.
+    from the lowest one). With `engine`, every energy is at that engine's level:
+    one cached at its level is reused, one cached at another level (or not at
+    all) is computed. Without it, the energies already cached are used.
     The TS and the reactants must hold the same atoms."""
     pool = [reactants] if isinstance(reactants, StructureNode) else list(reactants)
     if not pool:
@@ -335,9 +355,8 @@ def barrier_kcal(ts: StructureNode, reactants: StructureNode | Sequence[Structur
     nodes = [ts, *pool]
     if any(sorted(n.symbols) != sorted(ts.symbols) for n in pool):
         raise ValueError("The TS and the reactants must hold the same atoms.")
-    missing = [n for n in nodes if getattr(n, "_cached_energy", None) is None]
-    if missing:
-        if engine is None:
-            raise ValueError("Some energies are not computed yet; pass an engine.")
-        energies(missing, engine)
+    if engine is not None:
+        energies(nodes, engine)
+    elif any(getattr(n, "_cached_energy", None) is None for n in nodes):
+        raise ValueError("Some energies are not computed yet; pass an engine.")
     return float((ts.energy - min(n.energy for n in pool)) * HARTREE_TO_KCAL)

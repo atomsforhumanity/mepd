@@ -3,6 +3,7 @@ graph rules (see mepd.discovery.network_expansion)."""
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 from typing import List, Optional
@@ -135,7 +136,10 @@ def _fast_connector(run_inputs, output: Path, workers: int, fallback):
                 en = mepd.energies(list(path.nodes), eng)
                 k = max(range(1, len(en) - 1), key=lambda m: en[m])
                 ts = mepd.find_ts(path.nodes[k], eng)
-                mepd.write_xyz(fp, ts, comments=[f"E={ts.energy:.10f}"])
+                from mepd.discovery.free_energy import optimized_on_comment, unrecorded
+
+                mepd.write_xyz(fp, unrecorded(ts.structure),      # optimized on the whole box
+                               comments=[f"E={ts.energy:.10f} {optimized_on_comment()}"])
                 return label
             except Exception as exc:
                 (ts_dir / f"{label}.failed").write_text(f"{type(exc).__name__}: {exc}\n")
@@ -172,7 +176,8 @@ def _horizontal(run_inputs, output: Path, workers: int, fast_ts_steps: int = 300
 
 
 def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max_depth: int = 0,
-                      prefetch_steps: bool = False):
+                      prefetch_steps: bool = False, keep_all_deferred: bool = False, retry_neb: bool = False,
+                      call_seconds: bool = False):
     """`refine` for the explorer: `mepd channels` (conformers of both ends, `explore_mechanisms` atom
     mappings, a TS + IRC per distinct path) between the two species of each step. The steps' searches run
     at once, `workers` shared between them (one step's slowest path search would otherwise idle the rest).
@@ -187,7 +192,17 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
     `max_depth` (a profile's own recursive_split_max_depth wins): how many levels of a step's path searches
     split here. The pieces of a split at that depth come back unminimized under "deferred" ({"start",
     "end"}): the explorer searches each only once the kinetics put material at one of its ends (0: every
-    piece past a mechanism's first split)."""
+    piece past a mechanism's first split).
+
+    `keep_all_deferred` (--split-intermediates connected/optimistic): a step whose every path search split and was left at
+    the depth limit (channels finds no completed pair: ChannelSearchError) still hands back its pieces, with no
+    channels, instead of None (by default the step keeps its single TS and those pieces are not seen).
+
+    `retry_neb` (--channels-retry neb): each record also carries its channels "folder", and `refine.retry(jobs)`
+    ([((a, b, label), {"folder", "pairs"}), ...]) searches the listed conformer pairs of an earlier call once more,
+    from that call's saved conformer pools (--start-pool / --end-pool / --search-pairs of `mepd channels`), with
+    FSM-TS's fallback set to NEB (a profile whose path method is not FSM-TS: NEB as the path method), in
+    channels/pair_<label>_retry_neb. Returns records as `refine` does (None where it failed)."""
     import copy
     import multiprocessing
     import time
@@ -269,10 +284,20 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
         except (OSError, ValueError):
             return 0
 
-    def _sample(a, b, label, folder, done_fp, key, each, background=False):
+    def _sample(a, b, label, folder, done_fp, key, each, background=False, extra_opts=None, neb=False):
         import pickle
 
         profile = copy.deepcopy(run_inputs)
+        if neb:
+            from mepd.inputs import RunInputs, _normalized_path_method
+
+            if _normalized_path_method(getattr(profile, "path_min_method", "")) == "FSM-TS":
+                profile.path_min_inputs.fallback = "NEB"     # the pair's NEB search after FSM-TS's own TS
+            else:   # NEB as the path method, the profile's other path settings kept where NEB takes them
+                kept = {k: v for k, v in vars(profile.path_min_inputs).items()
+                        if k in vars(RunInputs(path_min_method="NEB").path_min_inputs)}
+                fresh = RunInputs(path_min_method="NEB", path_min_inputs=kept)
+                profile.path_min_method, profile.path_min_inputs = "NEB", fresh.path_min_inputs
         if getattr(profile.engine, "n_parallel", None) is not None:
             profile.engine.n_parallel = _CoreShare(int(workers), background_searches if background else searches)
         path_min = getattr(profile, "path_min_inputs", None)
@@ -290,13 +315,30 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
             extra = {"parallel_workers": BACKGROUND_BRANCHES} if background else {}
             res = mepd.channels(a, b, output=folder, profile=profile,
                                 **{"workers": each, "explore_mechanisms": 2, "pairs_per_mechanism": 3,
-                                   "atom_mapping_metric": EXPLORER_METRIC, **extra, **options})
+                                   "atom_mapping_metric": EXPLORER_METRIC, **extra, **options, **(extra_opts or {})})
         except Exception as exc:
+            from mepd.channel_search import ChannelSearchError
+
+            pieces = (_deferred_pieces(folder, int(a.structure.charge), int(a.structure.multiplicity), True)
+                      if keep_all_deferred and isinstance(exc, ChannelSearchError) else [])
+            if pieces:
+                typer.echo(f"Channels of step {label}: no path search completed ({exc}); it keeps its single TS, "
+                           f"and the {len(pieces)} piece(s) left at the depth limit go back to the explorer.")
+                rec = {"direct": [], "other": [], "conformers": [], "key": key, "deferred": pieces,
+                       "all_deferred": True, **({"folder": str(folder)} if retry_neb else {}),
+                       **({"total_seconds": _call_seconds(folder)} if call_seconds else {})}
+                tmp = done_fp.with_name(done_fp.name + ".tmp")
+                folder.mkdir(parents=True, exist_ok=True)
+                tmp.write_bytes(pickle.dumps(rec))
+                tmp.replace(done_fp)
+                return rec
             typer.echo(f"WARNING: channel sampling of step {label} failed ({type(exc).__name__}: {exc}); "
                        "it keeps its single TS.")
             return None
         rec = {"direct": [], "other": [], "conformers": [], "key": key, "deferred": _deferred_pieces(
-            folder, int(a.structure.charge), int(a.structure.multiplicity))}
+            folder, int(a.structure.charge), int(a.structure.multiplicity), keep_all_deferred),
+            **({"folder": str(folder)} if retry_neb else {}),
+            **({"total_seconds": _call_seconds(folder)} if call_seconds else {})}
         for kind, chans in (("direct", res.direct), ("other", res.multistep + res.offtarget)):
             for ch in chans:
                 for st in ch.steps:
@@ -393,6 +435,50 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
 
     # at most half the workers: two sampling jobs fit the queue at once (3 of 4 workers left the 4th idle or
     # oversubscribed behind each of them, (HCOOH)4)
+    def retry(jobs):
+        """`retry_neb`: one NEB search of the listed conformer pairs of earlier calls (see the docstring)."""
+        import json as _json
+
+        def one(job):
+            (a, b, label), spec = job
+            src = Path(spec["folder"])
+            folder = output / "channels" / f"pair_{label}_retry_neb"
+            folder.mkdir(parents=True, exist_ok=True)
+            pairs_fp = folder / "retry_pairs.json"
+            pairs_fp.write_text(_json.dumps(spec["pairs"], indent=1))
+            pools = retry_pool_files(src)
+            # the pools alone first (seconds): they must come out as the call's, or the pair indices name others
+            check = folder / "pool_check"
+            try:
+                mepd.channels(a, b, output=check, profile=copy.deepcopy(run_inputs),
+                              **{"workers": 1, "explore_mechanisms": 2, "pairs_per_mechanism": 3,
+                                 "atom_mapping_metric": EXPLORER_METRIC, **options, **pools,
+                                 "pools_only": True})
+            except Exception as exc:
+                return {"error": f"retry pools could not be rebuilt ({type(exc).__name__}: {exc})"[:300]}
+            why = retry_pools_differ(src, check, spec["pairs"])
+            if why:
+                return {"error": why}
+            extra_opts = {**pools, "search_pairs": pairs_fp}
+            rec = _sample(a, b, f"{label}_retry_neb", folder, folder / "explorer_record.pkl",
+                          fingerprint(a, b) + "-retry-neb", job_each[0], extra_opts=extra_opts, neb=True)
+            why = retry_pools_differ(src, folder, spec["pairs"]) if rec else None
+            return {"error": why} if why else rec
+
+        jobs = list(jobs)
+        if not jobs:
+            return []
+        each, at_once = widths(len(jobs), int(workers))
+        job_each[0] = each
+        cli_common._SEARCH_SHARE = (int(workers), searches)
+        try:
+            return _fork_map(one, jobs, at_once)
+        finally:
+            cli_common._SEARCH_SHARE = None
+
+    job_each = [1]
+    if retry_neb:
+        refine.retry = retry
     refine.pairs, refine.width = pairs, min(3, max(1, int(workers) // 2))
     if prefetch_steps:
         # off by default: the steps it guesses from the kinetics before the IRC checks are mostly not the
@@ -405,9 +491,9 @@ def _channels_refiner(run_inputs, output: Path, workers: int, options: dict, max
 BACKGROUND_BRANCHES = 4
 
 
-def _deferred_pieces(folder: Path, charge: int = 0, multiplicity: int = 1) -> list:
+def _deferred_pieces(folder: Path, charge: int = 0, multiplicity: int = 1, with_files: bool = False) -> list:
     """The pieces the path searches under a channels `folder` handed back unminimized at their depth limit
-    (defer_split_pieces), as {"start", "end"} nodes (each piece's band ends)."""
+    (defer_split_pieces), as {"start", "end"} nodes (each piece's band ends; `with_files`: and "file")."""
     from mepd.nodes.node import StructureNode
     from mepd.qcdata_structure_helpers import read_multiple_structure_from_file
 
@@ -415,8 +501,60 @@ def _deferred_pieces(folder: Path, charge: int = 0, multiplicity: int = 1) -> li
     for fp in sorted(Path(folder).glob("pairs/*/tree/node_*_deferred_*.xyz")):
         frames = read_multiple_structure_from_file(fp, charge=charge, spinmult=multiplicity)
         if len(frames) >= 2:
-            out.append({"start": StructureNode(structure=frames[0]), "end": StructureNode(structure=frames[-1])})
+            out.append({"start": StructureNode(structure=frames[0]), "end": StructureNode(structure=frames[-1]),
+                        **({"file": str(fp)} if with_files else {})})
     return out   # branch processes per path search the channels background runs (see `run`)
+
+
+def _ladder_summary(result, ladder, temperature, time_s) -> dict:
+    """--close-rungs: closed_to_kcal (the highest rung the last refinement closed, None if none) and closed_bound
+    (network_aware.closure_bound at the kinetics' temperature and time)."""
+    from mepd.network_aware import closure_bound
+
+    c = (getattr(result, "ladder", None) or {}).get("closed_to_kcal")
+    return {"closed_to_kcal": c, "closed_bound": None if c is None else closure_bound(c, temperature, time_s),
+            "ladder_end": (getattr(result, "ladder", None) or {}).get("why")}
+
+
+def _call_seconds(folder: Path) -> Optional[float]:
+    """A channels call's own total_seconds (its stats.json), or None."""
+    try:
+        return float(json.loads((Path(folder) / "stats.json").read_text()).get("total_seconds"))
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def retry_pool_files(src: Path) -> dict:
+    """A channels call's saved pools for a retry of some of its conformer pairs: each side's pool before the
+    mirror-image merge (conformers/<side>_pool.xyz), with which the merge comes out as the call's and so does the
+    numbering; the side's final pool (conformers/<side>.xyz) only where no pre-merge pool was written."""
+    out = {}
+    for side in ("start", "end"):
+        pre = Path(src) / "conformers" / f"{side}_pool.xyz"
+        out[f"{side}_pool"] = pre if pre.exists() else Path(src) / "conformers" / f"{side}.xyz"
+    return out
+
+
+def retry_pools_differ(src: Path, other: Path, pairs: list, tol_bohr: float = 1e-4) -> Optional[str]:
+    """Why the final pools of `other` (a retry or its pool check) are not the call's (`src`), or None: each side
+    must hold as many conformers and, at the indices `pairs` name, the same geometries (`tol_bohr`, largest
+    coordinate difference; files round-trip to ~1e-8)."""
+    import numpy as np
+
+    from mepd.qcdata_structure_helpers import read_multiple_structure_from_file
+
+    for side, key in (("start", "start"), ("end", "end")):
+        try:
+            a = read_multiple_structure_from_file(Path(src) / "conformers" / f"{side}.xyz")
+            b = read_multiple_structure_from_file(Path(other) / "conformers" / f"{side}.xyz")
+        except Exception as exc:
+            return f"retry pools differ from the call's ({side}: {type(exc).__name__})"
+        if len(a) != len(b):
+            return f"retry pools differ from the call's ({side}: {len(b)} conformers, the call had {len(a)})"
+        for i in sorted({int(p[key]) for p in pairs}):
+            if i >= len(a) or np.max(np.abs(np.asarray(a[i].geometry) - np.asarray(b[i].geometry))) > tol_bohr:
+                return f"retry pools differ from the call's ({side} conformer {i})"
+    return None
 
 
 def _alive(pid: int) -> bool:
@@ -436,10 +574,11 @@ def _alive(pid: int) -> bool:
             return False
 
 
-def _irc_verifier(run_inputs, output: Path, workers: int):
+def _irc_verifier(run_inputs, output: Path, workers: int, by_record: bool = False):
     """IRCs of unverified steps' TSs, in parallel: [(step index, start, end) or None]. Each IRC is kept
     whole, minimized ends included, with its energies (ts/<label>_irc.xyz + .energies): the path through
-    the TS is what the web draws for the step."""
+    the TS is what the web draws for the step. `by_record` (a run on free energies): a TS whose file says it
+    was optimized on the whole box gets the whole box's IRC though it has an ends file."""
     import numpy as np
 
     import mepd
@@ -452,11 +591,13 @@ def _irc_verifier(run_inputs, output: Path, workers: int):
 
         def cut_of(ts_file, ts):
             """The TS's subsystem (network_expansion.subsystem), from the ends its search started between."""
+            from mepd.discovery.free_energy import optimized_on
             from mepd.discovery.network_expansion import subsystem
 
             ends = Path(ts_file).with_name(f"{Path(ts_file).stem}_ends.xyz")
-            if not ends.exists():
-                return None
+            on = optimized_on(ts.structure)
+            if not ends.exists() or (by_record and on is not None and len(on) == len(ts.structure.symbols)):
+                return None      # computed on the whole box (its file says so): no saddle of a subsystem
             frames = mepd.read_frames(ends)
             return subsystem(frames[0], frames[-1], eng, ref=ts)
 
@@ -554,12 +695,20 @@ def expand(
         help="--steer access with --connect-mode fast: 'rounds' expands the species the kinetics populate "
         "once per round. 'async': no rounds -- a species' proposals start the moment the live kinetics populate "
         "it within reach, and their reactions, IRC checks, channel sampling and steering single points join the "
-        "same job queue as they are asked for. It ends when the kinetics ask for nothing more (converged) or a "
-        "budget runs out (--time-budget, --max-species, a stop request); --rounds and --max-expand do not apply."),
+        "same job queue as they are asked for. It ends when the kinetics ask for nothing more (converged), when the "
+        "predicted products settled (--settle-kcal), or a budget runs out (--time-budget, --max-species, a stop "
+        "request); --rounds and --max-expand do not apply."),
     time_budget: float = typer.Option(
         0.0, "--time-budget",
         help="--schedule async: seconds of wall time; then no new job starts, the running ones are cancelled and the "
         "network found so far is written with its kinetics. 0 (default): no limit."),
+    settle_kcal: float = typer.Option(
+        0.0, "--settle-kcal",
+        help="--schedule async: stop once the predicted product distribution has settled ('settled'): no populated "
+        "product's ratio to another (RT ln, kcal/mol) moved by more than this over the last 30 s and the last 10 "
+        "live kinetics, the seed's proposals are all searched and no steering single point is out. Then it ends "
+        "as on --time-budget. 0 (default): off, run until converged or a budget runs out. 0.3 is the value tested "
+        "on recorded runs; not yet gated on the cluster."),
     max_expand: int = typer.Option(
         10, "--max-expand",
         help="--steer access: at most this many species expanded per round (the most populated first, among "
@@ -596,6 +745,62 @@ def expand(
              "recursive_split_max_depth wins). The pieces of a split at that depth are searched later by the "
              "connector, each only once the kinetics put material at one of its ends (0: every piece past a "
              "mechanism's first split)."),
+    split_intermediates: str = typer.Option(
+        "populated", "--split-intermediates",
+        help="--steer access with --refine channels: where a channel search splits a path, 'populated' (default) "
+        "searches a piece only once the kinetics put material at one of its ends. 'connected' minimizes every "
+        "piece's ends into species at once and gives each leg (pair of neighbouring minima) its own channels call "
+        "once one end is connected to the seed by verified steps with every TS under the cutoff and the other end "
+        "lies under it in energy; the same gate, not the population, decides which steps are sampled. "
+        "'optimistic' (for comparison; far more calls): a leg once both ends lie under the cutoff on the best "
+        "route over the steps found and the legs not yet searched, each counted at its higher end. "
+        "summary.json: rounds[*].obligations, species[*].found_by."),
+    leg_filter: str = typer.Option(
+        "off", "--leg-filter",
+        help="With --split-intermediates connected: 'band' estimates each leg's top from the band it was split from "
+        "(the band's rise inside the piece above the connected end) and the gate takes max(estimate, higher end) as "
+        "the leg's top; legs above it are listed as above_estimate and tested again each pass; the front is taken "
+        "lowest estimate first. 'off' (default): the higher end."),
+    leg_order: str = typer.Option(
+        "registered", "--leg-order",
+        help="With --split-intermediates connected: 'scout' searches the legs that pass the gate lowest scout first "
+        "(the highest g-xTB energy, this run's engine, along a 10-image geodesic interpolation between each piece's "
+        "two ends; lowest over the leg's pieces). It orders, never filters. 'registered' (default): today's order."),
+    leg_batch: int = typer.Option(
+        0, "--leg-batch",
+        help="With --split-intermediates connected: at most this many legs per pass (the rest stay open for the next "
+        "pass). 0 (default): every gate-passing leg."),
+    leg_explore: int = typer.Option(
+        0, "--leg-explore",
+        help="With --leg-order scout and --leg-batch N > 0: each pass also searches this many legs drawn at random "
+        "(fixed seed and the pass number) from the other gate-passing legs, so the tail of the order gets data. 0 "
+        "(default): none."),
+    channels_mirror_closed: bool = typer.Option(
+        False, "--channels-mirror-closed/--no-channels-mirror-closed",
+        help="Pass --mirror-closed to every channel sampling (and its NEB retry): with both ends achiral, the pool "
+        "not merged gets its missing mirror images before the other pool's twins are merged. Default off."),
+    close_rungs: Optional[str] = typer.Option(
+        None, "--close-rungs",
+        help="With --split-intermediates connected: a closure ladder, rising levels C1,C2,... in kcal/mol (the "
+        "cutoff's scale; the cutoff is always the last rung). The connected gate for legs and known steps applies at "
+        "the current rung; when a pass finds nothing to do there the rung is recorded closed (rounds[*].ladder: pass, "
+        "calls and call seconds so far, connected set, front still ahead) and the next rung starts. Every search is "
+        "kept, so the ladder only orders the work. summary.json: closed_to_kcal and closed_bound (what a route not "
+        "found yet can carry in --time at --temperature). A rung above the cutoff is refused: species above the "
+        "cutoff are never proposed, so it could never be closed."),
+    close_at: Optional[float] = typer.Option(
+        None, "--close-at",
+        help="With --close-rungs: end the refinement once this rung (one of the rungs or the cutoff) is closed."),
+    keep_lower_ts: bool = typer.Option(
+        False, "--keep-lower-ts/--no-keep-lower-ts",
+        help="When a pair's channel sampling returns direct channels, keep an earlier verified step of the pair whose "
+        "TS lies more than 0.1 kcal/mol below the lowest of them (default: every earlier step is replaced)."),
+    channels_retry: str = typer.Option(
+        "none", "--channels-retry",
+        help="'neb': after a channel sampling that gave no verified direct step within the cutoff but rejected a "
+        "saddle within it because both IRC ends are the same species, search the conformer pairs that gave those "
+        "saddles once more with NEB (FSM-TS's fallback set to NEB), from that call's own conformer pools. One retry "
+        "per call. 'none' (default): no retry."),
     standard_state: str = typer.Option("1M", "--standard-state",
                                        help="With --kinetics-energy free: '1M' (solution) or '1atm' (gas)."),
     mirror_images: bool = typer.Option(
@@ -606,7 +811,21 @@ def expand(
     flux_threshold: float = typer.Option(
         0.01, "--flux-threshold",
         help="--steer flux: expand a species once the material that flowed into it (fraction of the seed) "
-        "reaches this."),
+        "reaches this. --steer access: tau of the molecule-level criteria, relative to the conversion (a molecule's "
+        "own reactions once its net flux, an encounter once its two molecules' peak concentrations multiplied, "
+        "reach tau x the fraction of the seed converted)."),
+    exact: bool = typer.Option(
+        False, "--exact",
+        help="--steer access: keep the system exactly as given, whatever --copies says."),
+    n_copies: int = typer.Option(
+        1, "--copies",
+        help="--steer access: start from this many copies of the given system side by side, 1 (the default for now) "
+        "or 2 (each molecule meets a copy of itself and of the others, and what one copy makes meets the other's "
+        "molecules); one copy when two would exceed 50 atoms or the system is charged or open-shell."),
+    concentration: float = typer.Option(
+        1.0, "--concentration",
+        help="--steer access: each of the seed's molecules' starting concentration, in the standard state's units "
+        "(M for 1M, atm for 1atm), for the molecule-level mass-action kinetics."),
     n_break: int = typer.Option(2, "--n-break", help="Most bonds broken in one proposed step."),
     n_form: int = typer.Option(2, "--n-form", help="Most bonds formed in one proposed step."),
     form_distance: float = typer.Option(
@@ -687,6 +906,22 @@ def expand(
     parallel: bool = typer.Option(False, "--parallel", help="--connect: evaluate MSMEP branches in parallel."),
     parallel_workers: Optional[int] = typer.Option(None, "--parallel-workers", help="Workers for --parallel."),
     output: Path = typer.Option(Path("mepd_expand_output"), "--output", "-o", help="Directory to write results into."),
+    known: List[Path] = typer.Option(
+        [], "--known", file_okay=False,
+        help="The output folder of an earlier `mepd discovery expand` at the same level of theory (its "
+        "provenance.json's level_key), repeatable: its species (no re-optimization), steps with their TS and IRC "
+        "(a pair with a step gets no new TS or path search; an unverified one still gets its IRC check), channel "
+        "sampling, steering single points (at the same steering level) and Hessians (same temperature and standard "
+        "state) are taken as known, and the kinetics start from its network. The seed must be one of its species "
+        "(its atoms are mapped onto the seed's); a folder at another level, or one that can't be mapped, is said "
+        "and skipped. Species it took from them don't count towards --max-species."),
+    procedure: str = typer.Option(
+        "classic", "--procedure",
+        help="--steer access --schedule async with --kinetics-energy free: 'classic' (default), or 'staged': the "
+        "access cutoff is applied to the explorer's own free energies (the kinetics' scale) where a thermal "
+        "correction exists or is computed, a structure without one being closed only provisionally, 15 kcal/mol "
+        "above the cutoff on its electronic energy; and steering single points go only to the transition states that decide "
+        "each populated species' outflow and their ends. Manual: Network expansion › The staged procedure."),
     resume: bool = typer.Option(
         False, "--resume",
         help="Carry on an exploration that stopped (a time limit, a crash) from what it saved in --output "
@@ -719,7 +954,7 @@ def expand(
         _completed_tree_dirs, _echo_run_inputs_summary, _load_structure_from_smiles_or_xyz, _open_run_inputs,
         _run_msmep_pairs,
     )
-    from mepd.discovery.network_expansion import REFERENCES, expand_network
+    from mepd.discovery.network_expansion import REFERENCES, SETTLE_KCAL, expand_network
     from mepd.discovery.kinetics import negative_barrier_warning, raw_barriers
     from mepd.nodes.node import StructureNode
 
@@ -810,14 +1045,77 @@ def expand(
         pmi.cutoff_time_s = num(cutoff_time, 86400.0)
         pmi.cutoff_margin_kcal = num(cutoff_margin, 10.0)
     access_cutoff = resolve_cutoff(pmi)
+    procedure = str(procedure).strip().lower() if isinstance(procedure, str) else "classic"
+    split_mode = str(split_intermediates).strip().lower() if isinstance(split_intermediates, str) else "populated"
+    if split_mode not in ("populated", "connected", "optimistic"):
+        raise typer.BadParameter("--split-intermediates must be populated, connected or optimistic.")
+    if procedure not in ("classic", "staged"):
+        raise typer.BadParameter("--procedure must be classic or staged.")
     if steer == "auto":
         steer = "access" if access_cutoff is not None else ("flux" if rounds > 1 else "window")
+    leg_mode = str(leg_filter).strip().lower() if isinstance(leg_filter, str) else "off"
+    if leg_mode not in ("off", "band"):
+        raise typer.BadParameter("--leg-filter must be off or band.")
+    if leg_mode != "off" and split_mode != "connected":
+        typer.echo("WARNING: --leg-filter acts only with --split-intermediates connected; it changes nothing here.")
+    order_mode = str(leg_order).strip().lower() if isinstance(leg_order, str) else "registered"
+    if order_mode not in ("registered", "scout"):
+        raise typer.BadParameter("--leg-order must be registered or scout.")
+    batch_n = int(leg_batch) if isinstance(leg_batch, int) else 0
+    if (order_mode != "registered" or batch_n) and split_mode != "connected":
+        typer.echo("WARNING: --leg-order / --leg-batch act only with --split-intermediates connected; they change "
+                   "nothing here.")
+    if batch_n < 0:
+        typer.echo(f"WARNING: --leg-batch {batch_n} is below 0; it means no limit (as 0).")
+    explore_n = int(leg_explore) if isinstance(leg_explore, int) else 0
+    if explore_n < 0:
+        typer.echo(f"WARNING: --leg-explore {explore_n} is below 0; it means 0.")
+    if explore_n > 0 and not (split_mode == "connected" and order_mode == "scout" and batch_n > 0):
+        typer.echo("WARNING: --leg-explore acts only with --split-intermediates connected, --leg-order scout and "
+                   "--leg-batch N > 0; it changes nothing here.")
+    ladder = None
+    rungs_raw = close_rungs if isinstance(close_rungs, str) and close_rungs.strip() else None
+    close_at_v = float(close_at) if isinstance(close_at, (int, float)) else None
+    if rungs_raw is not None:
+        from mepd.discovery.network_expansion import check_close_rungs
+
+        try:
+            ladder = check_close_rungs([float(x) for x in rungs_raw.split(",") if x.strip()],
+                                       access_cutoff if steer == "access" else None, split_mode)
+        except ValueError as exc:
+            raise typer.BadParameter(f"--close-rungs: {exc}")
+        if close_at_v is not None and not any(abs(close_at_v - r) <= 1e-6 for r in ladder):
+            raise typer.BadParameter(f"--close-at {close_at_v} is not one of the rungs {ladder} (the cutoff is the "
+                                     "last rung).")
+    elif close_at_v is not None:
+        raise typer.BadParameter("--close-at needs --close-rungs.")
+    retry_mode = str(channels_retry).strip().lower() if isinstance(channels_retry, str) else "none"
+    if retry_mode not in ("none", "neb"):
+        raise typer.BadParameter("--channels-retry must be none or neb.")
+    if retry_mode != "none" and (steer != "access" or str(refine_mode).lower() != "channels"):
+        typer.echo("WARNING: --channels-retry acts on the channel sampling of --steer access --refine channels; "
+                   "it changes nothing here.")
+    keep_lower = keep_lower_ts is True
+    if order_mode == "scout" and leg_mode == "band":
+        typer.echo("WARNING: --leg-order scout with --leg-filter band is not a tested combination.")
+    if split_mode != "populated" and (steer != "access" or str(refine_mode).lower() != "channels"):
+        typer.echo(f"WARNING: --split-intermediates {split_mode} acts on the channel sampling of --steer access "
+                   "--refine channels; with these settings it changes nothing.")
     if steer == "access" and access_cutoff is None:
         raise typer.BadParameter("--steer access needs --cutoff-temperature or --barrier-cutoff.")
     if steer == "access" and num(cutoff_temperature) is not None:
         temperature, time_s = num(cutoff_temperature), num(cutoff_time, 86400.0)   # the kinetics report's conditions
     if steer in ("flux", "access") and (temperature <= 0 or time_s <= 0 or flux_threshold <= 0):
         raise typer.BadParameter("--temperature, --time and --flux-threshold must be positive.")
+    if procedure == "staged":
+        if not (steer == "access" and str(schedule).lower() == "async" and str(connect_mode).lower() == "fast"
+                and str(kinetics_energy).lower() == "free"):
+            raise typer.BadParameter("--procedure staged needs --steer access, --schedule async, --connect-mode "
+                                     "fast and --kinetics-energy free.")
+        from mepd.discovery.network_expansion import PROVISIONAL_MARGIN_KCAL
+
+        # a path search prunes on electronic energies, which have no thermal correction: the provisional rule
+        pmi.barrier_cutoff_kcal = access_cutoff + PROVISIONAL_MARGIN_KCAL
     if access_cutoff is not None:
         os.environ.setdefault("MEPD_NETWORK_AWARE_LOG", str(Path(output) / "network_aware.jsonl"))
         Path(output).mkdir(parents=True, exist_ok=True)
@@ -835,7 +1133,31 @@ def expand(
 
         serve(run_inputs.engine)
         typer.echo(f"Model server for {run_inputs.engine!r} started.")
-    seed = StructureNode(structure=_load_structure_from_smiles_or_xyz(structure, charge, multiplicity))
+    seed_structure, copies = _load_structure_from_smiles_or_xyz(structure, charge, multiplicity), 1
+    n_copies = n_copies if isinstance(n_copies, int) else 1
+    conc_given = concentration if isinstance(concentration, (int, float)) else 1.0
+    if n_copies not in (1, 2):
+        raise typer.BadParameter("--copies takes 1 or 2")
+    if not math.isfinite(conc_given) or conc_given <= 0:
+        raise typer.BadParameter("--concentration must be a number above 0")
+    if steer != "access":
+        asked = [o for o, given in (("--copies", n_copies != 1), ("--exact", exact is True),
+                                    ("--concentration", conc_given != 1.0)) if given]
+        if asked:
+            typer.echo(f"WARNING: {', '.join(asked)} only act with --steer access (here: --steer {steer}); ignored.")
+    if steer == "access":
+        from mepd.discovery.molecules import one_copy_why, seed_box
+
+        eng = run_inputs.engine
+        boxed = getattr(eng, "region", None) is not None or bool(getattr(eng, "restraints", None))
+        seed_structure, copies = seed_box(seed_structure, exact=exact is True or n_copies == 1 or boxed)
+        if n_copies == 2 and copies == 1 and exact is not True:
+            why = ("its engine is QM/MM or restrained (they number the given system's atoms)" if boxed
+                   else one_copy_why(seed_structure))
+            typer.echo(f"WARNING: --copies 2: one copy, as {why}.")
+        typer.echo(f"Seed box: {'two copies of the given system side by side' if copies == 2 else 'the system as given'}"
+                   f" ({len(seed_structure.symbols)} atoms{'; --exact keeps it as given' if copies == 2 else ''}).")
+    seed = StructureNode(structure=seed_structure)
     target_node = (StructureNode(structure=_load_structure_from_smiles_or_xyz(target, charge, multiplicity))
                    if isinstance(target, str) and target else None)
     # A plain line after the settings table: what runs next (the live view
@@ -871,6 +1193,13 @@ def expand(
             elif event == "resumed_connect":
                 progress.console.print(f"Resuming the connect call it was cut off in: {payload['pairs']} pair(s) "
                                        f"left, {payload['finished']} finished.", highlight=False)
+            elif event == "ladder":
+                progress.console.print(f"Closed rung {payload['rung']:.2f} kcal/mol at pass {payload['pass_']}: "
+                                       f"{payload['calls']} channels calls, {payload['connected']} species connected, "
+                                       f"front ahead {payload['front_next']} (next rung) / {payload['front_cutoff']} "
+                                       "(cutoff).", highlight=False)
+            elif event == "known":
+                progress.console.print(f"Known: {payload['message']}", highlight=False)
             elif event == "species_found":
                 progress.console.print(f"[green]✓ species {payload['index']}[/green] {payload['smiles']}  "
                                        f"ΔE={payload['rel_energy_kcal']:+.1f} kcal/mol", highlight=False)
@@ -881,9 +1210,11 @@ def expand(
             e0 = float(res.species[0].node.energy)
             part = {"partial": True, "seed_energy": e0, "rounds": res.rounds,
                     "species": [{"index": k, "smiles": sp.smiles, "round": sp.round, "energy": float(sp.node.energy),
-                                 "rel_energy_kcal": sp.rel_energy_kcal} for k, sp in enumerate(res.species)],
-                    "steps": [{"a": st.a, "b": st.b, "ts_energy": st.ts_energy, "label": st.label, "files": st.files}
-                              for st in res.steps]}
+                                 "rel_energy_kcal": sp.rel_energy_kcal, "t_found": getattr(sp, "t_found", None)}
+                                for k, sp in enumerate(res.species)],
+                    # (t_found, t_opened, irc, placeholder_reason: each step's record so far)
+                    "steps": [{"a": st.a, "b": st.b, "ts_energy": st.ts_energy, "label": st.label, "files": st.files,
+                               **getattr(st, "rec", {})} for st in res.steps]}
             output.mkdir(parents=True, exist_ok=True)
             tmp = output / "summary_partial.json.tmp"
             tmp.write_text(json.dumps(part, default=str))
@@ -892,6 +1223,14 @@ def expand(
         if getattr(run_inputs.engine, "n_parallel", None) == 0:
             # at most --workers engine processes at once (os.cpu_count() is the node's, not a container's limit)
             run_inputs.engine.n_parallel = max(1, int(workers))
+        known_spec = None
+        if isinstance(known, list) and known:
+            from mepd.discovery.known import read_known
+            from mepd.web.workspace import level_key
+
+            runs, skipped = read_known(known, level_key(Path(inputs).read_text() if inputs else None), output,
+                                       say=lambda m: progress.console.print(f"Known: {m}", highlight=False))
+            known_spec = {"runs": runs, "skipped": skipped, "dir": output / "ts"}
         try:
             result = expand_network(
                 seed, run_inputs.engine, rounds=rounds, energy_window_kcal=energy_window, generator=generator,
@@ -903,28 +1242,44 @@ def expand(
                                      int(fast_ts_steps) if isinstance(fast_ts_steps, int) else 300)
                          if steer == "access" and str(connect_mode).lower() == "fast"
                          else _ts_connector(run_inputs, output, workers) if steer in ("flux", "access") else None),
-                verify=(_irc_verifier(run_inputs, output, workers)
+                verify=(_irc_verifier(run_inputs, output, workers,
+                                      by_record=str(kinetics_energy).lower() == "free"
+                                      if isinstance(kinetics_energy, str) else True)
                         if steer == "access" and str(connect_mode).lower() == "fast" else None),
                 target=target_node, access_cutoff_kcal=access_cutoff if steer == "access" else None,
                 reroute_attempts=int(reroute_attempts) if isinstance(reroute_attempts, int) else 3,
                 max_expand_per_round=int(max_expand) if isinstance(max_expand, int) else 10,
                 schedule=str(schedule).lower() if isinstance(schedule, str) else "rounds",
                 time_budget_s=float(time_budget) if isinstance(time_budget, (int, float)) and time_budget > 0 else None,
+                settle_kcal=float(settle_kcal) if isinstance(settle_kcal, (int, float)) else None,
                 checkpoint=checkpoint,
                 proposal_fmax=float(proposal_fmax) if isinstance(proposal_fmax, (int, float)) else 0.05,
                 refine=(_channels_refiner(run_inputs, output, workers,
-                                          _parse_options(channels_option) if isinstance(channels_option, list) else {},
+                                          {**(_parse_options(channels_option) if isinstance(channels_option, list) else {}),
+                                           **({"mirror_closed": True} if channels_mirror_closed is True else {})},
                                           int(channels_max_depth) if isinstance(channels_max_depth, int) else 0,
-                                          channels_prefetch is True)
+                                          channels_prefetch is True, keep_all_deferred=split_mode != "populated",
+                                          **({"retry_neb": True} if retry_mode == "neb" else {}),
+                                          **({"call_seconds": True} if ladder else {}))
                         if steer == "access" and str(refine_mode).lower() == "channels" else None),
                 kinetics={"temperature": temperature, "time_s": time_s, "threshold": flux_threshold,
                           "free_energy": str(kinetics_energy).lower() == "free" if isinstance(kinetics_energy, str)
                           else True,
                           "standard_state": standard_state if isinstance(standard_state, str) else "1M",
-                          "mirror_images": mirror_images is not False},
+                          "mirror_images": mirror_images is not False,
+                          "concentration": float(concentration) if isinstance(concentration, (int, float)) else 1.0,
+                          "copies": copies},
                 steer_engine=steer_engine if steer in ("flux", "access") else None,
                 steer_save_dir=output / "steer_single_points",
-                state_file=output / "expand_state.pkl", resume=resume is True,
+                state_file=output / "expand_state.pkl", resume=resume is True, known=known_spec,
+                procedure=procedure, split_intermediates=split_mode,
+                **({"leg_filter": leg_mode} if leg_mode != "off" else {}),
+                **({"leg_order": order_mode} if order_mode != "registered" else {}),
+                **({"leg_batch": batch_n} if batch_n > 0 else {}),
+                **({"leg_explore": explore_n} if explore_n > 0 else {}),
+                **({"keep_lower_ts": True} if keep_lower else {}),
+                **({"channels_retry": retry_mode} if retry_mode != "none" else {}),
+                **({"close_rungs": ladder, "close_at": close_at_v} if ladder else {}),
                 validate_minima={"frequency_cutoff": validation["hessian_minimum_frequency_cutoff"],
                                  "rescue_displacement": validation["hessian_minima_rescue_displacement"]}
                 if validation else None,
@@ -962,14 +1317,30 @@ def expand(
                      "n_break": n_break, "n_form": n_form, "form_distance_angstrom": form_distance,
                      "max_products": max_products, "energy_window_kcal": energy_window,
                      "allow_radicals": allow_radicals, "allow_zwitterions": allow_zwitterions,
-                     "hessian_validation": bool(validation)},
+                     "hessian_validation": bool(validation),
+                     **({"split_intermediates": split_mode} if split_mode != "populated" else {}),
+                     **({"leg_filter": leg_mode} if leg_mode != "off" else {}),
+                     **({"leg_order": order_mode} if order_mode != "registered" else {}),
+                     **({"leg_batch": batch_n} if batch_n > 0 else {}),
+                     **({"leg_explore": explore_n} if explore_n > 0 and split_mode == "connected" and order_mode == "scout"
+                        and batch_n > 0 else {}),
+                     **({"keep_lower_ts": True} if keep_lower else {}),
+                     **({"channels_retry": retry_mode} if retry_mode != "none" else {}),
+                     **({"channels_mirror_closed": True} if channels_mirror_closed is True else {}),
+                     **({"close_rungs": ladder, "close_at": close_at_v} if ladder else {})},
         "seed_energy": float(result.species[0].node.energy) if result.species[0].node._cached_energy is not None else None,
         "species": [{"index": k, "smiles": s.smiles, "round": s.round, "energy": float(s.node.energy),
-                     "rel_energy_kcal": s.rel_energy_kcal, "loosely_minimized": s.loose, "validation": s.validation, "file": str(species_files[k])}
+                     "rel_energy_kcal": s.rel_energy_kcal, "loosely_minimized": s.loose, "validation": s.validation, "file": str(species_files[k]),
+                     **({"known": s.known} if getattr(s, "known", None) else {}),
+                     **({"found_by": s.found_by} if getattr(s, "found_by", None) else {})}
                     for k, s in enumerate(result.species)],
         "reactions": [{"source": e.source, "target": e.target, "outcome": e.outcome, "proposed_smiles": e.proposal.smiles,
                        "broken": [list(b) for b in e.proposal.broken], "formed": [list(f) for f in e.proposal.formed],
-                       "landed_as_proposed": e.intended, "error": e.error or None} for e in result.edges],
+                       "landed_as_proposed": e.intended, "error": e.error or None,
+                       # recorded for the measuring instruments (docs/network-expansion.md, "What a run records")
+                       "t": getattr(e, "t", None), "batch": getattr(e, "batch", None),
+                       "proposed_key": getattr(e.proposal, "key", None),
+                       "not_searched": getattr(e, "not_searched", None)} for e in result.edges],
         # A named generator swaps in its own enumeration reference; imported
         # products and custom generators only share the animation.
         "methods": {**({k: v for k, v in REFERENCES.items() if k != "kinetics"}
@@ -985,7 +1356,10 @@ def expand(
                      **({"kinetics_energy": str(kinetics_energy).lower() if isinstance(kinetics_energy, str) else "free",
                          "standard_state": standard_state if isinstance(standard_state, str) else "1M",
                          "mirror_images": mirror_images is not False}
-                        if steer in ("flux", "access") else {})},
+                        if steer in ("flux", "access") else {}),
+                     **({"kinetics": getattr(result, "kinetics_model", "box")} if steer == "access" else {}),
+                     **({"copies": copies, "concentration": float(concentration) if isinstance(concentration, (int, float))
+                         else 1.0} if steer == "access" else {})},
         # barrier_kcal: as computed (a negative one is a problem, flagged in `warning`);
         # kinetics_barrier_kcal: what the rates used (the TS never below an end); null for a step out of the
         # kinetics' reach (closed: no rate).
@@ -999,8 +1373,40 @@ def expand(
         "connections": [list(p) for p in pairs],
         # each step channel sampling ran on: its TSs before and after (how far a first TS overestimated)
         "channels_log": getattr(result, "channels_log", []),
+        **(_ladder_summary(result, ladder, temperature, time_s) if ladder else {}),
         "output_files": files,
     }
+    # What the run recorded for the measuring instruments (docs/network-expansion.md, "What a run records")
+    record = getattr(result, "record", None) or {}
+    for k, row in enumerate(summary["species"]):
+        row["t_found"] = getattr(result.species[k], "t_found", None)
+        row.update(record["species"][k] if k < len(record.get("species", ())) else {})
+    for m, row in enumerate(summary["steps"]):
+        row.update(record["steps"][m] if m < len(record.get("steps", ())) else {})
+    summary["steps_removed"] = getattr(result, "steps_removed", [])
+    if "error" in record:
+        summary["record_error"] = record["error"]
+    if steer in ("flux", "access"):
+        from mepd.discovery.energy_refine import _level
+
+        def level(engine, profile):
+            import hashlib
+
+            known = isinstance(profile, (str, Path)) and Path(profile).is_file()   # (None: built-in defaults)
+            return {"engine": type(engine).__name__, "key": _level(engine),
+                    "profile_sha256": hashlib.sha256(Path(profile).read_bytes()).hexdigest() if known else None}
+
+        summary["steering"]["level"] = {
+            "explorer": level(run_inputs.engine, inputs),
+            "steer": level(steer_engine, steer_with if steer_engine is not high_engine else refine_energies)
+            if steer_engine is not None else None}
+        summary["steering"]["steer_fallbacks"] = record.get("steer_fallbacks")
+        if procedure == "staged":
+            summary["steering"]["procedure"] = procedure
+            summary["steering"].update(record.get("staged") or {})
+    if getattr(result, "known", None) is not None:
+        # the earlier runs given as --known: used (and how much was taken from each) or skipped, and why
+        summary["known"] = result.known
     counts = {}
     for e in result.edges:
         counts[e.outcome] = counts.get(e.outcome, 0) + 1
@@ -1066,6 +1472,20 @@ def expand(
         except Exception as exc:
             typer.echo(f"Energy refinement failed: {type(exc).__name__}: {exc}")
 
+    mol = (next((r["kinetics"] for r in reversed(result.rounds) if r.get("kinetics")), None) or {}).get("molecules") \
+        if steer == "access" else None
+    if mol and mol.get("names"):
+        # the answer: the molecule-level kinetics' (summary.json's species concentrations are the boxes')
+        seed_keys = {mol["names"][i] for i in mol["seed"]}
+        made = sorted(((c, key) for key, c in zip(mol["names"], mol["final"]) if key not in seed_keys), reverse=True)
+        tot = sum(c for c, _ in made)
+        typer.echo(f"Answer (molecule-level kinetics, {mol['temperature_K']:g} K, {mol['time_s']:g} s; "
+                   f"{100 * mol['conversion']:.3g} % of the seed converted"
+                   + (f"; {mol['counts']['complexes']} complex(es) kept together" if mol["counts"].get("complexes")
+                      else "") + "):")
+        for c, key in made[:8]:
+            if tot > 0 and c / tot >= 0.001:
+                typer.echo(f"  {key}: {100 * c / tot:.3g} % of the converted material ({c:.3g})")
     console.print(f"[bold green]{len(result.species) - 1} new species[/bold green] from "
                   f"{len(result.edges)} proposed reactions ({', '.join(f'{v} {k}' for k, v in sorted(counts.items()))}); "
                   f"{len(result.connections())} distinct reactions to connect{network_note}. Results in {output}/",

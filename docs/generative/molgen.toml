@@ -1,0 +1,9 @@
+name = "molgen"
+label = "MolGEN TS generator"
+summary = "Flow-matching TS guess from a pair, one per noise sample (H, C, N, O; trained on Transition1x + RGD1)."
+tasks = ["ts"]
+reads = ["xyz", "atom-map"]
+command = ["/home/user/astera/data/models/MolGEN/.venv/bin/python", "/home/user/astera/data/models/mepd-adapters/molgen_infer.py", "{request}", "{response}"]
+license = "MIT (code); weights from the authors' Google Drive folder, no separate license stated"
+references = ["Tuo, Chen and Li, Flow matching for reaction pathway generation, Nat. Commun. (2026), arXiv:2507.10530"]
+gpu = true
