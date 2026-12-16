@@ -590,6 +590,12 @@ def channels(
         guesses = not Path(start).exists() or not Path(end).exists()
         start_structure = _load_structure_from_smiles_or_xyz(start, charge, multiplicity)
         end_structure = _load_structure_from_smiles_or_xyz(end, charge, multiplicity)
+    from mepd.cli_common import check_same_atoms
+
+    try:
+        check_same_atoms(start_structure.symbols, end_structure.symbols)
+    except InputsError as exc:
+        raise typer.BadParameter(str(exc))
     start_node = StructureNode(structure=start_structure)
     end_node = StructureNode(structure=end_structure)
     identity = _reaction_identity(start, end, reaction, start_structure, options, args["inputs"])
