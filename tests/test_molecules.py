@@ -268,7 +268,7 @@ def test_discovery_expand_starts_from_one_copy_unless_two_are_asked(tmp_path, mo
 
 def test_the_scoreboard_scores_the_molecules_first_passage():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
-    import score
+    score = pytest.importorskip("score", reason="needs benchmarks/ (a clone; the deploy image has none)")
 
     net = M.MoleculeNetwork([M.canonical("C=O"), M.canonical("O"), M.canonical("[C-]#[O+]"), M.canonical("OC=O"),
                              M.canonical("O=C=O"), M.canonical("[H][H]")], np.zeros(6) + [0, -5, -5, 0, -5, -5],
@@ -368,7 +368,7 @@ def test_a_molecule_without_a_key_is_a_complex_of_its_own_with_its_reason(monkey
 
 def test_the_scoreboard_finds_a_radical_channel_from_real_geometries_and_never_from_part_of_one():
     sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmarks"))
-    import score
+    score = pytest.importorskip("score", reason="needs benchmarks/ (a clone; the deploy image has none)")
 
     ch3, ocho = sorted(k for _, k in M.molecule_parts(_ch3_ocho(1.20, 1.33)))
     partial = M.complex_key(M.COMPLEX_CHARGED, [ch3, M.canonical("O=C=O")])     # CH3 beside CO2: no channel
