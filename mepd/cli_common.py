@@ -27,6 +27,40 @@ from mepd.inputs import RunInputs
 from mepd.nodes.nodehelpers import _connectivity_matches, _n_trans_small_ring_alkenes  # noqa: F401
 
 
+# small molecules a reaction gives off or takes up, by formula: what to add to the side that lacks them
+_SMALL_MOLECULES = {"H2O": "O", "H2": "[H][H]", "CO2": "O=C=O", "H3N": "N", "ClH": "Cl", "BrH": "Br",
+                    "CH4O": "CO", "N2": "N#N", "CO": "[C-]#[O+]", "C2H6O": "CCO", "C2H4O2": "CC(=O)O", "O2": "O=O"}
+
+
+def _formula(counts) -> str:
+    """Hill order: C, then H, then the rest alphabetically."""
+    keys = sorted(counts, key=lambda e: (e != "C", e != "H", e)) if "C" in counts else sorted(counts)
+    return "".join(f"{e}{counts[e] if counts[e] > 1 else ''}" for e in keys if counts[e] > 0)
+
+
+def check_same_atoms(start_symbols, end_symbols) -> None:
+    """Raise InputsError when the two ends of a reaction do not hold the same atoms; a path between them
+    cannot exist. The message names what one side lacks, and the SMILES to add when it is a common small
+    molecule (an Ugi product given without its water, say)."""
+    from collections import Counter
+
+    from mepd.errors import InputsError
+
+    a, b = Counter(str(x) for x in start_symbols), Counter(str(x) for x in end_symbols)
+    if a == b:
+        return
+    lines = [f"START and END do not hold the same atoms: START is {_formula(a)} ({sum(a.values())} atoms), "
+             f"END is {_formula(b)} ({sum(b.values())} atoms). A path needs every atom on both sides."]
+    for side, extra in (("END", a - b), ("START", b - a)):
+        if extra:
+            f = _formula(extra)
+            add = _SMALL_MOLECULES.get(f)
+            lines.append(f"{side} is missing {f}" + (f": add '.{add}' to {side}." if add else
+                                                      f": add the molecule(s) holding {f} to {side}."))
+    raise InputsError("\n".join(lines))
+
+
+
 
 # Progress of the reusable steps here (endpoint minimization, atom mapping,
 # pair searches, TS + IRC) is logged, not printed, so library callers (e.g.

@@ -243,6 +243,13 @@ def deep_channels(
         guesses = not Path(start).is_file() or not Path(end).is_file()
         sa = _load_structure_from_smiles_or_xyz(start, charge, multiplicity)
         sb = _load_structure_from_smiles_or_xyz(end, charge, multiplicity)
+    from mepd.cli_common import check_same_atoms
+    from mepd.errors import InputsError
+
+    try:
+        check_same_atoms(sa.symbols, sb.symbols)
+    except InputsError as exc:
+        raise typer.BadParameter(str(exc))
     a, b = StructureNode(structure=sa), StructureNode(structure=sb)
     output.mkdir(parents=True, exist_ok=True)
     (output / "reaction.json").write_text(json.dumps(
