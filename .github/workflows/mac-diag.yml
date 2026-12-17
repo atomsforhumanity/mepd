@@ -21,9 +21,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-latest, variant: bench}
-          - {os: ubuntu-latest, variant: bench}
-          - {os: macos-latest, variant: calllog}
+          - {os: macos-latest, variant: axtb1}
+          - {os: macos-latest, variant: axtb2}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -49,18 +48,27 @@ jobs:
           echo "program: $X"
           python "$GITHUB_WORKSPACE/.github/diag/bench_calls.py" "$X"
           pip install -q "axtb==0.3.0" && python "$GITHUB_WORKSPACE/.github/diag/bench_calls.py" "$X"
+      - name: axtb 0.1.2 built from source (what a macOS wheel of it would give)
+        if: startsWith(matrix.variant, 'axtb')
+        run: |
+          source "$RUNNER_TEMP/venv/bin/activate"
+          cargo --version
+          start=$(date +%s)
+          pip install -q --no-binary axtb "axtb==0.1.2"
+          echo "axtb build $(( $(date +%s) - start )) s"
+          python -c "from mepd.engines import axtb_backend as a; print('axtb', a.version())"
       - name: quickstart with call log
-        if: matrix.variant == 'calllog'
+        if: startsWith(matrix.variant, 'axtb')
         run: |
           source "$RUNNER_TEMP/venv/bin/activate"
           mkdir -p "$RUNNER_TEMP/w/calls" && cd "$RUNNER_TEMP/w"
           start=$(date +%s)
           MEPD_CALL_LOG="$RUNNER_TEMP/w/calls" mepd channels 'C=CCOC=C' 'O=CCCC=C' --n-conformers 3 -o claisen | tee channels.log
           echo "WALL $(( $(date +%s) - start )) s"
-      - if: always() && matrix.variant == 'calllog'
+      - if: always() && startsWith(matrix.variant, 'axtb')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: calllog-${{ matrix.os }}
+          name: calllog-${{ matrix.os }}-${{ matrix.variant }}
           path: |
             ${{ runner.temp }}/w/calls/
             ${{ runner.temp }}/w/channels.log
