@@ -23,11 +23,12 @@ jobs:
         include:
           - {os: macos-latest, variant: base}
           - {os: macos-latest, variant: base2}
+          - {os: ubuntu-latest, variant: base2}
           - {os: macos-latest, variant: threads1}
           - {os: macos-latest, variant: maxsearch}
           - {os: ubuntu-latest, variant: base}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 80
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with: {name: dist, path: dist/}
@@ -50,19 +51,25 @@ jobs:
           if [ "${{ matrix.variant }}" = maxsearch ]; then extra="--workers 1 --no-parallel"; fi
           python -c "import os; print('cpu_count', os.cpu_count())"
           python -c "import numpy; numpy.show_config()" | head -40 || true
-          pip install -q threadpoolctl && python -c "import numpy, scipy.linalg; from threadpoolctl import threadpool_info; import pprint; pprint.pprint(threadpool_info())" || true
-          # monitor processes every 30 s
-          ( while true; do sleep 30; echo "=== $(date +%T)"; ps -axo pid,ppid,pcpu,rss,etime,command | grep -E "mepd|python" | grep -v grep | cut -c1-160; done ) > ps.log 2>&1 &
+          pip install -q threadpoolctl py-spy && python -c "import numpy, scipy.linalg; from threadpoolctl import threadpool_info; import pprint; pprint.pprint(threadpool_info())" || true
+          mkdir -p "$RUNNER_TEMP/mon"
+          # monitor processes every 30 s; py-spy dumps of busy mepd processes every 120 s
+          ( i=0; while true; do sleep 30; i=$((i+1)); echo "=== $(date +%T)"; ps -axo pid,ppid,pcpu,rss,etime,command | grep -E "mepd|python" | grep -v grep | cut -c1-160
+              if [ $((i % 4)) = 0 ]; then
+                for pid in $(ps -axo pid,pcpu,command | grep -E "mepd channels" | grep -v grep | awk '$2>20{print $1}'); do
+                  echo "--- dump $pid"; ps -M -p $pid 2>/dev/null | wc -l || true; sudo "$(which py-spy)" dump --pid $pid 2>&1 | head -60 || true
+                done
+              fi
+            done ) > "$RUNNER_TEMP/mon/ps.log" 2>&1 &
           mon=$!
           start=$(date +%s)
-          mepd channels 'C=CCOC=C' 'O=CCCC=C' --n-conformers 3 -o claisen $extra | tee channels.log
+          mepd channels 'C=CCOC=C' 'O=CCCC=C' --n-conformers 3 -o claisen $extra | tee "$RUNNER_TEMP/mon/channels.log"
           echo "WALL $(( $(date +%s) - start )) s"
           kill $mon || true
-          cp ps.log channels.log claisen/
       - if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: claisen-${{ matrix.os }}-${{ matrix.variant }}
           path: |
-            ${{ runner.temp }}/w/claisen/*.log
-            ${{ runner.temp }}/w/claisen/*.json
+            ${{ runner.temp }}/w/claisen/
+            ${{ runner.temp }}/mon/
