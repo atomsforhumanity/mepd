@@ -225,11 +225,16 @@ def main():
     ap.add_argument("--engine-pkl", type=Path, default=None)
     ap.add_argument("--only", choices=["cpp", "rust"], default=None)
     ap.add_argument("--n-parallel", type=int, default=1)
+    ap.add_argument("--fresh-guess", action="store_true",
+                    help="every g-xTB SCF from its own start guess (mepd's g-xTB engine starts from the last "
+                         "geometry's wavefunction, so a node's energy depends on what was computed before it)")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
     engine = load_engine(a.engine_pkl or a.input / "engine.pkl", a.n_parallel)
+    if a.fresh_guess:
+        engine._axtb_settings = {**getattr(engine, "_axtb_settings", {}), "guess": "fresh"}
     template = template_node(a.input / "scratch" / "initial0000.xyz")
-    res = {"input": str(a.input), "binary": a.binary, "stop_at_top": a.stop_at_top}
+    res = {"input": str(a.input), "binary": a.binary, "stop_at_top": a.stop_at_top, "fresh_guess": a.fresh_guess}
     if a.only != "rust":
         res["cpp"] = run_cpp(a.input, a.out / "cpp", a.binary, engine, template, a.stop_at_top)
         res["cpp"].update(summary(a.out / "cpp"))

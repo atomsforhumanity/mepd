@@ -95,3 +95,15 @@ jobs:
           source "$RUNNER_TEMP/venv/bin/activate"
           mkdir -p "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
           bash "$GITHUB_WORKSPACE/.github/scripts/gsm_rust_smoke.sh"
+        env:
+          # a macos-latest runner (3 CPUs) runs these searches several times slower than ubuntu-latest
+          SMOKE_TIMEOUT: ${{ runner.os == 'macOS' && '3600' || '1200' }}
+      - name: Keep the runs' logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-logs-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/run/*/mepd.log
+            ${{ runner.temp }}/run/*/summary.json
+          if-no-files-found: ignore
