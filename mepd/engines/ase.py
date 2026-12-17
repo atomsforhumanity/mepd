@@ -28,6 +28,7 @@ from mepd.errors import (
 from mepd.fakeoutputs import FakeQCIOOutput, FakeQCIOResults
 from mepd.nodes.node import StructureNode
 from mepd.nodes.nodehelpers import update_node_cache
+from mepd.addons import install_hint
 
 from ase.optimize.optimize import Optimizer
 from ase.optimize.lbfgs import LBFGS, LBFGSLineSearch
@@ -550,9 +551,7 @@ class ASEEngine(Engine):
         if SellaOptimizer is None:
             raise ElectronicStructureError(
                 msg=(
-                    "ASE transition-state optimization requires the `sella` package, "
-                    "but it is unavailable in this environment. Install `sella` to use "
-                    "`ASEEngine.compute_transition_state`."
+                    "ASE transition-state optimization needs the sella add-on: " + install_hint("sella")
                 )
             )
 
@@ -580,8 +579,7 @@ class ASEEngine(Engine):
         if SellaIRC is None:
             raise ElectronicStructureError(
                 msg=(
-                    "ASE IRC computation requires the `sella` package, but it is unavailable "
-                    "in this environment. Install `sella` to use IRC with `ASEEngine`."
+                    "ASE IRC computation needs the sella add-on: " + install_hint("sella")
                 )
             )
 

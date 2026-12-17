@@ -6,13 +6,13 @@ A browser interface over the mepd CLI. It is meant for three kinds of use:
 - **Exploration** around a structure.
 - **Hand-built reaction networks.** Draw the network, then run any calculation on some or all of its edges.
 
-The web app is part of the default install, and the page itself ships inside the package. A job
+The web app is the `web` add-on (`pip install "mepd[web]"`); the page itself ships inside the package. A job
 that needs a missing add-on (ML potentials: `mepd[ml]`; QM/MM with OpenMM: `mepd[qmmm]`) stops before
 any calculation with the add-on's install command in its log. g-xTB, the default level of a new workspace, runs in process on Linux x86_64
 (axtb); elsewhere mepd downloads the official g-xTB program (about 40 MB) the first time it is needed.
 
 ```bash
-pip install "mepd @ git+https://github.com/atomsforhumanity/mepd.git"   # the web app is in the default install
+pip install "mepd[web]"   # the web app is an add-on
 mepd web my_workspace        # opens http://127.0.0.1:8765
 mepd web my_workspace --max-jobs 4 --port 9000 --no-open
 ```

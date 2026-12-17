@@ -65,9 +65,13 @@ def test_every_dependency_has_an_epoch():
 def test_an_untracked_module_makes_the_checkout_dirty(tmp_path):
     """git diff ignores new files: a new uncommitted module in mepd/ must still count as uncommitted edits."""
     import hashlib
+    import shutil
     import subprocess
 
     from mepd.provenance import _checkout_state
+
+    if shutil.which("git") is None:
+        pytest.skip("needs git (the deploy image has none)")
 
     def git(*a):
         subprocess.run(["git", *a], cwd=tmp_path, check=True, capture_output=True,

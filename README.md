@@ -8,38 +8,45 @@ QM/MM in solvent or in proteins. `mepd web` does all of this in the browser.
 ## Installation
 
 ```bash
-pip install "mepd @ git+https://github.com/atomsforhumanity/mepd.git"
+pip install mepd
 mepd --help
 ```
 
-This is the default install, about 350 MB. It runs path searches, TS optimization and IRC, reaction
-channels, networks, the nanoreactor, `mepd web` and template retrosynthesis, at g-xTB or GFN2-xTB.
+This is the default install, about 1 GB on disk. It runs `mepd channels`, path searches, TS
+optimization and IRC, networks and the nanoreactor, at g-xTB or GFN2-xTB.
 No QM program needs installing: on Linux x86_64 g-xTB runs in process (axtb); elsewhere mepd
-downloads the official g-xTB program the first time it is needed. Python 3.11 to 3.14 on Linux or
-macOS; on Windows, use WSL. Tested on Linux x86_64 with Python 3.12, where everything installs from
-wheels (glibc 2.39 or newer). Elsewhere one dependency, pynauty, compiles from source, so a C
-compiler is needed (on a Mac, `xcode-select --install`). On a Mac, g-xTB's program also needs GCC's
-runtime library: `brew install gcc`.
+downloads the official g-xTB program the first time it is needed.
+
+Python 3.11 to 3.14, on Linux or on a Mac with Apple silicon; on Windows, use WSL. Each release is
+installed and run on Linux (Python 3.11 to 3.14) and macOS (3.12) before it is published. On Linux
+x86_64 with Python 3.12 and glibc 2.39 or newer everything installs from wheels; elsewhere one
+dependency, pynauty, compiles from source and needs a C compiler. On a Mac, first run
+`xcode-select --install` (the compiler) and `brew install gcc` (GCC's runtime library, which the
+g-xTB program needs).
 
 Add-ons, when you need them:
 
 | Add-on | Adds | Size |
 |---|---|---|
+| `web` | The browser app, `mepd web` | 10 MB |
+| `retro` | Template retrosynthesis, `mepd retro` (rdchiral, ONNX Runtime) | 75 MB |
+| `sella` | Sella for TS searches and IRCs through ASE (g-xTB uses qcopt) | 330 MB (JAX) |
 | `ml` | Machine-learned potentials (UMA, AIMNet2, ANI) and ReactionT5 retrosynthesis | about 3 GB (PyTorch) |
 | `qmmm` | QM/MM with OpenMM, protein docking (Vina) and preparation (PDBFixer) | 25 MB; Vina builds from source on macOS, see below |
 | `viz` | Plots and 3D views in notebooks | 30 MB |
 | `all` | Everything | |
 
 ```bash
-pip install "mepd[ml] @ git+https://github.com/atomsforhumanity/mepd.git"
+pip install "mepd[web]"
 ```
 
 A command that needs an add-on you don't have stops before any calculation and gives its install command.
 
 pip takes the newest releases of mepd's dependencies, not the versions mepd is tested with
-(`uv.lock`), and that can change results: on 2026-12-09 a Claisen channel search found 2 channels
-and one failed search with them, against 4 and none at the tested versions. RDKit 2026.9 alone made
-the difference, because it embeds conformers differently. For the tested versions,
+(`uv.lock`), and that can change results. On 2026-12-09 a Claisen channel search with three
+conformers per end found 2 channels with them against 4 at the tested versions, because RDKit 2026.9
+draws different conformers; one of its searches also reached a step that returns the same molecule,
+which mepd counts as failed. For the tested versions,
 install from a clone with uv (below).
 
 To work on mepd, clone it and use [uv](https://docs.astral.sh/uv/). A plain `uv sync` installs

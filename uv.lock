@@ -1717,62 +1717,63 @@ wheels = [
 
 [[package]]
 name = "mepd"
-version = "0.1.0"
+version = "0.0.2"
 source = { editable = "." }
 dependencies = [
     { name = "ase" },
     { name = "axtb", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'" },
     { name = "chemcloud" },
-    { name = "fastapi" },
     { name = "geometric" },
-    { name = "markdown" },
     { name = "networkx", version = "3.6.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "networkx", version = "3.7", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "numba" },
     { name = "numpy", version = "2.4.6", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "numpy", version = "2.5.3", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "onnxruntime" },
     { name = "openbabel-wheel" },
     { name = "pydantic" },
     { name = "pysmiles" },
-    { name = "python-multipart" },
     { name = "qccodec" },
     { name = "qccompute" },
     { name = "qcdata" },
     { name = "qcinf" },
     { name = "qcopt" },
     { name = "qcref" },
-    { name = "rdchiral" },
     { name = "rdkit" },
     { name = "rich" },
     { name = "scipy", version = "1.17.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "scipy", version = "1.18.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
-    { name = "sella" },
     { name = "tblite" },
     { name = "timeout-timer" },
     { name = "tomli" },
     { name = "tomli-w" },
     { name = "typer" },
-    { name = "uvicorn" },
 ]
 
 [package.optional-dependencies]
 all = [
     { name = "aimnet", extra = ["ase"] },
     { name = "fairchem-core" },
+    { name = "fastapi" },
     { name = "ipython" },
+    { name = "markdown" },
     { name = "matplotlib" },
+    { name = "onnxruntime" },
     { name = "openmm" },
     { name = "pdbfixer" },
+    { name = "python-multipart" },
     { name = "qcdata", extra = ["view"] },
+    { name = "rdchiral" },
+    { name = "sella" },
     { name = "torch" },
     { name = "torchani" },
     { name = "transformers" },
+    { name = "uvicorn" },
     { name = "vina" },
 ]
 ml = [
     { name = "aimnet", extra = ["ase"] },
     { name = "fairchem-core" },
+    { name = "sella" },
     { name = "torch" },
     { name = "torchani" },
     { name = "transformers" },
@@ -1780,6 +1781,7 @@ ml = [
 mlip = [
     { name = "aimnet", extra = ["ase"] },
     { name = "fairchem-core" },
+    { name = "sella" },
     { name = "torchani" },
 ]
 qmmm = [
@@ -1787,9 +1789,22 @@ qmmm = [
     { name = "pdbfixer" },
     { name = "vina" },
 ]
+retro = [
+    { name = "onnxruntime" },
+    { name = "rdchiral" },
+]
 retro-ml = [
     { name = "torch" },
     { name = "transformers" },
+]
+sella = [
+    { name = "sella" },
+]
+server = [
+    { name = "fastapi" },
+    { name = "markdown" },
+    { name = "python-multipart" },
+    { name = "uvicorn" },
 ]
 viz = [
     { name = "ipython" },
@@ -1797,17 +1812,10 @@ viz = [
     { name = "qcdata", extra = ["view"] },
 ]
 web = [
-    { name = "aimnet", extra = ["ase"] },
-    { name = "fairchem-core" },
-    { name = "ipython" },
-    { name = "matplotlib" },
-    { name = "openmm" },
-    { name = "pdbfixer" },
-    { name = "qcdata", extra = ["view"] },
-    { name = "torch" },
-    { name = "torchani" },
-    { name = "transformers" },
-    { name = "vina" },
+    { name = "fastapi" },
+    { name = "markdown" },
+    { name = "python-multipart" },
+    { name = "uvicorn" },
 ]
 
 [package.dev-dependencies]
@@ -1826,24 +1834,25 @@ requires-dist = [
     { name = "axtb", marker = "platform_machine == 'x86_64' and sys_platform == 'linux'", specifier = ">=0.1.0,<0.2" },
     { name = "chemcloud", specifier = ">=0.17.0" },
     { name = "fairchem-core", marker = "python_full_version >= '3.11' and extra == 'mlip'", specifier = ">=2.23.0" },
-    { name = "fastapi", specifier = ">=0.115" },
+    { name = "fastapi", marker = "extra == 'web'", specifier = ">=0.115" },
     { name = "geometric", specifier = ">=1.1" },
     { name = "ipython", marker = "extra == 'viz'", specifier = ">=8.37.0" },
-    { name = "markdown", specifier = ">=3.5" },
+    { name = "markdown", marker = "extra == 'web'", specifier = ">=3.5" },
     { name = "matplotlib", marker = "extra == 'viz'", specifier = ">=3.9.1" },
-    { name = "mepd", extras = ["all"], marker = "extra == 'web'" },
-    { name = "mepd", extras = ["ml", "qmmm", "viz"], marker = "extra == 'all'" },
     { name = "mepd", extras = ["mlip", "retro-ml"], marker = "extra == 'ml'" },
+    { name = "mepd", extras = ["sella"], marker = "extra == 'mlip'" },
+    { name = "mepd", extras = ["web"], marker = "extra == 'server'" },
+    { name = "mepd", extras = ["web", "retro", "sella", "ml", "qmmm", "viz"], marker = "extra == 'all'" },
     { name = "networkx", specifier = ">=3.4.2" },
     { name = "numba", specifier = ">=0.60" },
     { name = "numpy", specifier = ">=2.2.6" },
-    { name = "onnxruntime", specifier = ">=1.20" },
+    { name = "onnxruntime", marker = "extra == 'retro'", specifier = ">=1.20" },
     { name = "openbabel-wheel", specifier = ">=3.1.1.22" },
     { name = "openmm", marker = "extra == 'qmmm'", specifier = ">=8.1" },
     { name = "pdbfixer", marker = "extra == 'qmmm'", specifier = ">=1.9" },
     { name = "pydantic", specifier = ">=2.8.2" },
     { name = "pysmiles", specifier = ">=2.0.0" },
-    { name = "python-multipart", specifier = ">=0.0.9" },
+    { name = "python-multipart", marker = "extra == 'web'", specifier = ">=0.0.9" },
     { name = "qccodec", specifier = ">=0.21.0,<0.23" },
     { name = "qccompute", specifier = ">=0.22.0,<0.24" },
     { name = "qcdata", specifier = ">=0.23.1,<0.25" },
@@ -1851,11 +1860,11 @@ requires-dist = [
     { name = "qcinf", specifier = ">=0.5.1,<0.7" },
     { name = "qcopt", specifier = ">=0.2.0,<0.3" },
     { name = "qcref", specifier = ">=0.5.1,<0.6" },
-    { name = "rdchiral", specifier = ">=1.1" },
+    { name = "rdchiral", marker = "extra == 'retro'", specifier = ">=1.1" },
     { name = "rdkit", specifier = ">=2025.3.6" },
     { name = "rich", specifier = ">=13.0.0" },
     { name = "scipy", specifier = ">=1.15.3" },
-    { name = "sella", specifier = ">=2.3.4" },
+    { name = "sella", marker = "extra == 'sella'", specifier = ">=2.3.4" },
     { name = "tblite", specifier = ">=0.4" },
     { name = "timeout-timer", specifier = ">=0.2.0" },
     { name = "tomli", specifier = ">=2.2.1" },
@@ -1864,10 +1873,10 @@ requires-dist = [
     { name = "torchani", marker = "extra == 'mlip'", specifier = ">=2.9.0" },
     { name = "transformers", marker = "extra == 'retro-ml'", specifier = ">=4.46" },
     { name = "typer", specifier = ">=0.17.4" },
-    { name = "uvicorn", specifier = ">=0.30" },
+    { name = "uvicorn", marker = "extra == 'web'", specifier = ">=0.30" },
     { name = "vina", marker = "extra == 'qmmm'", specifier = ">=1.2.5" },
 ]
-provides-extras = ["ml", "qmmm", "all", "viz", "mlip", "retro-ml", "web", "server", "discovery", "ase", "gxtb", "aam", "retro"]
+provides-extras = ["web", "retro", "sella", "ml", "qmmm", "all", "viz", "mlip", "retro-ml", "server", "discovery", "ase", "gxtb", "aam"]
 
 [package.metadata.requires-dev]
 app = [{ name = "mepd", extras = ["all"] }]

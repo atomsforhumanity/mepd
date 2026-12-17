@@ -120,7 +120,7 @@ class _Templates:
             if importlib.util.find_spec("onnxruntime") is None:
                 if say:
                     say("onnxruntime is not installed: templates are ranked by how often they occur "
-                        "(reinstall mepd for the policy network).")
+                        "(for the policy network: pip install 'mepd[retro]').")
             else:
                 import onnxruntime as ort
 

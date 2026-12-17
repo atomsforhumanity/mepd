@@ -461,7 +461,7 @@ class Sandbox:
         return {"id": self.id, "symbols": self.symbols, "charge": self.charge, "multiplicity": self.multiplicity,
                 "names": self.names, "alive": self.proc.is_alive(), "temperature": self.temperature,
                 "started": self.started, "method": self.method, "threads": self.threads,
-                "method_note": self.method_note}
+                "method_note": self.method_note, "sources": self.sources}
 
 
 _SANDBOXES: dict[str, Sandbox] = {}
@@ -687,6 +687,45 @@ def start_from(sid: str, structure, *, temperature: float = 800.0, radius: Optio
         box.method_note = note
         _SANDBOXES[sid] = box
     return box
+
+
+def add_to(sid: str, box: "Sandbox", pos_A, structures: list, *, names: str = "", owner: str = "",
+           sources: Optional[list] = None, limits: Optional[dict] = None, method: str = "auto") -> Sandbox:
+    """A new sandbox that goes on from `box`'s frame `pos_A` with more molecules in it: each one set just outside
+    the atoms already there, in a random direction. `box` is stopped. Same temperature; the wall grows to hold all."""
+    from mepd.web.chem import box_multiplicity
+
+    xyz = np.asarray(pos_A, dtype=float).reshape(-1, 3)
+    symbols, charge, mults = list(box.symbols), int(box.charge), [int(box.multiplicity)]
+    rng = np.random.default_rng()
+    for s in structures:
+        m = np.asarray(s.geometry, dtype=float).reshape(-1, 3) * BOHR
+        m = m - m.mean(axis=0)
+        centre = xyz.mean(axis=0)
+        d = rng.normal(size=3)
+        d /= np.linalg.norm(d)
+        reach = np.linalg.norm(xyz - centre, axis=1).max() + np.linalg.norm(m, axis=1).max() + 2.5
+        xyz = np.vstack([xyz, m + centre + d * reach])
+        symbols += list(s.symbols)
+        charge += int(s.charge)
+        mults.append(int(s.multiplicity))
+    missing = sorted({x for x in symbols if x not in _Z})
+    if missing:
+        raise ValueError(f"the interactive reactor does not know {', '.join(missing)}")
+    mult = box_multiplicity(sum(_Z[x] for x in symbols) - charge, mults, None)
+    xyz = xyz - xyz.mean(axis=0)
+    radius = max(float(box.radius), float(np.linalg.norm(xyz, axis=1).max()) + 2.0)
+    with _LOCK:
+        old = _SANDBOXES.pop(box.id, None)
+        if old is not None:
+            old.stop()
+        timing = _make_room(owner, limits)
+        how, threads, note = _choose(len(symbols), method)
+        new = Sandbox(sid, symbols, xyz, charge, mult, radius, box.temperature, names, owner, sources, **timing,
+                      method=how, threads=threads, uma_auto=method == "auto")
+        new.method_note = note
+        _SANDBOXES[sid] = new
+    return new
 
 
 def running(owner: str) -> list[dict]:
