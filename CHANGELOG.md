@@ -19,6 +19,7 @@ First release on PyPI (`pip install mepd`).
 
 ### Changed
 
+- `--stream-results`: the number beside a pair's running searches is always how many run; it no longer switched to the lowest band top (kcal/mol, no unit) once a band reported.
 - `--stream-results`: a step now shows its barrier from each end, with its height relative to the starting reactants second; steps between intermediates below the start no longer read as negative barriers. Best-route labels show the barrier in the route's direction.
 - **A plain `pip install mepd` holds what `mepd channels` needs and no more.** The web app, template
   retrosynthesis and Sella (with JAX, about 330 MB) are add-ons: `mepd[web]` (`mepd web`),

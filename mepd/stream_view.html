@@ -407,9 +407,9 @@ function render() {
   let running = 0;
   for (const r of S.runs) {
     if (r.lab) {
-      const on = r.arr.filter((s) => s.t0 <= t && t < s.t1), tops = nowLive() ? on.filter((s) => s.band).map((s) => s.band.peak) : [];
-      r.lab.textContent = tops.length ? Math.min(...tops).toFixed(0) : (on.length >= 3 ? on.length : "");
-      r.lab.setAttribute("title", tops.length ? "highest image of this pair's lowest running band, kcal/mol" : "");
+      const on = r.arr.filter((s) => s.t0 <= t && t < s.t1);
+      r.lab.textContent = on.length >= 3 ? on.length : "";     // how many run; their band tops are in the counters
+      r.lab.setAttribute("title", on.length >= 3 ? `${on.length} searches running on this pair` : "");
       continue;
     }
     const s = r.s, on = t >= s.t0 && t < s.t1;
