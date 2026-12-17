@@ -667,7 +667,7 @@ def test_a_conformer_ts_far_below_the_top_is_not_the_strings_barrier(monkeypatch
 
 
 def test_a_high_top_with_no_bond_changed_is_not_searched(monkeypatch):
-    # The Ugi at g-xTB (2026-12-16): a top 71 kcal/mol up with every bond as at the start, its TS a methyl rotor
+    # The Ugi at g-xTB (2026-12-16): a top 71 kcal/mol up with every bond as at the start, its TS a conformer saddle
     from types import SimpleNamespace
 
     import mepd.compute as compute

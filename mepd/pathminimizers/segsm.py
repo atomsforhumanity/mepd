@@ -380,7 +380,8 @@ class SEGSM(GSM):
             # No bond has changed by the string's tip, yet its top is higher than any conformer barrier: strain on
             # the approach (fragments pushed into each other), not a barrier, and a TS search from it ends on a rotor
             # or a conformer change of the start (the 4-component Ugi at g-xTB, 2026-12-16: a top 71 kcal/mol up, 8
-            # negative Hessian eigenvalues, its TS a methyl rotor; the search and IRC cost about 2 minutes). A lower
+            # negative Hessian eigenvalues, its TS a conformer saddle whose IRC led back to the start; the search and IRC
+            # cost about 2 minutes). A lower
             # top can be a real conformer bump on the way, which the descent keeps as a step.
             raise _NoDescent(f"no bond has changed by the string's tip and its top ({(e[top] - e[0]) * KCAL:.1f} "
                              "kcal/mol) is above any conformer barrier: not a reaction's barrier")
