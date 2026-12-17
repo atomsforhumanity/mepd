@@ -2,12 +2,16 @@
 
 `start(output, kind)` writes `<output>/stream.html` and starts a helper process (`python -m mepd.stream_view`)
 that reads the run folder every 2 s, the way a person would look at it, and writes what it sees to
-`<output>/stream/timeline.js`; the page reloads that file and redraws. Nothing in the search itself changes, and
-the helper writes only under `<output>/stream/` and `<output>/stream.html`.
+`<output>/stream/timeline.js`; the page reloads that file and redraws. The helper writes only under
+`<output>/stream/` and `<output>/stream.html`. The one thing `start` changes in the search is that every path
+search reports its current chain to `<output>/stream/live/` (mepd.progress's live files, as `mepd web` has them;
+no number changes); the helper removes that folder when the run ends.
 
 What the helper reads (a plain `mepd channels` folder, or every call folder under a deep run's `decisions/`):
   pairs/<pair>/                 a path search started (the folder appears when the search starts)
   pairs/<pair>/tree/adj_matrix.txt   that search ended
+  stream/live/<pair>.json       a running search's current band or string (any path method), rewritten each
+                                step: its highest image and its height (deep: stream/live/<decision>/<call>/)
   ts/ts_<pair>_leaf_<k>_irc.xyz      a TS with its IRC done: its two ends are named by mepd's bond graph
                                 (deep_channels.species_key: atom order, conformation and where an ion sits
                                 do not matter), its height is the TS energy above the lowest start conformer
@@ -25,6 +29,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -182,6 +187,38 @@ class Watcher:
         self.ends[str(call)] = got
         return got
 
+    @staticmethod
+    def _live(folder: Path, name: str, floor: Optional[float]) -> dict:
+        """A running search's current band or string (mepd.progress's live files): its highest image, its height
+        above the run's floor, and its profile; {} before the first step. NEB, FSM-TS, GSM and the other chain
+        methods write <name>.json (the chain now); SE-GSM writes segsm_<name>.json (its walk: the newest string)."""
+        if floor is None:
+            return {}
+        d = _jload(folder / f"{name}.json") or {}
+        plot, geo = d.get("plot") or {}, d.get("geometry") or {}
+        y, ref, frames, k = plot.get("y") or [], plot.get("energy_ref_hartree"), geo.get("frames") or [], geo.get("ts_index")
+        caption = str(plot.get("caption") or "")
+        if d.get("finished") or not y or ref is None:
+            w = _jload(folder / f"segsm_{name}.json") or {}
+            data = w.get("data") or {}
+            st = (data.get("strings") or [None])[-1] or {}
+            y = [v for v in st.get("energies") or [] if v is not None]
+            ref = data.get("e_ref_hartree")
+            if w.get("finished") or not y or ref is None or len(y) != len(st.get("energies") or []):
+                return {}
+            sym, flat = data.get("symbols") or [], st.get("frames") or []
+            frames = [f"{len(sym)}\n\n" + "\n".join(f"{s} {f[3 * i]} {f[3 * i + 1]} {f[3 * i + 2]}"
+                                                       for i, s in enumerate(sym)) for f in flat] \
+                if flat and len(flat) == len(y) and all(len(f) == 3 * len(sym) for f in flat) else []
+            k, caption, d = None, f"string {len(data.get('strings') or [])} · {data.get('status') or ''}", w
+        base = (float(ref) - floor) * HARTREE_KCAL
+        if k is None or not 0 <= k < len(frames):
+            k = max(range(len(y)), key=lambda i: y[i]) if len(frames) == len(y) else None
+        return {"peakxyz": frames[k] if k is not None and k < len(frames) else None,
+                "band": {"kcal": [round(base + float(v), 1) for v in y], "peak": round(base + max(map(float, y)), 1),
+                         "caption": caption[:160],
+                         "age": round(max(0.0, time.time() - float(d.get("updated") or time.time())), 1)}}
+
     def _mechanisms(self, call: Path) -> dict:
         fp = call / "pair_mechanisms.json"
         try:
@@ -212,9 +249,11 @@ class Watcher:
                     t1 = self._see("done:" + sid, {"event": "search_done", "search": sid,
                                                     "status": "failed" if failed else "done"})
                 m = mechs.get(p.name)
-                D["searches"].append({"id": sid, "pair": list(ends), "t0": t0, "t1": t1, "depth": depth,
-                                      "label": sid.replace("_", " "), "mechstr": m, "peakxyz": None,
-                                      "outcome": "none", "steps": []})
+                s = {"id": sid, "pair": list(ends), "t0": t0, "t1": t1, "depth": depth,
+                     "label": sid.replace("_", " "), "mechstr": m, "peakxyz": None, "outcome": "none", "steps": []}
+                if t1 is None:
+                    s.update(self._live(self.out / "stream" / "live" / prefix, p.name, floor))
+                D["searches"].append(s)
         if floor is None or not (call / "ts").is_dir():
             return
         for fp in sorted((call / "ts").glob("ts_*_leaf_*_irc.xyz")):
@@ -335,8 +374,9 @@ class Watcher:
         import hashlib
 
         self.version += 1
-        D["sig"] = hashlib.md5(json.dumps({k: v for k, v in D.items() if k not in ("T", "version", "sig")},
-                                          sort_keys=True, default=str).encode()).hexdigest()[:12]
+        stable = {k: v for k, v in D.items() if k not in ("T", "version", "sig", "searches")}
+        stable["searches"] = [{k: v for k, v in s.items() if k not in ("band", "peakxyz")} for s in D["searches"]]
+        D["sig"] = hashlib.md5(json.dumps(stable, sort_keys=True, default=str).encode()).hexdigest()[:12]
         D["version"] = self.version
         body = "window.mepdStream && window.mepdStream(" + json.dumps(D, separators=(",", ":")) + ");\n"
         fd, tmp = tempfile.mkstemp(prefix=".timeline-", suffix=".js.tmp", dir=self.dir)
@@ -345,7 +385,9 @@ class Watcher:
         os.replace(tmp, self.dir / "timeline.js")
 
     def final(self, D: dict) -> Path:
-        D = dict(D, live=False)
+        D = dict(D, live=False, searches=[{k: v for k, v in s.items() if k != "band"} | {"peakxyz": None}
+                                          for s in D["searches"]])
+        shutil.rmtree(self.dir / "live", ignore_errors=True)
         page = write_page(self.out, D)
         self._event({"event": "end", "done": D.get("done", False)})
         return page
@@ -418,6 +460,11 @@ def start(output: Path, kind: str, *, title: str = "", level: str = "", budget: 
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     (output / "stream").mkdir(exist_ok=True)
+    # every path search reports its current chain here (what the page draws for a running search); without
+    # mepd.tree_log's per-pair trees, which the page does not read. A deep run's calls each get a folder.
+    live = output / "stream" / "live"
+    os.environ["MEPD_STREAM_LIVE" if kind == "deep" else "MEPD_DRIVE_CHAIN_DIR"] = str(live)
+    os.environ["MEPD_DRIVE_TREES"] = "0"
     page = write_page(output)
     cmd = [sys.executable, "-m", "mepd.stream_view", str(output), "--kind", kind, "--parent", str(os.getpid()),
            "--title", title, "--level", level] + (["--budget", str(budget)] if budget is not None else [])

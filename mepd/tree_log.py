@@ -139,7 +139,7 @@ _lock = threading.Lock()
 
 def _live_dir() -> Path | None:
     directory = os.environ.get("MEPD_DRIVE_CHAIN_DIR", "").strip()
-    if not directory:
+    if not directory or os.environ.get("MEPD_DRIVE_TREES", "").strip() == "0":
         return None
     from mepd import progress
 

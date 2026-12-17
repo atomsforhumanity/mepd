@@ -84,3 +84,30 @@ def test_the_page_is_live_until_the_helper_writes_the_replay(tmp_path):
                       .group(1).replace("<\\/", "</"))
     assert data["live"] is False and len(data["leaves"]) == 1
     assert (tmp_path / "stream" / "timeline.js").read_text().startswith("window.mepdStream")
+
+
+def test_a_running_search_shows_its_band_now_for_chain_methods_and_se_gsm(tmp_path):
+    """A running search carries its current band (NEB, FSM-TS, GSM: <pair>.json) or SE-GSM string
+    (segsm_<pair>.json): heights above the run's floor and the highest image; a finished file counts for nothing."""
+    live = tmp_path / "live"
+    live.mkdir()
+    floor = -1.010
+    xyz = frames(START)
+    (live / "pair_0_1.json").write_text(json.dumps({
+        "plot": {"y": [0.0, 30.0, 10.0], "energy_ref_hartree": -1.000, "caption": "step 7"},
+        "geometry": {"frames": [xyz, xyz.replace("C ", "C  "), xyz], "ts_index": 1}, "finished": False}))
+    b = Watcher._live(live, "pair_0_1", floor)
+    base = 0.010 * HARTREE_KCAL
+    assert b["band"]["peak"] == round(base + 30.0, 1) and len(b["band"]["kcal"]) == 3
+    assert b["peakxyz"].startswith(f"{len(SYM)}") and "C  " in b["peakxyz"] and b["band"]["caption"] == "step 7"
+
+    flat = [round(c, 4) for xyz3 in START for c in xyz3]
+    (live / "segsm_pair_0_2.json").write_text(json.dumps({"kind": "segsm", "finished": False, "data": {
+        "symbols": SYM, "status": "growing", "e_ref_hartree": -1.000,
+        "strings": [{"energies": [0.0, 12.0], "frames": [flat, flat]}]}}))
+    s = Watcher._live(live, "pair_0_2", floor)
+    assert s["band"]["peak"] == round(base + 12.0, 1) and s["peakxyz"].splitlines()[2].startswith("C ")
+
+    (live / "pair_0_3.json").write_text(json.dumps({"plot": {"y": [0.0, 5.0], "energy_ref_hartree": -1.0},
+                                                    "finished": True}))
+    assert Watcher._live(live, "pair_0_3", floor) == {} and Watcher._live(live, "pair_9_9", floor) == {}
