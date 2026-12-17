@@ -61,7 +61,8 @@ impl Engine for PyEngine {
 /// `files`: {name: text} as molecularGSM reads them ("inpfileq", "scratch/initial0000.xyz",
 /// "scratch/ISOMERS0000", "restart.xyz0000"). `engine(ids, coords)`: ids (list of GSM node ids, molecularGSM's
 /// file suffix), coords (B x 3N, Angstrom) -> (energies (B,) Hartree, gradients (B x 3N) Hartree/Angstrom), or
-/// None to end the run. Returns {"code", "why", "files", "log", "n_requests", "n_batches", "stopped"}; an engine
+/// None to end the run. A NaN energy marks a point the engine could not compute (the node keeps its last result,
+/// as molecularGSM does). Returns {"code", "why", "files", "log", "n_requests", "n_batches", "stopped"}; an engine
 /// exception is re-raised.
 #[pyfunction]
 #[pyo3(signature = (files, engine, stop_at_top=false, keep_log=true))]
@@ -80,6 +81,7 @@ fn run(py: Python<'_>, files: HashMap<String, String>, engine: Py<PyAny>, stop_a
     d.set_item("log", out.log)?;
     d.set_item("n_requests", out.n_requests)?;
     d.set_item("n_batches", out.n_batches)?;
+    d.set_item("n_engine_failures", out.n_engine_failures)?;
     d.set_item("stopped", out.stop_reason.or(if *eng.stopped.lock().unwrap() { Some("engine".to_string()) } else { None }))?;
     d.set_item("internal_error", out.internal_error)?;
     Ok(d.into_any().unbind())

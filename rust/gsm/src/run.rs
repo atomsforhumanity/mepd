@@ -61,6 +61,11 @@ pub struct RunCtx {
     pub n_requests: AtomicUsize,
     pub n_batches: AtomicUsize,
     pub engine_error: Mutex<Option<String>>,
+    /// Points the engine could not compute (a NaN energy from the callback): each got its node's last result.
+    pub n_engine_failures: AtomicUsize,
+    /// Each node id's last computed (energy, gradient): what molecularGSM reads when the engine fails, since its
+    /// scratch/GRAD file for that node is still the one from the node's previous call.
+    last: Mutex<HashMap<i32, (f64, Vec<f64>)>>,
     pub keep_log: bool,
 }
 
@@ -88,6 +93,8 @@ impl RunCtx {
             n_requests: AtomicUsize::new(0),
             n_batches: AtomicUsize::new(0),
             engine_error: Mutex::new(None),
+            n_engine_failures: AtomicUsize::new(0),
+            last: Mutex::new(HashMap::new()),
             keep_log,
         })
     }
@@ -158,7 +165,11 @@ impl RunCtx {
             if let Some(r) = st.results.remove(&my) {
                 drop(st);
                 return match r {
-                    Ok(v) => v,
+                    Ok((e, _)) if e.is_nan() => self.failed_point(id, coords.len()),
+                    Ok(v) => {
+                        self.last.lock().unwrap().insert(id, v.clone());
+                        v
+                    }
                     Err(e) if e == "__stop__" => {
                         self.request_stop("engine");
                         gsm_exit(STOP_CODE, "engine")
@@ -174,6 +185,22 @@ impl RunCtx {
                 continue;
             }
             st = self.cv.wait(st).unwrap();
+        }
+    }
+
+    /// The engine could not compute this point (an SCF that does not converge, atoms on top of each other). With
+    /// the binary, mepd's engine server then writes no scratch/GRAD file and molecularGSM reads the one the node's
+    /// previous call left: its last energy and gradient. A node never computed has no file: "Error opening gradient
+    /// file!", energy -1 Hartree and a zero gradient (GSM/ase.cpp), which GSM's optimizer takes as a failed SCF.
+    fn failed_point(&self, id: i32, n: usize) -> (f64, Vec<f64>) {
+        self.n_engine_failures.fetch_add(1, Ordering::Relaxed);
+        crate::gprint!("ERROR (engine failed at node {})\n", id);
+        match self.last.lock().unwrap().get(&id) {
+            Some(v) => v.clone(),
+            None => {
+                crate::gprint!(" Error opening gradient file! \n");
+                (-1.0, vec![0.0; n])
+            }
         }
     }
 

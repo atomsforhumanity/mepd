@@ -88,6 +88,7 @@ class RustRun:
         self.requests: list = []       # every request in order: {"n", "node", "E", "xyz"} as the engine server logged
         self.version = 0               # bumped with every batch: the live string changed
         self.n_calls = 0
+        self.n_failed = 0              # points the engine could not compute
         self.batches: list = []        # (size, seconds) of each engine call
         self.out: Optional[dict] = None
         self.error: Optional[BaseException] = None
@@ -124,17 +125,36 @@ class RustRun:
         coords = np.asarray(coords, dtype=float)
         nodes = [self.template.update_coords(c.reshape(-1, 3) * self._a2b) for c in coords]
         t0 = time.time()
-        grads = np.asarray(self.engine.compute_gradients(nodes), dtype=float).reshape(len(nodes), -1)
-        enes = np.asarray(self.engine.compute_energies(nodes), dtype=float).reshape(-1)
+        try:
+            grads = np.asarray(self.engine.compute_gradients(nodes), dtype=float).reshape(len(nodes), -1)
+            enes = np.asarray(self.engine.compute_energies(nodes), dtype=float).reshape(-1)
+        except ElectronicStructureError:
+            enes, grads = self._one_by_one(nodes, coords.shape[1])
         with self._lock:
             self.batches.append((len(nodes), time.time() - t0))
             for node_id, c, e, g in zip(ids, coords, enes, grads):
+                if np.isnan(e):           # the engine could not compute it: GSM keeps the node's last result
+                    self.n_failed += 1
+                    continue
                 self.n_calls += 1
                 xyz = c.reshape(-1, 3).tolist()
                 self.requests.append({"n": self.n_calls, "node": int(node_id), "E": float(e), "xyz": xyz})
                 self.known[int(node_id)] = (xyz, float(e), g)
             self.version += 1
         return enes, grads * self._a2b          # Hartree/Bohr -> Hartree/Angstrom
+
+    def _one_by_one(self, nodes, width: int):
+        """A batch the engine failed on, node by node: a node it cannot compute gets a NaN energy (the binary's
+        engine server writes no GRAD file for it, and molecularGSM keeps reading the node's last one)."""
+        enes = np.full(len(nodes), np.nan)
+        grads = np.zeros((len(nodes), width))
+        for k, node in enumerate(nodes):
+            try:
+                grads[k] = np.asarray(self.engine.compute_gradients([node])[0], dtype=float).reshape(-1)
+                enes[k] = float(self.engine.compute_energies([node])[0])
+            except ElectronicStructureError:
+                pass
+        return enes, grads
 
     def live_blocks(self) -> list:
         """The string as the engine has seen it: every node id's latest geometry, in id order, as

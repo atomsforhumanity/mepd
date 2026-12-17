@@ -25,6 +25,7 @@ pub struct RunOutput {
     pub log: String,
     pub n_requests: usize,
     pub n_batches: usize,
+    pub n_engine_failures: usize,
     pub stop_reason: Option<String>,
     pub internal_error: bool,
 }
@@ -87,6 +88,7 @@ pub fn run_files(engine: Arc<dyn Engine>, files: HashMap<String, String>, opts: 
         log: ctx.log_text(),
         n_requests: ctx.n_requests.load(std::sync::atomic::Ordering::Relaxed),
         n_batches: ctx.n_batches.load(std::sync::atomic::Ordering::Relaxed),
+        n_engine_failures: ctx.n_engine_failures.load(std::sync::atomic::Ordering::Relaxed),
         stop_reason,
         internal_error: code == -2,
     }
