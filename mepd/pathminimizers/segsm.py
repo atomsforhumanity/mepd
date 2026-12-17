@@ -132,6 +132,15 @@ class _NoDescent(RuntimeError):
     """The TS + IRC descent of a string did not give a step from its start (the reason is the message)."""
 
 
+class _OffPath(Exception):
+    """The TS from a string's top, followed down both ways, joins two other minima: a step of its own, not from the
+    string's start. `path`: from one minimized IRC end to the other through the TS, `ts`: the TS's index in it."""
+
+    def __init__(self, path: list, ts: int, info: dict):
+        super().__init__("the TS's IRC joins two other minima")
+        self.path, self.ts, self.info = path, ts, info
+
+
 def _frames(nodes) -> list:
     """Each node's coordinates in Angstrom, n x 3."""
     from qcref.constants import BOHR_TO_ANGSTROM
@@ -289,9 +298,26 @@ class SEGSM(GSM):
         for attempt in range(2):
             try:
                 nodes, info = self._descend(list(out["chain"].nodes), dx, at_top=out["status"] == "top")
+            except _OffPath as off:
+                # a real step (TS, IRC both ways, ends minimized), only not from this string's start: kept, and
+                # the pair split around it (SEGSMPath), instead of growing the string again
+                from mepd.progress import print_persistent
+
+                print_persistent(f"SE-GSM: the TS from the {'grown' if out['status'] == 'top' else 'molecularGSM'} "
+                                 f"string's top ({off.info.get('ts_kcal')} kcal/mol) joins two other minima: kept as "
+                                 "a step, and the pair is split around it.")
+                self.off_path = (off.path, off.ts)
+                out["rec"]["descent"] = {**off.info, "tries": tries}
+                return out
             except _NoDescent as exc:
                 tries.append({"from": "grown string" if out["status"] == "top" else "molecularGSM's string",
                               "problem": str(exc)})
+                from mepd.progress import print_persistent
+
+                after = ("grown again with molecularGSM's own optimization"
+                         if out["status"] == "top" and not attempt and rerun is not None else "kept as it is")
+                print_persistent(f"SE-GSM: no way down from the {tries[-1]['from']}'s top ({exc}); the string is "
+                                 f"{after}.")
                 if out["status"] != "top" or attempt or rerun is None:
                     if rerun is None and out["status"] == "top" and not attempt:
                         tries[-1]["rerun"] = ("none: the top is past the string's first window, and a window's own "
@@ -404,6 +430,9 @@ class SEGSM(GSM):
         first, last = path[0], path[-1]
         back_first, back_last = same_molecule(first, start), same_molecule(last, start)
         if not back_first and not back_last:
+            if bool(getattr(p, "keep_off_path_steps", True)) and not same_molecule(first, last):
+                info.update(ts_kcal=round((float(path[its].energy) - e[0]) * KCAL, 2), off_path=True)
+                raise _OffPath(path, its, info)
             raise _NoDescent("the TS's IRC does not lead back to the string's start")
         if back_first and back_last:
             from mepd.conformer_changes import indexwise_rmsd
@@ -1066,6 +1095,8 @@ class SEGSMPath(PathMinimizer):
                     walk.failed(f"stopped: {type(exc).__name__}: {exc}"[:200], entry)
                 raise
             self.grad_calls_made += s.grad_calls_made
+            if getattr(s, "off_path", None) is not None:
+                return self._split_around(s, node, start, end, walk, entry)
             string = list(s.optimized.nodes)
             e = [float(n.energy) for n in string]
             descent = dict(s.record.get("descent") or {})
@@ -1155,6 +1186,35 @@ class SEGSMPath(PathMinimizer):
         self.segsm_record["outcome"] = "split at another conformer" if conformer else "split"
         return ElemStepResults(is_elem_step=False, is_concave=None, splitting_criterion="minima",
                                minimization_results=[y], number_grad_calls=0)
+
+    def _split_around(self, s, node, start, end, walk=None, entry=None):
+        """The string's TS + IRC joined two other minima (A, B): the pair is split at both, (start, A), (A, B),
+        (B, end), and (A, B) is that step, kept with its TS for MSMEP's search of that piece (no search again). The
+        step's ends are matched to the pair's by distance (index-wise RMSD after superposition), nearest to nearest:
+        the way round with the smaller sum. A B of the end's molecule is the end."""
+        from mepd.compare import same_molecule
+        from mepd.conformer_changes import indexwise_rmsd
+        from mepd.elementarystep import ElemStepResults
+
+        path, its = s.off_path
+        if (indexwise_rmsd(path[-1], node) + indexwise_rmsd(path[0], end)
+                < indexwise_rmsd(path[0], node) + indexwise_rmsd(path[-1], end)):
+            path, its = path[::-1], len(path) - 1 - its
+        a, b = path[0], path[-1]
+        for x in (a, b):
+            self._energy(x)
+        to_end = same_molecule(b, end)
+        while len(_DONE) >= _DONE_MAX:
+            _DONE.pop(next(iter(_DONE)))
+        _DONE[_key(a, end if to_end else b)] = {"path": path, "ts": path[its]}
+        chain = self._chain([start, *path, end])
+        self.optimized, self.chain_trajectory, self.search_converged = chain, [chain], bool(s.search_converged)
+        self.split_points = [a] if to_end else [a, b]
+        self.segsm_record["outcome"] = "split around a step off the string"
+        if walk is not None:
+            walk.note(entry, check="the top's TS joins two other minima: split around that step")
+        return ElemStepResults(is_elem_step=False, is_concave=None, splitting_criterion="minima",
+                               minimization_results=list(self.split_points), number_grad_calls=0)
 
     def _step_check(self, chain, walk=None, entry=None):
         """FSM-TS's TS + pseudo-IRC check on this string (mepd.pathminimizers.fsm_ts.FSMTS._ts_and_pseudo_irc)."""
