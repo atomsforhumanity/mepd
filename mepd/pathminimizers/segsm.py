@@ -292,6 +292,12 @@ class SEGSM(GSM):
             except _NoDescent as exc:
                 tries.append({"from": "grown string" if out["status"] == "top" else "molecularGSM's string",
                               "problem": str(exc)})
+                from mepd.progress import print_persistent
+
+                after = ("grown again with molecularGSM's own optimization"
+                         if out["status"] == "top" and not attempt and rerun is not None else "kept as it is")
+                print_persistent(f"SE-GSM: no way down from the {tries[-1]['from']}'s top ({exc}); the string is "
+                                 f"{after}.")
                 if out["status"] != "top" or attempt or rerun is None:
                     if rerun is None and out["status"] == "top" and not attempt:
                         tries[-1]["rerun"] = ("none: the top is past the string's first window, and a window's own "
