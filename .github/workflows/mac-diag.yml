@@ -1,4 +1,4 @@
-# Diagnostic only (branch mac-speed-diag): why the channels quickstart is slow on macos-latest.
+# Diagnostic only (branch mac-speed-diag): why the channels quickstart is slow on macos-latest. Round 2.
 name: mac-diag
 on:
   push:
@@ -21,15 +21,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - {os: macos-latest, variant: base}
-          - {os: macos-latest, variant: base2}
-          - {os: ubuntu-latest, variant: base2}
-          - {os: macos-latest, variant: threads1}
-          - {os: macos-latest, variant: maxsearch}
-          - {os: ubuntu-latest, variant: base}
+          - {os: macos-latest, variant: bench}
+          - {os: ubuntu-latest, variant: bench}
+          - {os: macos-latest, variant: calllog}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 80
+    timeout-minutes: 60
     steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false, sparse-checkout: .github/diag}
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with: {name: dist, path: dist/}
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
@@ -39,37 +38,31 @@ jobs:
       - run: |
           python -m venv "$RUNNER_TEMP/venv"
           "$RUNNER_TEMP/venv/bin/pip" install -q dist/*.whl
-          "$RUNNER_TEMP/venv/bin/pip" freeze | grep -iE "numpy|scipy|numba|axtb|torch|threadpool|openblas|llvmlite"
-      - name: quickstart
+      - name: bench
+        if: matrix.variant == 'bench'
         run: |
           source "$RUNNER_TEMP/venv/bin/activate"
           mkdir -p "$RUNNER_TEMP/w" && cd "$RUNNER_TEMP/w"
-          if [ "${{ matrix.variant }}" = threads1 ]; then
-            export OMP_NUM_THREADS=1 RAYON_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1
-          fi
-          extra=""
-          if [ "${{ matrix.variant }}" = maxsearch ]; then extra="--workers 1 --no-parallel"; fi
-          python -c "import os; print('cpu_count', os.cpu_count())"
-          python -c "import numpy; numpy.show_config()" | head -40 || true
-          pip install -q threadpoolctl py-spy && python -c "import numpy, scipy.linalg; from threadpoolctl import threadpool_info; import pprint; pprint.pprint(threadpool_info())" || true
-          mkdir -p "$RUNNER_TEMP/mon"
-          # monitor processes every 30 s; py-spy dumps of busy mepd processes every 120 s
-          ( i=0; while true; do sleep 30; i=$((i+1)); echo "=== $(date +%T)"; ps -axo pid,ppid,pcpu,rss,etime,command | grep -E "mepd|python" | grep -v grep | cut -c1-160
-              if [ $((i % 4)) = 0 ]; then
-                for pid in $(ps -axo pid,pcpu,command | grep -E "mepd channels" | grep -v grep | awk '$2>20{print $1}'); do
-                  echo "--- dump $pid"; ps -M -p $pid 2>/dev/null | wc -l || true; sudo "$(which py-spy)" dump --pid $pid 2>&1 | head -60 || true
-                done
-              fi
-            done ) > "$RUNNER_TEMP/mon/ps.log" 2>&1 &
-          mon=$!
+          printf '3\n\nO 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59\n' > water.xyz
+          GXTB_BACKEND_FORCE=1 mepd optimize water.xyz -o opt > /dev/null 2>&1 || true
+          X=$(python -c "from mepd.programs import gxtb_executable; print(gxtb_executable())")
+          echo "program: $X"
+          python "$GITHUB_WORKSPACE/.github/diag/bench_calls.py" "$X"
+          pip install -q "axtb==0.3.0" && python "$GITHUB_WORKSPACE/.github/diag/bench_calls.py" "$X"
+      - name: quickstart with call log
+        if: matrix.variant == 'calllog'
+        run: |
+          source "$RUNNER_TEMP/venv/bin/activate"
+          mkdir -p "$RUNNER_TEMP/w/calls" && cd "$RUNNER_TEMP/w"
           start=$(date +%s)
-          mepd channels 'C=CCOC=C' 'O=CCCC=C' --n-conformers 3 -o claisen $extra | tee "$RUNNER_TEMP/mon/channels.log"
+          MEPD_CALL_LOG="$RUNNER_TEMP/w/calls" mepd channels 'C=CCOC=C' 'O=CCCC=C' --n-conformers 3 -o claisen | tee channels.log
           echo "WALL $(( $(date +%s) - start )) s"
-          kill $mon || true
-      - if: always()
+      - if: always() && matrix.variant == 'calllog'
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: claisen-${{ matrix.os }}-${{ matrix.variant }}
+          name: calllog-${{ matrix.os }}
           path: |
-            ${{ runner.temp }}/w/claisen/
-            ${{ runner.temp }}/mon/
+            ${{ runner.temp }}/w/calls/
+            ${{ runner.temp }}/w/channels.log
+            ${{ runner.temp }}/w/claisen/stats.json
+            ${{ runner.temp }}/w/claisen/pairs/*/tree/tree.json
