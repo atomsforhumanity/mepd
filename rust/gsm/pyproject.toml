@@ -1,0 +1,16 @@
+[build-system]
+requires = ["maturin>=1.5,<2"]
+build-backend = "maturin"
+
+[project]
+name = "mepd-gsm"
+description = "The growing string method (DE-GSM, SE-GSM) in Rust for mepd: molecularGSM ported, engines called in-process"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["numpy>=1.22"]
+dynamic = ["version"]
+
+[tool.maturin]
+python-source = "python"
+module-name = "mepd_gsm._gsm"
+features = ["extension-module"]
