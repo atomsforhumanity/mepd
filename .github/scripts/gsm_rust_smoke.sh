@@ -35,7 +35,7 @@ if not ch:
 low = min(c["barrier_kcal"] for c in ch)
 print(f"{m}: {len(ch)} channel(s), lowest barrier {low:.1f} kcal/mol")
 # SE-GSM must find the chair TS (32.8 kcal/mol at g-xTB). GSM is only required to find a channel: its
-# double-ended strings are sensitive enough to rounding that a runner can end on a boat TS (37.7).
+# double-ended strings are sensitive enough to rounding that one runner ended on a higher TS conformer (37.7).
 if m == "SE-GSM" and not abs(low - 32.8) < 0.5:
     sys.exit(f"{m}: the chair TS (32.8 kcal/mol) was not found")
 PY
