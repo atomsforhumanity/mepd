@@ -179,7 +179,10 @@ impl RunCtx {
 
     fn dispatch<'a>(&'a self, mut st: std::sync::MutexGuard<'a, BrokerState>) -> std::sync::MutexGuard<'a, BrokerState> {
         st.dispatching = true;
-        let batch: Vec<(u64, i32, Vec<f64>)> = std::mem::take(&mut st.pending);
+        let mut batch: Vec<(u64, i32, Vec<f64>)> = std::mem::take(&mut st.pending);
+        // The workers queue in thread-timing order; the engine gets the nodes in node order, so that an engine whose
+        // result depends on what it computed before (an SCF guess from the last geometry) gives the same run each time.
+        batch.sort_by_key(|b| b.1);
         drop(st);
         let ids: Vec<i32> = batch.iter().map(|b| b.1).collect();
         let coords: Vec<Vec<f64>> = batch.iter().map(|b| b.2.clone()).collect();
