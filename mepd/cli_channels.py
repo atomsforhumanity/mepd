@@ -810,7 +810,8 @@ def _run_with_view(start_node, end_node, run_inputs, options, output: Path, gues
     if stream:
         from mepd import stream_view
 
-        helper = stream_view.start(output, "channels", title=f"{labels[0]} → {labels[1]}", level=level)
+        helper = stream_view.start(output, "channels", title=f"{labels[0]} → {labels[1]}", level=level,
+                                   ends=(start_node, end_node))
         typer.echo(f"Live view: {output.resolve() / 'stream.html'}")
     try:
         with view:

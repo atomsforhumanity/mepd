@@ -269,7 +269,7 @@ def deep_channels(
         from mepd import stream_view
 
         helper = stream_view.start(output, "deep", title=f"{view.start_label} → {view.end_label}", level=level,
-                                   budget=budget)
+                                   budget=budget, ends=(sa, sb))
         typer.echo(f"Live view: {output.resolve() / 'stream.html'}")
     try:
         with view:

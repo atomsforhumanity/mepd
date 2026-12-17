@@ -111,3 +111,21 @@ def test_a_running_search_shows_its_band_now_for_chain_methods_and_se_gsm(tmp_pa
     (live / "pair_0_3.json").write_text(json.dumps({"plot": {"y": [0.0, 5.0], "energy_ref_hartree": -1.0},
                                                     "finished": True}))
     assert Watcher._live(live, "pair_0_3", floor) == {} and Watcher._live(live, "pair_9_9", floor) == {}
+
+
+def test_the_ends_are_drawn_before_their_conformers_exist(tmp_path):
+    """start() records the two ends as given; the helper draws them before conformers/ exists."""
+    from mepd.nodes.node import StructureNode
+    from qcdata import Structure
+
+    a = StructureNode(structure=Structure(symbols=SYM, geometry=START / BOHR_A))
+    b = StructureNode(structure=Structure(symbols=SYM, geometry=END / BOHR_A))
+    proc = stream_view.start(tmp_path, "channels", title="a.xyz → b.xyz", open_browser=False, ends=(a, b))
+    try:
+        given = json.loads((tmp_path / "stream" / "given.json").read_text())
+        assert given["start"] and given["end"] and given["start"] != given["end"]
+        D = Watcher(tmp_path, "channels", title="a.xyz → b.xyz").scan()
+        assert {v["smiles"] for v in D["species"].values()} == {given["start"], given["end"]}
+        assert all(v["svg"] for v in D["species"].values())
+    finally:
+        stream_view.stop(proc, timeout=10)

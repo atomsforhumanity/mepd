@@ -119,6 +119,7 @@ class Watcher:
         self.ts: dict = {}                   # irc file -> leaf (without kind)
         self.mech: dict = {}                 # folder -> (mtime, {pair: mechanism})
         self.ends: dict = {}                 # call folder -> [key, key]
+        self.given: dict = {}                # side -> the end as given, drawn (before its conformers exist)
         self.version = 0
         self._event({"event": "session", "pid": os.getpid(), "kind": kind})
 
@@ -171,6 +172,17 @@ class Watcher:
             except Exception:
                 return None
         return self.keys[ck]
+
+    def _given(self, side: str, label: str) -> dict:
+        """An end before its conformers exist, drawn from its structure as the run was given it
+        (stream/given.json, written by `start`); its label as text until then."""
+        if side not in self.given:
+            smiles = (_jload(self.dir / "given.json") or {}).get(side)
+            if not smiles:
+                return {"smiles": label, "draw": label, "svg": None, "spect": ""}
+            draw, svg, spect = _depiction(smiles, self.kind == "deep")
+            self.given[side] = {"smiles": smiles, "draw": draw if svg else label, "svg": svg, "spect": spect}
+        return self.given[side]
 
     def _ends(self, call: Path) -> Optional[list]:
         """The species ids of a call folder's start and end (its first start and end conformer)."""
@@ -332,10 +344,10 @@ class Watcher:
             phases.append({"t": D["t_classify"], "label": "classify"})
         ends = self._ends(root)
         D["start"], D["end"] = ends if ends else ("s_start", "s_end")
-        if not ends:     # before the conformers exist: the two ends by name only
-            for sid, lab in zip(("s_start", "s_end"), (self.title.split(" → ") + ["", ""])[:2]):
-                D["species"][sid] = {"id": sid, "smiles": lab, "draw": lab, "key": sid, "svg": None, "spect": "",
-                                     "t": 0, "anchor": None, "twin": 0}
+        if not ends:     # before the conformers exist: the two ends as given
+            for sid, side, lab in zip(("s_start", "s_end"), ("start", "end"),
+                                      (self.title.split(" → ") + ["", ""])[:2]):
+                D["species"][sid] = dict(self._given(side, lab), id=sid, key=sid, t=0, anchor=None, twin=0)
         for s in self.species.values():
             ts = [l["t"] for l in D["leaves"] if s["id"] in (l["a"], l["b"])]
             D["species"][s["id"]] = dict(s, t=0 if s["id"] in (D["start"], D["end"]) else (min(ts) if ts else 0))
@@ -455,8 +467,9 @@ def watch(output: Path, kind: str, *, parent: int, title: str = "", level: str =
 
 # ----------------------------------------------------------------------------- the CLI side
 def start(output: Path, kind: str, *, title: str = "", level: str = "", budget: Optional[int] = None,
-          open_browser: bool = True) -> subprocess.Popen:
-    """Write the live page and start the helper; returns its process (pass it to `stop`)."""
+          open_browser: bool = True, ends: Optional[tuple] = None) -> subprocess.Popen:
+    """Write the live page and start the helper; returns its process (pass it to `stop`). `ends`: the run's two
+    end structures (Structure or StructureNode), drawn before their conformers exist."""
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     (output / "stream").mkdir(exist_ok=True)
@@ -465,6 +478,16 @@ def start(output: Path, kind: str, *, title: str = "", level: str = "", budget: 
     live = output / "stream" / "live"
     os.environ["MEPD_STREAM_LIVE" if kind == "deep" else "MEPD_DRIVE_CHAIN_DIR"] = str(live)
     os.environ["MEPD_DRIVE_TREES"] = "0"
+    if ends is not None:
+        try:
+            from mepd.minmax_rounds import species_label
+            from mepd.nodes.node import StructureNode
+
+            given = {side: species_label(x if isinstance(x, StructureNode) else StructureNode(structure=x))
+                     for side, x in zip(("start", "end"), ends)}
+            (output / "stream" / "given.json").write_text(json.dumps(given))
+        except Exception:
+            pass
     page = write_page(output)
     cmd = [sys.executable, "-m", "mepd.stream_view", str(output), "--kind", kind, "--parent", str(os.getpid()),
            "--title", title, "--level", level] + (["--budget", str(budget)] if budget is not None else [])
