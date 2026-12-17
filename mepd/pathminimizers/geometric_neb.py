@@ -17,7 +17,7 @@ from mepd.engines.engine import Engine
 from mepd.errors import ElectronicStructureError
 from mepd.nodes.node import StructureNode
 from mepd.pathminimizers.pathminimizer import PathMinimizer
-from mepd.progress import print_persistent, update_status
+from mepd.progress import print_chain_step, print_persistent, update_status
 
 
 
@@ -120,6 +120,18 @@ class GeometricNEB(PathMinimizer):
             print_persistent(message=message)
         else:
             update_status(message)
+
+    def _report_band(self, nodes: list) -> None:
+        """This cycle's band to a live viewer, as the other path methods report each step (no-op without one)."""
+        from mepd import progress
+
+        if not progress.live_viewer_attached():
+            return
+        try:
+            chain = Chain.model_validate({"nodes": nodes, "parameters": self.initial_chain.parameters})
+            print_chain_step(chain, f"geomeTRIC NEB cycle {self._batch_cycle_count}")
+        except Exception:
+            return
 
     def _build_geometric_kwargs(self, *, nimages: int) -> dict[str, Any]:
         climb_raw = self._params.get("climb", 0.5)
@@ -369,6 +381,7 @@ class GeometricNEB(PathMinimizer):
                         for struct in chain_self.Structures:
                             struct.engine.number_output(struct.tmpdir, cyc)
                     chain_self.haveCalcs = True
+                    owner._report_band(eval_nodes)
 
                 if use_batch:
                     geometric.neb.Chain.ComputeEnergyGradient = _compute_energy_gradient_batched
