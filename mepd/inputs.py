@@ -744,6 +744,9 @@ class RunInputs:
         elif path_method in ("GSM", "SE-GSM"):
             default_kwds = {
                 "executable": None,  # falls back to $GSM_EXECUTABLE, then "gsm"
+                # "molecularGSM": the compiled binary (executable); "rust": the Rust port (pip package mepd-gsm),
+                # in this process, the nodes of a string iteration evaluated in one engine call
+                "gsm_backend": "molecularGSM",
                 "nnodes": 9,
                 # Room to actually converge: at 80, strings routinely stopped
                 # unconverged (gradrms 2e-3..9e-3 vs conv_tol 5e-4), and an

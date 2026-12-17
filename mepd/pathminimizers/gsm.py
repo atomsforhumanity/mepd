@@ -42,6 +42,7 @@ class GSMHelperError(ElectronicStructureError):
     this is never caught by the RESTART -> native-growth fallback."""
 from mepd.inputs import RunInputs
 from mepd.pathminimizers.pathminimizer import PathMinimizer
+from mepd.pathminimizers import gsm_rust
 from mepd.engines.gxtb import _SETPRIV
 from mepd import search_control
 from mepd.progress import log_at_level
@@ -610,12 +611,13 @@ class GSM(PathMinimizer):
         """
         workdir = Path(tempfile.mkdtemp(prefix="gsm-"))
         server_proc = None
+        rust = gsm_rust.backend(self.parameters) == "rust"
         try:
             # GSM runs `./grad.py` from its working directory for every energy
             # and gradient; on a noexec filesystem (e.g. Docker's default
             # --tmpfs /tmp) that silently fails and GSM "converges" with every
             # uncomputed energy left at 0.
-            if os.statvfs(workdir).f_flag & getattr(os, "ST_NOEXEC", 0):
+            if not rust and os.statvfs(workdir).f_flag & getattr(os, "ST_NOEXEC", 0):
                 raise GSMHelperError(msg=(
                     f"The GSM working directory {workdir} is on a filesystem mounted noexec, so "
                     "molecularGSM cannot run its ./grad.py helper to get energies. Point TMPDIR at a "
@@ -627,10 +629,11 @@ class GSM(PathMinimizer):
             counter_fp = workdir / "grad_calls.count"
             counter_fp.write_text("")
 
-            server_proc = self._start_engine_server(workdir)
-            self._log("Running molecularGSM (DE-GSM)...")
+            if not rust:
+                server_proc = self._start_engine_server(workdir)
+            self._log("Running molecularGSM (DE-GSM)..." if not rust else "Running GSM (DE-GSM, Rust)...")
             try:
-                history, early_stopped = self._run_gsm(
+                history, early_stopped = (self._run_gsm_rust if rust else self._run_gsm)(
                     workdir,
                     reactant,
                     product,
@@ -807,6 +810,8 @@ class GSM(PathMinimizer):
         else:
             inpfileq_text = _inpfileq_text(self.parameters)
         (workdir / "inpfileq").write_text(inpfileq_text)
+        if gsm_rust.backend(self.parameters) == "rust":
+            return          # the Rust GSM calls the engine in this process: no engine server, no ./grad.py
 
         with open(workdir / "engine.pkl", "wb") as fh:
             pickle.dump(
@@ -1151,8 +1156,91 @@ class GSM(PathMinimizer):
         self._last_stdout = stdout_chunks
         return history, early_stopped
 
+    def _run_gsm_rust(self, workdir: Path, reactant, product, e_reactant: float, chain_parameters,
+                      allow_early_stop: bool = False, seed_nodes: list | None = None) -> tuple[list[Chain], bool]:
+        """`_run_gsm` with the Rust GSM (gsm_backend = "rust", mepd.pathminimizers.gsm_rust): the same live
+        strings, timeout and Stop & analyze, and the same files left in `workdir`. The Rust port writes no
+        per-iteration strings (like the stock binary), so early_stop_on_minima does not apply: the run goes to
+        its end, with the same warning."""
+        from mepd.pathminimizers import gsm_rust
+
+        if allow_early_stop:
+            self._log("early_stop_on_minima needs mepd's patched molecularGSM (it writes each iteration's string "
+                      "to scratch/iterations.xyz); the Rust GSM does not, so GSM runs without early stopping.",
+                      level="warning")
+        run = gsm_rust.RustRun(self.engine, reactant, e_reactant, gsm_rust.files_from_workdir(workdir)).start()
+        self._rust_run = run
+        history: list[Chain] = []
+        seeded = bool(seed_nodes)
+        nnodes_target = len(seed_nodes) if seeded else int(getattr(self.parameters, "nnodes", 9))
+        timeout = getattr(self.parameters, "timeout", None)
+        start_time = last_activity = time.time()
+        seen, quiet_minutes = -1, 0
+        try:
+            while not run.done():
+                run.join(0.3)
+                search_control.check(history[-1] if history else None)
+                if timeout is not None and (time.time() - start_time) > timeout:
+                    run.stop("timeout")
+                    run.join()
+                    raise ElectronicStructureError(msg=f"GSM calculation timed out after {timeout}s.")
+                message, quiet_minutes = _quiet_status(time.time() - last_activity, quiet_minutes)
+                if message:
+                    from mepd.progress import update_status
+
+                    update_status(message)
+                if run.version != seen:
+                    seen, last_activity, quiet_minutes = run.version, time.time(), 0
+                    live_chain = self._live_chain_from_blocks(run.live_blocks(), run.live_grads(), reactant,
+                                                              product, e_reactant, chain_parameters)
+                    if live_chain is not None:
+                        _keep_live(history, live_chain)
+                        self._print_live_chain(live_chain, nnodes_target, seeded)
+        except BaseException:
+            run.stop("interrupted")
+            run.join()
+            raise
+        code = run.exit_code()
+        run.write_workdir(workdir)
+        if run.version != seen:
+            live_chain = self._live_chain_from_blocks(run.live_blocks(), run.live_grads(), reactant, product,
+                                                      e_reactant, chain_parameters)
+            if live_chain is not None:
+                _keep_live(history, live_chain)
+                self._print_live_chain(live_chain, nnodes_target, seeded)
+        self._last_stdout = [(workdir / "gsm.out").read_text()]
+        self.rust_stats = {"wall_s": run.wall_s, "batches": len(run.batches), "requests": run.n_calls}
+        if code != 0 or not (workdir / "stringfile.xyz0000").exists():
+            raise ElectronicStructureError(msg=f"GSM calculation failed with exit code {code}.",
+                                           obj=self._last_stdout[0])
+        return history, False
+
+    def _live_chain_from_blocks(self, blocks, grads, reactant, product, e_reactant: float, chain_parameters):
+        """`_build_live_chain` from blocks in memory (the Rust GSM's live string) instead of the snapshot file."""
+        from qcref.constants import ANGSTROM_TO_BOHR
+
+        if not blocks:
+            return None
+        if grads is not None and len(grads) != len(blocks):
+            grads = None
+        nodes = []
+        for k, (v_kcal, coords) in enumerate(blocks):
+            node = _graphless_copy(reactant, np.asarray(coords, dtype=float) * ANGSTROM_TO_BOHR)
+            node._cached_energy = e_reactant + v_kcal / _KCAL_PER_HARTREE
+            if grads is not None and grads[k] is not None:
+                node._cached_gradient = np.asarray(grads[k], dtype=float).reshape(-1, 3)
+            nodes.append(node)
+        if len(nodes) >= 2:
+            nodes[0] = reactant
+            nodes[-1] = product
+        return Chain.model_validate({"nodes": nodes, "parameters": chain_parameters})
+
     def _end_gsm_process(self) -> None:
-        """Stop the molecularGSM binary of an interrupted run."""
+        """Stop the molecularGSM binary (or the Rust run) of an interrupted run."""
+        run = getattr(self, "_rust_run", None)
+        if run is not None and not run.done():
+            run.stop("interrupted")
+            run.join()
         proc = getattr(self, "_gsm_proc", None)
         if proc is None or proc.poll() is not None:
             return

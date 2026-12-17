@@ -34,6 +34,7 @@ from typing import Optional
 
 import numpy as np
 
+from mepd.pathminimizers import gsm_rust
 from mepd.pathminimizers.gsm import GSM, _inpfileq_text
 from mepd.pathminimizers.pathminimizer import PathMinimizer
 
@@ -116,14 +117,15 @@ class SSMFailed(RuntimeError):
         self.record = record
 
 
-def isomers_text(drive: dict) -> str:
-    """The ISOMERS file for `drive` ({"add": [(i, j)], "break": [(i, j)]}, atoms from 0)."""
+def isomers_text(drive: dict, max_drive: Optional[int] = MAX_DRIVE) -> str:
+    """The ISOMERS file for `drive` ({"add": [(i, j)], "break": [(i, j)]}, atoms from 0). `max_drive`: the most
+    lines of each kind (molecularGSM's binary; None for the Rust GSM, which has no limit)."""
     add = sorted({tuple(sorted((int(i), int(j)))) for i, j in drive.get("add") or []})
     brk = sorted({tuple(sorted((int(i), int(j)))) for i, j in drive.get("break") or []})
     if not add and not brk:
         raise ValueError("SE-GSM needs at least one driving coordinate")
-    if len(add) > MAX_DRIVE or len(brk) > MAX_DRIVE:
-        raise ValueError(f"molecularGSM reads at most {MAX_DRIVE} ADD and {MAX_DRIVE} BREAK lines "
+    if max_drive is not None and (len(add) > max_drive or len(brk) > max_drive):
+        raise ValueError(f"molecularGSM reads at most {max_drive} ADD and {max_drive} BREAK lines "
                          f"({len(add)} ADD, {len(brk)} BREAK asked)")
     lines = ["NEW"] + [f"BREAK {i + 1} {j + 1}" for i, j in brk] + [f"ADD {i + 1} {j + 1}" for i, j in add]
     return "\n".join(lines) + "\n"
@@ -264,6 +266,38 @@ class SEGSM(GSM):
                 except Exception:  # noqa: BLE001   (a live view must never stop the string)
                     pass
         return int(code)
+
+    def _run_rust(self, workdir: Path, start, e_start: float, timeout_s: float, stop_at_top: bool = False):
+        """`_run_binary` with the Rust GSM (gsm_backend = "rust", mepd.pathminimizers.gsm_rust): the same exit
+        code, or "timeout", and the same files left in `workdir`. The stop at the top is the Rust run's own (the
+        same watch on the same lines); `on_live` gets the live string as the binary's engine server gives it."""
+        from mepd.pathminimizers import gsm_rust
+
+        run = gsm_rust.RustRun(self.engine, start, e_start, gsm_rust.files_from_workdir(workdir),
+                               stop_at_top=stop_at_top).start()
+        t0, seen, timed_out = time.time(), -1, False
+        try:
+            while not run.done():
+                run.join(0.2)
+                if time.time() - t0 > timeout_s and not timed_out:
+                    run.stop("timeout")
+                    timed_out = True
+                if self.on_live is not None and run.version != seen:
+                    seen = run.version
+                    try:
+                        blocks = run.live_blocks()
+                        if blocks:
+                            self.on_live(blocks)
+                    except Exception:  # noqa: BLE001   (a live view must never stop the string)
+                        pass
+        except BaseException:
+            run.stop("interrupted")
+            run.join()
+            raise
+        code = run.exit_code()
+        self.rust_stats = {"wall_s": run.wall_s, "batches": len(run.batches), "requests": run.n_calls}
+        run.write_workdir(workdir)
+        return "timeout" if timed_out else code
 
     def optimize_chain(self):
         """One string. Up to SINGLE_RUN_MAX nodes it is one molecularGSM run, as it always was; more, it is grown in
@@ -586,24 +620,29 @@ class SEGSM(GSM):
         self.record = rec
         server = None
         out = ""
+        rust = gsm_rust.backend(p) == "rust"
         try:
-            if os.statvfs(workdir).f_flag & getattr(os, "ST_NOEXEC", 0):
+            if not rust and os.statvfs(workdir).f_flag & getattr(os, "ST_NOEXEC", 0):
                 raise SSMFailed(f"{workdir} is mounted noexec: molecularGSM cannot run its gradient helper", rec)
             self._write_inputs(workdir, start, start, e_start)
             (workdir / "scratch" / "initial0000.xyz").write_text(start.structure.to_xyz())     # one structure: SSM
-            (workdir / "scratch" / "ISOMERS0000").write_text(isomers_text(self.drive))
+            (workdir / "scratch" / "ISOMERS0000").write_text(isomers_text(self.drive, None if rust else MAX_DRIVE))
             text = _inpfileq_text(p)
             if text.count("SM_TYPE                 GSM") != 1:
                 raise SSMFailed("inpfileq has no SM_TYPE line to switch to SSM", rec)
             (workdir / "inpfileq").write_text(text.replace("SM_TYPE                 GSM", "SM_TYPE                 SSM"))
             counter = workdir / "grad_calls.count"
             counter.write_text("")
-            server = self._start_engine_server(workdir)
-            env = os.environ.copy()
-            env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
-            env["OMP_NUM_THREADS"] = str(int(getattr(p, "node_threads", None) or 1))
-            rec["exit"] = self._run_binary(workdir, env, start, e_start, float(getattr(p, "timeout_s", 3600)),
-                                           stop_at_top=stop_at_top)
+            if rust:
+                rec["exit"] = self._run_rust(workdir, start, e_start, float(getattr(p, "timeout_s", 3600)),
+                                             stop_at_top=stop_at_top)
+            else:
+                server = self._start_engine_server(workdir)
+                env = os.environ.copy()
+                env["PATH"] = str(Path(sys.executable).parent) + os.pathsep + env.get("PATH", "")
+                env["OMP_NUM_THREADS"] = str(int(getattr(p, "node_threads", None) or 1))
+                rec["exit"] = self._run_binary(workdir, env, start, e_start, float(getattr(p, "timeout_s", 3600)),
+                                               stop_at_top=stop_at_top)
             out = (workdir / "gsm.out").read_text(errors="replace")
             stopped = (workdir / "stop_now").read_text().strip() if (workdir / "stop_now").exists() else None
             n_calls = counter.read_text().count("\n") if counter.exists() else 0

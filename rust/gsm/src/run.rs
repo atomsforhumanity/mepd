@@ -159,6 +159,10 @@ impl RunCtx {
                 drop(st);
                 return match r {
                     Ok(v) => v,
+                    Err(e) if e == "__stop__" => {
+                        self.request_stop("engine");
+                        gsm_exit(STOP_CODE, "engine")
+                    }
                     Err(e) => {
                         *self.engine_error.lock().unwrap() = Some(e.clone());
                         gsm_exit(ENGINE_ERROR_CODE, &e)
