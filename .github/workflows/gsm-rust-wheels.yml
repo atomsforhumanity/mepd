@@ -24,8 +24,9 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-latest, target: x86_64, manylinux: "2_28"}
-          - {os: macos-14, target: aarch64}
-          - {os: macos-13, target: x86_64}
+          - {os: macos-latest, target: aarch64}
+          # x86_64 cross-built on the arm64 runner (no Intel macOS runner image is offered any more)
+          - {os: macos-latest, target: x86_64}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     steps:
@@ -58,7 +59,7 @@ jobs:
       matrix:
         include:
           - {os: ubuntu-latest, wheel: wheel-ubuntu-latest-x86_64}
-          - {os: macos-latest, wheel: wheel-macos-14-aarch64}
+          - {os: macos-latest, wheel: wheel-macos-latest-aarch64}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
     steps:
