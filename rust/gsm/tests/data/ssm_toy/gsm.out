@@ -1,0 +1,1435 @@
+ Number of QC processors: 1 
+***** Starting Initialization *****
+ runend 1
+  -structure filename from input: scratch/initial0000.xyz 
+Initializing Tolerances and Parameters... 
+  -Opening inpfileq 
+  -reading file... 
+  -using SSM 
+  -RESTART: 0
+  -MAX_OPT_ITERS: 500
+  -STEP_OPT_ITERS: 30
+  -CONV_TOL = 0.0005
+  -ADD_NODE_TOL = 0.1
+  -SCALING = 1
+  -SSM_DQMAX: 0.8
+  -SSM_DQMIN: 0.2
+  -GROWTH_DIRECTION = 0
+  -INT_THRESH: 2
+  -SSM_MIN_SPACING: 5
+  -BOND_FRAGMENTS = 1
+  -INITIAL_OPT: 0
+  -FINAL_OPT: 150
+  -PRODUCT_LIMIT: 100
+  -TS_FINAL_TYPE: 1
+  -NNODES = 30
+ Done reading inpfileq 
+
+ reading isomers 
+  WARNING: ignoring BONDS in ISOMERS file because BOND_FRAGMENTS == 0 or 1 
+ breaking bond: 1 2 
+ breaking bond: 10 30 
+ breaking bond: 10 31 
+ breaking bond: 12 14 
+ adding bond: 2 10 
+ adding bond: 10 12 
+ adding bond: 14 31 
+ adding bond: 19 30 
+ found 1 isomer
+
+Reading and initializing string coordinates 
+  -Opening structure file 
+  -reading file... 
+  -The number of atoms is: 44
+  -Reading the atomic names...  -Reading coordinates...Opening xyz file 
+  printing frozen list: 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0
+Finished reading information from structure file
+
+****************************************
+****************************************
+****** Starting IC-SSM calculation *****
+****************************************
+****************************************
+
+ skipped Eckart_align 
+ 44
+
+O 1.688132 2.339977 -0.137102
+C 0.739372 2.437637 -1.277238
+C 0.876582 1.430783 -2.351195
+C 1.137991 0.100064 -2.049383
+C 1.210973 -0.838052 -3.062251
+C 1.027290 -0.453617 -4.381057
+C 0.772985 0.873111 -4.684742
+C 0.696922 1.813732 -3.672278
+C -3.172375 -0.587681 -0.702429
+N -1.757510 -0.693152 -0.380101
+C 0.686067 -4.176958 1.665787
+C 0.149719 -3.090055 0.792133
+O 0.747489 -2.633170 -0.162379
+O -1.037780 -2.664511 1.170076
+C 1.189908 0.298998 2.197409
+C 0.078809 1.334748 2.246101
+C -1.111305 0.774318 3.005325
+C 0.566399 2.609931 2.908573
+N -0.409903 1.643344 0.883120
+C 0.406124 2.059611 0.047106
+H 0.585171 3.461504 -1.610543
+H 1.282098 -0.220547 -1.030762
+H 1.401144 -1.866305 -2.795250
+H 1.085405 -1.187127 -5.172102
+H 0.635100 1.179113 -5.712064
+H 0.496889 2.851930 -3.905220
+H -3.515791 -1.511042 -1.169252
+H -3.401705 0.242993 -1.374133
+H -3.737190 -0.445037 0.218781
+H -1.434170 0.156283 0.069939
+H -1.204949 -0.821501 -1.213197
+H -0.034580 -4.988661 1.734295
+H 0.835482 -3.787279 2.671109
+H 1.629381 -4.549382 1.278014
+H -1.351739 -1.896957 0.548134
+H 2.066610 0.692473 1.690819
+H 1.475319 0.024584 3.213263
+H 0.858146 -0.596741 1.681328
+H -1.932350 1.488232 2.994353
+H -0.835869 0.574135 4.040267
+H -1.447451 -0.154428 2.553988
+H -0.228695 3.352983 2.925623
+H 1.418888 3.018160 2.373001
+H 0.868966 2.403563 3.934136
+
+ NOTICES 
+ Not using Davidson 
+ Not using close dist add 
+ Not using ONE_SKIP 
+ Using HESS_TANG 
+ END NOTICES 
+
+ isOpt: 1 use_xyz: 0 
+ in make_frags() 
+  merging: 0/3
+ atom[0] frag: 0 
+ atom[1] frag: 0 
+ atom[2] frag: 0 
+ atom[3] frag: 0 
+ atom[4] frag: 0 
+ atom[5] frag: 0 
+ atom[6] frag: 0 
+ atom[7] frag: 0 
+ atom[8] frag: 1 
+ atom[9] frag: 1 
+ atom[10] frag: 2 
+ atom[11] frag: 2 
+ atom[12] frag: 2 
+ atom[13] frag: 2 
+ atom[14] frag: 0 
+ atom[15] frag: 0 
+ atom[16] frag: 0 
+ atom[17] frag: 0 
+ atom[18] frag: 0 
+ atom[19] frag: 0 
+ atom[20] frag: 0 
+ atom[21] frag: 0 
+ atom[22] frag: 0 
+ atom[23] frag: 0 
+ atom[24] frag: 0 
+ atom[25] frag: 0 
+ atom[26] frag: 1 
+ atom[27] frag: 1 
+ atom[28] frag: 1 
+ atom[29] frag: 1 
+ atom[30] frag: 1 
+ atom[31] frag: 2 
+ atom[32] frag: 2 
+ atom[33] frag: 2 
+ atom[34] frag: 2 
+ atom[35] frag: 0 
+ atom[36] frag: 0 
+ atom[37] frag: 0 
+ atom[38] frag: 0 
+ atom[39] frag: 0 
+ atom[40] frag: 0 
+ atom[41] frag: 0 
+ atom[42] frag: 0 
+ atom[43] frag: 0 
+ nfrags:  3 
+ in bond_frags() 
+ connecting frag 1 to frag 0:  bond pair1 added : 30 19 
+ connecting frag 2 to frag 0:  bond pair1 added : 13 22  bond pair2 added : 14 42  bond pair3 added : 11 26 
+ connecting frag 2 to frag 1:  bond pair1 added : 35 10 
+  deleting angle < 30 degrees: 26-11-12 
+  deleting angle < 30 degrees: 11-26- 8 
+ linear angle (1 of 2): 18 29 9 (167.43) 
+ linear angle (2 of 2): 9 34 13 (177.01) 
+ linear angle: 18 29 9 
+ adding bond via linear_ties(t): 18 9 
+ adding torsion via linear_ties(t): 15 18  9  8 
+ adding torsion via linear_ties(t): 19 18  9  8 
+ adding torsion via linear_ties(t): 15 18  9 30 
+ adding torsion via linear_ties(t): 19 18  9 30 
+ adding torsion via linear_ties(t): 15 18  9 34 
+ adding torsion via linear_ties(t): 19 18  9 34 
+ linear angle: 9 34 13 
+ adding bond via linear_ties(t): 9 13 
+ adding torsion via linear_ties(t):  8  9 13 11 
+ adding torsion via linear_ties(t): 29  9 13 11 
+ adding torsion via linear_ties(t): 30  9 13 11 
+ adding torsion via linear_ties(t):  8  9 13 41 
+ adding torsion via linear_ties(t): 29  9 13 41 
+ adding torsion via linear_ties(t): 30  9 13 41 
+ linear ties complete 
+ isOpt: 1 use_xyz: 0 
+ in make_frags() 
+  merging: 0/3
+ atom[0] frag: 0 
+ atom[1] frag: 0 
+ atom[2] frag: 0 
+ atom[3] frag: 0 
+ atom[4] frag: 0 
+ atom[5] frag: 0 
+ atom[6] frag: 0 
+ atom[7] frag: 0 
+ atom[8] frag: 1 
+ atom[9] frag: 1 
+ atom[10] frag: 2 
+ atom[11] frag: 2 
+ atom[12] frag: 2 
+ atom[13] frag: 2 
+ atom[14] frag: 0 
+ atom[15] frag: 0 
+ atom[16] frag: 0 
+ atom[17] frag: 0 
+ atom[18] frag: 0 
+ atom[19] frag: 0 
+ atom[20] frag: 0 
+ atom[21] frag: 0 
+ atom[22] frag: 0 
+ atom[23] frag: 0 
+ atom[24] frag: 0 
+ atom[25] frag: 0 
+ atom[26] frag: 1 
+ atom[27] frag: 1 
+ atom[28] frag: 1 
+ atom[29] frag: 1 
+ atom[30] frag: 1 
+ atom[31] frag: 2 
+ atom[32] frag: 2 
+ atom[33] frag: 2 
+ atom[34] frag: 2 
+ atom[35] frag: 0 
+ atom[36] frag: 0 
+ atom[37] frag: 0 
+ atom[38] frag: 0 
+ atom[39] frag: 0 
+ atom[40] frag: 0 
+ atom[41] frag: 0 
+ atom[42] frag: 0 
+ atom[43] frag: 0 
+ nfrags:  3 
+ in bond_frags() 
+ connecting frag 1 to frag 0:  bond pair1 added : 30 19 
+ connecting frag 2 to frag 0:  bond pair1 added : 13 22  bond pair2 added : 14 42  bond pair3 added : 11 26 
+ connecting frag 2 to frag 1:  bond pair1 added : 35 10 
+  deleting angle < 30 degrees: 26-11-12 
+  deleting angle < 30 degrees: 11-26- 8 
+ linear angle (1 of 2): 18 29 9 (167.43) 
+ linear angle (2 of 2): 9 34 13 (177.01) 
+ linear angle: 18 29 9 
+ adding bond via linear_ties(t): 18 9 
+ adding torsion via linear_ties(t): 15 18  9  8 
+ adding torsion via linear_ties(t): 19 18  9  8 
+ adding torsion via linear_ties(t): 15 18  9 30 
+ adding torsion via linear_ties(t): 19 18  9 30 
+ adding torsion via linear_ties(t): 15 18  9 34 
+ adding torsion via linear_ties(t): 19 18  9 34 
+ linear angle: 9 34 13 
+ adding bond via linear_ties(t): 9 13 
+ adding torsion via linear_ties(t):  8  9 13 11 
+ adding torsion via linear_ties(t): 29  9 13 11 
+ adding torsion via linear_ties(t): 30  9 13 11 
+ adding torsion via linear_ties(t):  8  9 13 41 
+ adding torsion via linear_ties(t): 29  9 13 41 
+ adding torsion via linear_ties(t): 30  9 13 41 
+ linear ties complete 
+  not using break_planes 
+
+ setting SSM bonds 
+ nbonds: 50 nangles: 87 ntor: 126 
+ added add bond: 2 10 
+ added add bond: 10 12 
+ added add bond: 14 31 
+  deleting angle < 30 degrees: 26-11-12 
+  deleting angle < 30 degrees: 11-26- 8 
+  deleting angle < 30 degrees: 19-10-30 
+  deleting angle < 30 degrees: 10-19-30 
+  deleting angle < 30 degrees: 10-14-35 
+  deleting angle < 30 degrees: 14-10-35 
+  deleting angle < 30 degrees: 12-10-35 
+  deleting angle < 30 degrees: 12-10-14 
+  deleting angle < 30 degrees: 31-14-35 
+  deleting angle < 30 degrees: 31-14-10 
+ printing ic1 ic's 
+
+ printing internals 
+ number of bonds: 53
+ bond  1:  2 to  1:  1.49 
+ bond  2:  3 to  2:  1.48 
+ bond  3:  4 to  3:  1.39 
+ bond  4:  5 to  4:  1.38 
+ bond  5:  6 to  5:  1.39 
+ bond  6:  7 to  6:  1.38 
+ bond  7:  8 to  3:  1.39 
+ bond  8:  8 to  7:  1.38 
+ bond  9: 10 to  9:  1.45 
+ bond 10: 12 to 11:  1.49 
+ bond 11: 13 to 12:  1.22 
+ bond 12: 14 to 12:  1.32 
+ bond 13: 16 to 15:  1.52 
+ bond 14: 17 to 16:  1.52 
+ bond 15: 18 to 16:  1.52 
+ bond 16: 19 to 16:  1.48 
+ bond 17: 20 to  1:  1.33 
+ bond 18: 20 to  2:  1.42 
+ bond 19: 20 to 19:  1.24 
+ bond 20: 21 to  2:  1.09 
+ bond 21: 22 to  4:  1.08 
+ bond 22: 23 to  5:  1.08 
+ bond 23: 24 to  6:  1.08 
+ bond 24: 25 to  7:  1.08 
+ bond 25: 26 to  8:  1.08 
+ bond 26: 27 to  9:  1.09 
+ bond 27: 28 to  9:  1.09 
+ bond 28: 29 to  9:  1.09 
+ bond 29: 30 to 10:  1.01 
+ bond 30: 31 to 10:  1.01 
+ bond 31: 32 to 11:  1.09 
+ bond 32: 33 to 11:  1.09 
+ bond 33: 34 to 11:  1.09 
+ bond 34: 35 to 14:  1.04 
+ bond 35: 36 to 15:  1.09 
+ bond 36: 37 to 15:  1.09 
+ bond 37: 38 to 15:  1.09 
+ bond 38: 39 to 17:  1.09 
+ bond 39: 40 to 17:  1.09 
+ bond 40: 41 to 17:  1.09 
+ bond 41: 42 to 18:  1.09 
+ bond 42: 43 to 18:  1.09 
+ bond 43: 44 to 18:  1.09 
+ bond 44: 30 to 19:  1.98 
+ bond 45: 13 to 22:  2.62 
+ bond 46: 14 to 42:  6.32 
+ bond 47: 11 to 26:  8.97 
+ bond 48: 35 to 10:  1.57 
+ bond 49: 19 to 10:  0.00 
+ bond 50: 10 to 14:  0.00 
+ bond 51:  2 to 10:  0.00 
+ bond 52: 10 to 12:  0.00 
+ bond 53: 14 to 31:  0.00 
+
+ number of angles: 119
+ angle   1:  3  2  1:  116.9 
+ angle   2:  4  3  2:  120.8 
+ angle   3:  5  4  3:  120.0 
+ angle   4:  6  5  4:  120.1 
+ angle   5:  7  6  5:  119.9 
+ angle   6:  8  3  2:  119.5 
+ angle   7:  8  3  4:  119.7 
+ angle   8:  8  7  6:  120.1 
+ angle   9:  7  8  3:  120.1 
+ angle  10: 13 12 11:  123.8 
+ angle  11: 14 12 11:  113.0 
+ angle  12: 14 12 13:  123.2 
+ angle  13: 17 16 15:  109.7 
+ angle  14: 18 16 15:  110.6 
+ angle  15: 18 16 17:  110.1 
+ angle  16: 19 16 15:  110.7 
+ angle  17: 19 16 17:  106.2 
+ angle  18: 19 16 18:  109.4 
+ angle  19: 20  1  2:   60.2 
+ angle  20: 20  2  1:   54.2 
+ angle  21: 20  2  3:  121.3 
+ angle  22:  2 20  1:   65.6 
+ angle  23: 20 19 16:  118.3 
+ angle  24: 19 20  1:  143.3 
+ angle  25: 19 20  2:  151.0 
+ angle  26: 21  2  1:  112.8 
+ angle  27: 21  2  3:  115.6 
+ angle  28: 21  2 20:  120.3 
+ angle  29: 22  4  3:  121.0 
+ angle  30: 22  4  5:  118.9 
+ angle  31: 23  5  4:  118.3 
+ angle  32: 23  5  6:  121.5 
+ angle  33: 24  6  5:  120.1 
+ angle  34: 24  6  7:  120.0 
+ angle  35: 25  7  6:  120.2 
+ angle  36: 25  7  8:  119.7 
+ angle  37: 26  8  3:  119.6 
+ angle  38: 26  8  7:  120.3 
+ angle  39: 27  9 10:  109.9 
+ angle  40: 28  9 10:  113.3 
+ angle  41: 28  9 27:  108.3 
+ angle  42: 29  9 10:  109.0 
+ angle  43: 29  9 27:  108.0 
+ angle  44: 29  9 28:  108.1 
+ angle  45: 30 10  9:  110.3 
+ angle  46: 31 10  9:  111.1 
+ angle  47: 31 10 30:  107.4 
+ angle  48: 32 11 12:  110.0 
+ angle  49: 33 11 12:  109.2 
+ angle  50: 33 11 32:  107.5 
+ angle  51: 34 11 12:  110.6 
+ angle  52: 34 11 32:  110.0 
+ angle  53: 34 11 33:  109.5 
+ angle  54: 35 14 12:  109.9 
+ angle  55: 36 15 16:  111.0 
+ angle  56: 37 15 16:  109.5 
+ angle  57: 37 15 36:  108.3 
+ angle  58: 38 15 16:  110.7 
+ angle  59: 38 15 36:  108.9 
+ angle  60: 38 15 37:  108.4 
+ angle  61: 39 17 16:  110.1 
+ angle  62: 40 17 16:  110.2 
+ angle  63: 40 17 39:  108.7 
+ angle  64: 41 17 16:  110.5 
+ angle  65: 41 17 39:  108.9 
+ angle  66: 41 17 40:  108.4 
+ angle  67: 42 18 16:  110.2 
+ angle  68: 43 18 16:  110.7 
+ angle  69: 43 18 42:  108.9 
+ angle  70: 44 18 16:  109.9 
+ angle  71: 44 18 42:  108.5 
+ angle  72: 44 18 43:  108.5 
+ angle  73: 30 19 16:  113.1 
+ angle  74: 30 19 20:  108.4 
+ angle  75: 19 30 10:  167.4 
+ angle  76: 22 13 12:  135.0 
+ angle  77: 13 22  4:  124.1 
+ angle  78: 42 14 12:  105.8 
+ angle  79: 42 14 35:   60.0 
+ angle  80: 14 42 18:   55.9 
+ angle  81: 26 11 32:  127.6 
+ angle  82: 26 11 33:  107.2 
+ angle  83: 26 11 34:   93.7 
+ angle  84: 35 10  9:  115.9 
+ angle  85: 35 10 30:  107.3 
+ angle  86: 35 10 31:  104.4 
+ angle  87: 10 35 14:  177.0 
+ angle  88: 19 10  9:  118.5 
+ angle  89: 10 19 16:  112.1 
+ angle  90: 10 19 20:  106.0 
+ angle  91: 19 10 31:  101.7 
+ angle  92: 19 10 35:  103.5 
+ angle  93: 14 10  9:  117.0 
+ angle  94: 10 14 12:  108.8 
+ angle  95: 14 10 30:  106.3 
+ angle  96: 14 10 31:  104.1 
+ angle  97: 10 14 42:   58.7 
+ angle  98: 14 10 19:  102.5 
+ angle  99: 10  2  1:   99.8 
+ angle 100: 10  2  3:   72.3 
+ angle 101:  2 10  9:  119.2 
+ angle 102: 10  2 20:   56.6 
+ angle 103: 10  2 21:  134.3 
+ angle 104:  2 10 30:   42.6 
+ angle 105:  2 10 31:   65.3 
+ angle 106:  2 10 35:  123.8 
+ angle 107:  2 10 19:   38.6 
+ angle 108:  2 10 14:  122.6 
+ angle 109: 12 10  9:  134.2 
+ angle 110: 10 12 11:  161.7 
+ angle 111: 10 12 13:   74.4 
+ angle 112: 10 12 14:   48.9 
+ angle 113: 12 10 30:  105.6 
+ angle 114: 12 10 31:   83.3 
+ angle 115: 12 10 19:   99.1 
+ angle 116: 12 10  2:  106.4 
+ angle 117: 31 14 12:   91.2 
+ angle 118: 14 31 10:   57.0 
+ angle 119: 31 14 42:   69.2 
+
+ number of torsions: 227
+ torsion   1:  4  3  2  1:   40.6 
+ torsion   2:  5  4  3  2:  177.4 
+ torsion   3:  6  5  4  3:    0.2 
+ torsion   4:  7  6  5  4:    0.1 
+ torsion   5:  8  3  2  1: -141.6 
+ torsion   6:  8  3  4  5:   -0.4 
+ torsion   7:  8  7  6  5:   -0.3 
+ torsion   8:  7  8  3  2: -177.6 
+ torsion   9:  7  8  3  4:    0.2 
+ torsion  10:  3  8  7  6:    0.1 
+ torsion  11: 20  1  2  3: -110.6 
+ torsion  12: 20  2  3  4:  -22.2 
+ torsion  13: 20  2  3  8:  155.7 
+ torsion  14:  1 20  2  3:  102.5 
+ torsion  15: 20 19 16 15:  -57.6 
+ torsion  16: 20 19 16 17: -176.6 
+ torsion  17: 20 19 16 18:   64.6 
+ torsion  18: 19 20  1  2:  175.1 
+ torsion  19:  1 20 19 16:    2.4 
+ torsion  20: 19 20  2  1: -174.0 
+ torsion  21: 19 20  2  3:  -71.5 
+ torsion  22:  2 20 19 16:  173.2 
+ torsion  23: 21  2  1 20:  111.8 
+ torsion  24: 21  2  3  4:  177.0 
+ torsion  25: 21  2  3  8:   -5.2 
+ torsion  26: 21  2 20  1:  -97.6 
+ torsion  27: 21  2 20 19:   88.4 
+ torsion  28: 22  4  3  2:   -2.3 
+ torsion  29: 22  4  3  8:  179.9 
+ torsion  30: 22  4  5  6:  179.9 
+ torsion  31: 23  5  4  3: -179.1 
+ torsion  32: 23  5  4 22:    0.6 
+ torsion  33: 23  5  6  7:  179.4 
+ torsion  34: 24  6  5  4:  179.9 
+ torsion  35: 24  6  5 23:   -0.8 
+ torsion  36: 24  6  7  8:  179.9 
+ torsion  37: 25  7  6  5:  179.6 
+ torsion  38: 25  7  6 24:   -0.2 
+ torsion  39: 25  7  8  3: -179.8 
+ torsion  40: 26  8  3  2:    2.4 
+ torsion  41: 26  8  3  4: -179.8 
+ torsion  42: 26  8  7  6: -179.9 
+ torsion  43: 26  8  7 25:    0.2 
+ torsion  44: 30 10  9 27: -179.0 
+ torsion  45: 30 10  9 28:   59.7 
+ torsion  46: 30 10  9 29:  -60.8 
+ torsion  47: 31 10  9 27:   62.1 
+ torsion  48: 31 10  9 28:  -59.2 
+ torsion  49: 31 10  9 29: -179.7 
+ torsion  50: 32 11 12 13: -126.6 
+ torsion  51: 32 11 12 14:   54.0 
+ torsion  52: 33 11 12 13:  115.7 
+ torsion  53: 33 11 12 14:  -63.7 
+ torsion  54: 34 11 12 13:   -4.9 
+ torsion  55: 34 11 12 14:  175.8 
+ torsion  56: 35 14 12 11:  178.5 
+ torsion  57: 35 14 12 13:   -0.8 
+ torsion  58: 36 15 16 17: -177.9 
+ torsion  59: 36 15 16 18:  -56.2 
+ torsion  60: 36 15 16 19:   65.3 
+ torsion  61: 37 15 16 17:  -58.3 
+ torsion  62: 37 15 16 18:   63.3 
+ torsion  63: 37 15 16 19: -175.2 
+ torsion  64: 38 15 16 17:   61.1 
+ torsion  65: 38 15 16 18: -177.3 
+ torsion  66: 38 15 16 19:  -55.8 
+ torsion  67: 39 17 16 15: -176.7 
+ torsion  68: 39 17 16 18:   61.4 
+ torsion  69: 39 17 16 19:  -57.0 
+ torsion  70: 40 17 16 15:   63.4 
+ torsion  71: 40 17 16 18:  -58.6 
+ torsion  72: 40 17 16 19: -176.9 
+ torsion  73: 41 17 16 15:  -56.4 
+ torsion  74: 41 17 16 18: -178.3 
+ torsion  75: 41 17 16 19:   63.3 
+ torsion  76: 42 18 16 15:  179.1 
+ torsion  77: 42 18 16 17:  -59.5 
+ torsion  78: 42 18 16 19:   56.8 
+ torsion  79: 43 18 16 15:   58.5 
+ torsion  80: 43 18 16 17:  179.9 
+ torsion  81: 43 18 16 19:  -63.7 
+ torsion  82: 44 18 16 15:  -61.3 
+ torsion  83: 44 18 16 17:   60.1 
+ torsion  84: 44 18 16 19:  176.4 
+ torsion  85: 30 19 16 15:   70.6 
+ torsion  86: 30 19 16 17:  -48.4 
+ torsion  87: 30 19 16 18: -167.2 
+ torsion  88: 30 19 20  1: -128.0 
+ torsion  89: 30 19 20  2:   42.8 
+ torsion  90: 19 30 10  9: -168.8 
+ torsion  91: 19 30 10 31:  -47.6 
+ torsion  92: 10 30 19 16:  -77.4 
+ torsion  93: 10 30 19 20:   55.8 
+ torsion  94: 22 13 12 11: -132.6 
+ torsion  95: 22 13 12 14:   46.7 
+ torsion  96: 13 22  4  3:  152.1 
+ torsion  97: 13 22  4  5:  -27.7 
+ torsion  98:  4 22 13 12: -132.1 
+ torsion  99: 42 14 12 11:  115.3 
+ torsion 100: 42 14 12 13:  -64.1 
+ torsion 101: 14 42 18 16:    8.4 
+ torsion 102: 14 42 18 43:  130.0 
+ torsion 103: 14 42 18 44: -112.1 
+ torsion 104: 18 42 14 12:  -23.4 
+ torsion 105: 18 42 14 35: -127.6 
+ torsion 106: 35 10  9 27:  -56.8 
+ torsion 107: 35 10  9 28: -178.2 
+ torsion 108: 35 10  9 29:   61.4 
+ torsion 109: 35 10 30 19:   64.1 
+ torsion 110: 10 35 14 12:  -53.5 
+ torsion 111: 10 35 14 42:   43.7 
+ torsion 112: 14 35 10  9: -162.3 
+ torsion 113: 14 35 10 30:  -38.5 
+ torsion 114: 14 35 10 31:   75.2 
+ torsion 115: 19 10  9 27:  179.2 
+ torsion 116: 19 10  9 28:   57.9 
+ torsion 117: 19 10  9 29:  -62.6 
+ torsion 118: 10 19 16 15:   66.1 
+ torsion 119: 10 19 16 17:  -52.9 
+ torsion 120: 10 19 16 18: -171.7 
+ torsion 121: 16 19 10  9:  116.3 
+ torsion 122: 10 19 20  1: -124.3 
+ torsion 123: 10 19 20  2:   46.5 
+ torsion 124: 20 19 10  9: -113.4 
+ torsion 125: 31 10 19 16: -121.7 
+ torsion 126: 31 10 19 20:    8.6 
+ torsion 127: 19 10 35 14:  -30.8 
+ torsion 128: 35 10 19 16:  -13.6 
+ torsion 129: 35 10 19 20:  116.7 
+ torsion 130: 14 10  9 27:  -57.3 
+ torsion 131: 14 10  9 28: -178.6 
+ torsion 132: 14 10  9 29:   61.0 
+ torsion 133: 10 14 12 11:  177.0 
+ torsion 134: 10 14 12 13:   -2.4 
+ torsion 135: 12 14 10  9:  144.9 
+ torsion 136: 14 10 30 19:   63.3 
+ torsion 137: 30 10 14 12:  -91.3 
+ torsion 138: 31 10 14 12:   22.0 
+ torsion 139: 10 14 42 18: -126.1 
+ torsion 140: 42 14 10  9: -117.6 
+ torsion 141: 42 14 10 30:    6.2 
+ torsion 142: 42 14 10 31:  119.4 
+ torsion 143: 14 10 19 16:  -14.2 
+ torsion 144: 14 10 19 20:  116.1 
+ torsion 145: 19 10 14 12:  -83.6 
+ torsion 146: 19 10 14 42:   13.8 
+ torsion 147: 10  2  1 20:  -35.6 
+ torsion 148: 10  2  3  4:  -51.6 
+ torsion 149: 10  2  3  8:  126.2 
+ torsion 150:  2 10  9 27:  134.8 
+ torsion 151:  2 10  9 28:   13.5 
+ torsion 152:  2 10  9 29: -107.0 
+ torsion 153:  9 10  2  1:  145.9 
+ torsion 154:  9 10  2  3:  -98.8 
+ torsion 155: 10  2 20  1:  136.6 
+ torsion 156: 10  2 20 19:  -37.3 
+ torsion 157: 20  2 10  9:  111.5 
+ torsion 158: 21  2 10  9:    9.9 
+ torsion 159:  2 10 30 19:  -57.3 
+ torsion 160: 30 10  2  1:   57.0 
+ torsion 161: 30 10  2  3:  172.3 
+ torsion 162: 30 10  2 20:   22.6 
+ torsion 163: 30 10  2 21:  -78.9 
+ torsion 164: 31 10  2  1: -112.8 
+ torsion 165: 31 10  2  3:    2.5 
+ torsion 166: 31 10  2 20: -147.2 
+ torsion 167: 31 10  2 21:  111.3 
+ torsion 168:  2 10 35 14:    5.5 
+ torsion 169: 35 10  2  1:  -21.5 
+ torsion 170: 35 10  2  3:   93.8 
+ torsion 171: 35 10  2 20:  -55.9 
+ torsion 172: 35 10  2 21: -157.4 
+ torsion 173:  2 10 19 16: -141.6 
+ torsion 174:  2 10 19 20:  -11.2 
+ torsion 175: 19 10  2  1:   45.8 
+ torsion 176: 19 10  2  3:  161.1 
+ torsion 177: 19 10  2 20:   11.3 
+ torsion 178: 19 10  2 21:  -90.2 
+ torsion 179:  2 10 14 12:  -47.5 
+ torsion 180:  2 10 14 42:   49.9 
+ torsion 181: 14 10  2  1:  -21.4 
+ torsion 182: 14 10  2  3:   93.9 
+ torsion 183: 14 10  2 20:  -55.8 
+ torsion 184: 14 10  2 21: -157.3 
+ torsion 185: 12 10  9 27:  -39.5 
+ torsion 186: 12 10  9 28: -160.8 
+ torsion 187: 12 10  9 29:   78.7 
+ torsion 188: 10 12 11 32:   61.2 
+ torsion 189: 10 12 11 33:  -56.4 
+ torsion 190: 10 12 11 34: -177.0 
+ torsion 191: 11 12 10  9:  -54.4 
+ torsion 192: 10 12 13 22:   44.9 
+ torsion 193: 13 12 10  9:  132.4 
+ torsion 194: 10 12 14 35:    1.5 
+ torsion 195: 10 12 14 42:  -61.7 
+ torsion 196: 14 12 10  9:  -45.6 
+ torsion 197: 12 10 30 19:   40.1 
+ torsion 198: 30 10 12 11:   86.4 
+ torsion 199: 30 10 12 13:  -86.9 
+ torsion 200: 30 10 12 14:   95.2 
+ torsion 201: 31 10 12 11: -167.4 
+ torsion 202: 31 10 12 13:   19.4 
+ torsion 203: 31 10 12 14: -158.6 
+ torsion 204: 12 10 19 16:  -36.7 
+ torsion 205: 12 10 19 20:   93.6 
+ torsion 206: 19 10 12 11:   91.8 
+ torsion 207: 19 10 12 13:  -81.4 
+ torsion 208: 19 10 12 14:  100.6 
+ torsion 209: 12 10  2  1:  -38.4 
+ torsion 210: 12 10  2  3:   77.0 
+ torsion 211: 12 10  2 20:  -72.8 
+ torsion 212: 12 10  2 21: -174.3 
+ torsion 213:  2 10 12 11:  130.8 
+ torsion 214:  2 10 12 13:  -42.4 
+ torsion 215:  2 10 12 14:  139.6 
+ torsion 216: 31 14 12 11: -176.0 
+ torsion 217: 31 14 12 13:    4.6 
+ torsion 218: 31 14 12 10:    7.0 
+ torsion 219: 14 31 10  9: -126.8 
+ torsion 220: 14 31 10 30:  112.5 
+ torsion 221: 14 31 10 35:   -1.2 
+ torsion 222: 14 31 10 19:  106.2 
+ torsion 223: 14 31 10  2:  119.7 
+ torsion 224: 14 31 10 12:    8.2 
+ torsion 225: 10 31 14 12: -159.2 
+ torsion 226: 31 14 42 18: -108.5 
+ torsion 227: 42 14 31 10:  -52.8 
+
+ number of improper torsions: 9
+ imptor  1:  2  8  3  4: 177.8 
+ imptor  2: 13 14 12 11: 179.4 
+ imptor  3:  1 19 20  2: 170.8 
+ imptor  4:  5 22  4  3: 179.7 
+ imptor  5:  6 23  5  4: 179.3 
+ imptor  6:  5 24  6  7: 179.8 
+ imptor  7:  6 25  7  8: 179.9 
+ imptor  8:  3 26  8  7: 180.0 
+ imptor  9:  9 19 10 30: -12.0 
+
+ number of nonbonds: 786
+
+ ic1.nbonds: 53 ic2.nbonds: 50 
+ saving bond union: 53  saving angle union: 119  saving torsion union: 227  total number of coordinates: 399 
+
+
+ actual IC's 
+
+ printing internals 
+ number of bonds: 53
+ bond  1:  2 to  1:  1.49 
+ bond  2:  3 to  2:  1.48 
+ bond  3:  4 to  3:  1.39 
+ bond  4:  5 to  4:  1.38 
+ bond  5:  6 to  5:  1.39 
+ bond  6:  7 to  6:  1.38 
+ bond  7:  8 to  3:  1.39 
+ bond  8:  8 to  7:  1.38 
+ bond  9: 10 to  9:  1.45 
+ bond 10: 12 to 11:  1.49 
+ bond 11: 13 to 12:  1.22 
+ bond 12: 14 to 12:  1.32 
+ bond 13: 16 to 15:  1.52 
+ bond 14: 17 to 16:  1.52 
+ bond 15: 18 to 16:  1.52 
+ bond 16: 19 to 16:  1.48 
+ bond 17: 20 to  1:  1.33 
+ bond 18: 20 to  2:  1.42 
+ bond 19: 20 to 19:  1.24 
+ bond 20: 21 to  2:  1.09 
+ bond 21: 22 to  4:  1.08 
+ bond 22: 23 to  5:  1.08 
+ bond 23: 24 to  6:  1.08 
+ bond 24: 25 to  7:  1.08 
+ bond 25: 26 to  8:  1.08 
+ bond 26: 27 to  9:  1.09 
+ bond 27: 28 to  9:  1.09 
+ bond 28: 29 to  9:  1.09 
+ bond 29: 30 to 10:  1.01 
+ bond 30: 31 to 10:  1.01 
+ bond 31: 32 to 11:  1.09 
+ bond 32: 33 to 11:  1.09 
+ bond 33: 34 to 11:  1.09 
+ bond 34: 35 to 14:  1.04 
+ bond 35: 36 to 15:  1.09 
+ bond 36: 37 to 15:  1.09 
+ bond 37: 38 to 15:  1.09 
+ bond 38: 39 to 17:  1.09 
+ bond 39: 40 to 17:  1.09 
+ bond 40: 41 to 17:  1.09 
+ bond 41: 42 to 18:  1.09 
+ bond 42: 43 to 18:  1.09 
+ bond 43: 44 to 18:  1.09 
+ bond 44: 30 to 19:  1.98 
+ bond 45: 13 to 22:  2.62 
+ bond 46: 14 to 42:  6.32 
+ bond 47: 11 to 26:  8.97 
+ bond 48: 35 to 10:  1.57 
+ bond 49: 19 to 10:  2.98 
+ bond 50: 10 to 14:  2.61 
+ bond 51:  2 to 10:  4.10 
+ bond 52: 10 to 12:  3.28 
+ bond 53: 14 to 31:  3.02 
+
+ number of angles: 119
+ angle   1:  3  2  1:  116.9 
+ angle   2:  4  3  2:  120.8 
+ angle   3:  5  4  3:  120.0 
+ angle   4:  6  5  4:  120.1 
+ angle   5:  7  6  5:  119.9 
+ angle   6:  8  3  2:  119.5 
+ angle   7:  8  3  4:  119.7 
+ angle   8:  8  7  6:  120.1 
+ angle   9:  7  8  3:  120.1 
+ angle  10: 13 12 11:  123.8 
+ angle  11: 14 12 11:  113.0 
+ angle  12: 14 12 13:  123.2 
+ angle  13: 17 16 15:  109.7 
+ angle  14: 18 16 15:  110.6 
+ angle  15: 18 16 17:  110.1 
+ angle  16: 19 16 15:  110.7 
+ angle  17: 19 16 17:  106.2 
+ angle  18: 19 16 18:  109.4 
+ angle  19: 20  1  2:   60.2 
+ angle  20: 20  2  1:   54.2 
+ angle  21: 20  2  3:  121.3 
+ angle  22:  2 20  1:   65.6 
+ angle  23: 20 19 16:  118.3 
+ angle  24: 19 20  1:  143.3 
+ angle  25: 19 20  2:  151.0 
+ angle  26: 21  2  1:  112.8 
+ angle  27: 21  2  3:  115.6 
+ angle  28: 21  2 20:  120.3 
+ angle  29: 22  4  3:  121.0 
+ angle  30: 22  4  5:  118.9 
+ angle  31: 23  5  4:  118.3 
+ angle  32: 23  5  6:  121.5 
+ angle  33: 24  6  5:  120.1 
+ angle  34: 24  6  7:  120.0 
+ angle  35: 25  7  6:  120.2 
+ angle  36: 25  7  8:  119.7 
+ angle  37: 26  8  3:  119.6 
+ angle  38: 26  8  7:  120.3 
+ angle  39: 27  9 10:  109.9 
+ angle  40: 28  9 10:  113.3 
+ angle  41: 28  9 27:  108.3 
+ angle  42: 29  9 10:  109.0 
+ angle  43: 29  9 27:  108.0 
+ angle  44: 29  9 28:  108.1 
+ angle  45: 30 10  9:  110.3 
+ angle  46: 31 10  9:  111.1 
+ angle  47: 31 10 30:  107.4 
+ angle  48: 32 11 12:  110.0 
+ angle  49: 33 11 12:  109.2 
+ angle  50: 33 11 32:  107.5 
+ angle  51: 34 11 12:  110.6 
+ angle  52: 34 11 32:  110.0 
+ angle  53: 34 11 33:  109.5 
+ angle  54: 35 14 12:  109.9 
+ angle  55: 36 15 16:  111.0 
+ angle  56: 37 15 16:  109.5 
+ angle  57: 37 15 36:  108.3 
+ angle  58: 38 15 16:  110.7 
+ angle  59: 38 15 36:  108.9 
+ angle  60: 38 15 37:  108.4 
+ angle  61: 39 17 16:  110.1 
+ angle  62: 40 17 16:  110.2 
+ angle  63: 40 17 39:  108.7 
+ angle  64: 41 17 16:  110.5 
+ angle  65: 41 17 39:  108.9 
+ angle  66: 41 17 40:  108.4 
+ angle  67: 42 18 16:  110.2 
+ angle  68: 43 18 16:  110.7 
+ angle  69: 43 18 42:  108.9 
+ angle  70: 44 18 16:  109.9 
+ angle  71: 44 18 42:  108.5 
+ angle  72: 44 18 43:  108.5 
+ angle  73: 30 19 16:  113.1 
+ angle  74: 30 19 20:  108.4 
+ angle  75: 19 30 10:  167.4 
+ angle  76: 22 13 12:  135.0 
+ angle  77: 13 22  4:  124.1 
+ angle  78: 42 14 12:  105.8 
+ angle  79: 42 14 35:   60.0 
+ angle  80: 14 42 18:   55.9 
+ angle  81: 26 11 32:  127.6 
+ angle  82: 26 11 33:  107.2 
+ angle  83: 26 11 34:   93.7 
+ angle  84: 35 10  9:  115.9 
+ angle  85: 35 10 30:  107.3 
+ angle  86: 35 10 31:  104.4 
+ angle  87: 10 35 14:  177.0 
+ angle  88: 19 10  9:  118.5 
+ angle  89: 10 19 16:  112.1 
+ angle  90: 10 19 20:  106.0 
+ angle  91: 19 10 31:  101.7 
+ angle  92: 19 10 35:  103.5 
+ angle  93: 14 10  9:  117.0 
+ angle  94: 10 14 12:  108.8 
+ angle  95: 14 10 30:  106.3 
+ angle  96: 14 10 31:  104.1 
+ angle  97: 10 14 42:   58.7 
+ angle  98: 14 10 19:  102.5 
+ angle  99: 10  2  1:   99.8 
+ angle 100: 10  2  3:   72.3 
+ angle 101:  2 10  9:  119.2 
+ angle 102: 10  2 20:   56.6 
+ angle 103: 10  2 21:  134.3 
+ angle 104:  2 10 30:   42.6 
+ angle 105:  2 10 31:   65.3 
+ angle 106:  2 10 35:  123.8 
+ angle 107:  2 10 19:   38.6 
+ angle 108:  2 10 14:  122.6 
+ angle 109: 12 10  9:  134.2 
+ angle 110: 10 12 11:  161.7 
+ angle 111: 10 12 13:   74.4 
+ angle 112: 10 12 14:   48.9 
+ angle 113: 12 10 30:  105.6 
+ angle 114: 12 10 31:   83.3 
+ angle 115: 12 10 19:   99.1 
+ angle 116: 12 10  2:  106.4 
+ angle 117: 31 14 12:   91.2 
+ angle 118: 14 31 10:   57.0 
+ angle 119: 31 14 42:   69.2 
+
+ number of torsions: 227
+ torsion   1:  4  3  2  1:   40.6 
+ torsion   2:  5  4  3  2:  177.4 
+ torsion   3:  6  5  4  3:    0.2 
+ torsion   4:  7  6  5  4:    0.1 
+ torsion   5:  8  3  2  1: -141.6 
+ torsion   6:  8  3  4  5:   -0.4 
+ torsion   7:  8  7  6  5:   -0.3 
+ torsion   8:  7  8  3  2: -177.6 
+ torsion   9:  7  8  3  4:    0.2 
+ torsion  10:  3  8  7  6:    0.1 
+ torsion  11: 20  1  2  3: -110.6 
+ torsion  12: 20  2  3  4:  -22.2 
+ torsion  13: 20  2  3  8:  155.7 
+ torsion  14:  1 20  2  3:  102.5 
+ torsion  15: 20 19 16 15:  -57.6 
+ torsion  16: 20 19 16 17: -176.6 
+ torsion  17: 20 19 16 18:   64.6 
+ torsion  18: 19 20  1  2:  175.1 
+ torsion  19:  1 20 19 16:    2.4 
+ torsion  20: 19 20  2  1: -174.0 
+ torsion  21: 19 20  2  3:  -71.5 
+ torsion  22:  2 20 19 16:  173.2 
+ torsion  23: 21  2  1 20:  111.8 
+ torsion  24: 21  2  3  4:  177.0 
+ torsion  25: 21  2  3  8:   -5.2 
+ torsion  26: 21  2 20  1:  -97.6 
+ torsion  27: 21  2 20 19:   88.4 
+ torsion  28: 22  4  3  2:   -2.3 
+ torsion  29: 22  4  3  8:  179.9 
+ torsion  30: 22  4  5  6:  179.9 
+ torsion  31: 23  5  4  3: -179.1 
+ torsion  32: 23  5  4 22:    0.6 
+ torsion  33: 23  5  6  7:  179.4 
+ torsion  34: 24  6  5  4:  179.9 
+ torsion  35: 24  6  5 23:   -0.8 
+ torsion  36: 24  6  7  8:  179.9 
+ torsion  37: 25  7  6  5:  179.6 
+ torsion  38: 25  7  6 24:   -0.2 
+ torsion  39: 25  7  8  3: -179.8 
+ torsion  40: 26  8  3  2:    2.4 
+ torsion  41: 26  8  3  4: -179.8 
+ torsion  42: 26  8  7  6: -179.9 
+ torsion  43: 26  8  7 25:    0.2 
+ torsion  44: 30 10  9 27: -179.0 
+ torsion  45: 30 10  9 28:   59.7 
+ torsion  46: 30 10  9 29:  -60.8 
+ torsion  47: 31 10  9 27:   62.1 
+ torsion  48: 31 10  9 28:  -59.2 
+ torsion  49: 31 10  9 29: -179.7 
+ torsion  50: 32 11 12 13: -126.6 
+ torsion  51: 32 11 12 14:   54.0 
+ torsion  52: 33 11 12 13:  115.7 
+ torsion  53: 33 11 12 14:  -63.7 
+ torsion  54: 34 11 12 13:   -4.9 
+ torsion  55: 34 11 12 14:  175.8 
+ torsion  56: 35 14 12 11:  178.5 
+ torsion  57: 35 14 12 13:   -0.8 
+ torsion  58: 36 15 16 17: -177.9 
+ torsion  59: 36 15 16 18:  -56.2 
+ torsion  60: 36 15 16 19:   65.3 
+ torsion  61: 37 15 16 17:  -58.3 
+ torsion  62: 37 15 16 18:   63.3 
+ torsion  63: 37 15 16 19: -175.2 
+ torsion  64: 38 15 16 17:   61.1 
+ torsion  65: 38 15 16 18: -177.3 
+ torsion  66: 38 15 16 19:  -55.8 
+ torsion  67: 39 17 16 15: -176.7 
+ torsion  68: 39 17 16 18:   61.4 
+ torsion  69: 39 17 16 19:  -57.0 
+ torsion  70: 40 17 16 15:   63.4 
+ torsion  71: 40 17 16 18:  -58.6 
+ torsion  72: 40 17 16 19: -176.9 
+ torsion  73: 41 17 16 15:  -56.4 
+ torsion  74: 41 17 16 18: -178.3 
+ torsion  75: 41 17 16 19:   63.3 
+ torsion  76: 42 18 16 15:  179.1 
+ torsion  77: 42 18 16 17:  -59.5 
+ torsion  78: 42 18 16 19:   56.8 
+ torsion  79: 43 18 16 15:   58.5 
+ torsion  80: 43 18 16 17:  179.9 
+ torsion  81: 43 18 16 19:  -63.7 
+ torsion  82: 44 18 16 15:  -61.3 
+ torsion  83: 44 18 16 17:   60.1 
+ torsion  84: 44 18 16 19:  176.4 
+ torsion  85: 30 19 16 15:   70.6 
+ torsion  86: 30 19 16 17:  -48.4 
+ torsion  87: 30 19 16 18: -167.2 
+ torsion  88: 30 19 20  1: -128.0 
+ torsion  89: 30 19 20  2:   42.8 
+ torsion  90: 19 30 10  9: -168.8 
+ torsion  91: 19 30 10 31:  -47.6 
+ torsion  92: 10 30 19 16:  -77.4 
+ torsion  93: 10 30 19 20:   55.8 
+ torsion  94: 22 13 12 11: -132.6 
+ torsion  95: 22 13 12 14:   46.7 
+ torsion  96: 13 22  4  3:  152.1 
+ torsion  97: 13 22  4  5:  -27.7 
+ torsion  98:  4 22 13 12: -132.1 
+ torsion  99: 42 14 12 11:  115.3 
+ torsion 100: 42 14 12 13:  -64.1 
+ torsion 101: 14 42 18 16:    8.4 
+ torsion 102: 14 42 18 43:  130.0 
+ torsion 103: 14 42 18 44: -112.1 
+ torsion 104: 18 42 14 12:  -23.4 
+ torsion 105: 18 42 14 35: -127.6 
+ torsion 106: 35 10  9 27:  -56.8 
+ torsion 107: 35 10  9 28: -178.2 
+ torsion 108: 35 10  9 29:   61.4 
+ torsion 109: 35 10 30 19:   64.1 
+ torsion 110: 10 35 14 12:  -53.5 
+ torsion 111: 10 35 14 42:   43.7 
+ torsion 112: 14 35 10  9: -162.3 
+ torsion 113: 14 35 10 30:  -38.5 
+ torsion 114: 14 35 10 31:   75.2 
+ torsion 115: 19 10  9 27:  179.2 
+ torsion 116: 19 10  9 28:   57.9 
+ torsion 117: 19 10  9 29:  -62.6 
+ torsion 118: 10 19 16 15:   66.1 
+ torsion 119: 10 19 16 17:  -52.9 
+ torsion 120: 10 19 16 18: -171.7 
+ torsion 121: 16 19 10  9:  116.3 
+ torsion 122: 10 19 20  1: -124.3 
+ torsion 123: 10 19 20  2:   46.5 
+ torsion 124: 20 19 10  9: -113.4 
+ torsion 125: 31 10 19 16: -121.7 
+ torsion 126: 31 10 19 20:    8.6 
+ torsion 127: 19 10 35 14:  -30.8 
+ torsion 128: 35 10 19 16:  -13.6 
+ torsion 129: 35 10 19 20:  116.7 
+ torsion 130: 14 10  9 27:  -57.3 
+ torsion 131: 14 10  9 28: -178.6 
+ torsion 132: 14 10  9 29:   61.0 
+ torsion 133: 10 14 12 11:  177.0 
+ torsion 134: 10 14 12 13:   -2.4 
+ torsion 135: 12 14 10  9:  144.9 
+ torsion 136: 14 10 30 19:   63.3 
+ torsion 137: 30 10 14 12:  -91.3 
+ torsion 138: 31 10 14 12:   22.0 
+ torsion 139: 10 14 42 18: -126.1 
+ torsion 140: 42 14 10  9: -117.6 
+ torsion 141: 42 14 10 30:    6.2 
+ torsion 142: 42 14 10 31:  119.4 
+ torsion 143: 14 10 19 16:  -14.2 
+ torsion 144: 14 10 19 20:  116.1 
+ torsion 145: 19 10 14 12:  -83.6 
+ torsion 146: 19 10 14 42:   13.8 
+ torsion 147: 10  2  1 20:  -35.6 
+ torsion 148: 10  2  3  4:  -51.6 
+ torsion 149: 10  2  3  8:  126.2 
+ torsion 150:  2 10  9 27:  134.8 
+ torsion 151:  2 10  9 28:   13.5 
+ torsion 152:  2 10  9 29: -107.0 
+ torsion 153:  9 10  2  1:  145.9 
+ torsion 154:  9 10  2  3:  -98.8 
+ torsion 155: 10  2 20  1:  136.6 
+ torsion 156: 10  2 20 19:  -37.3 
+ torsion 157: 20  2 10  9:  111.5 
+ torsion 158: 21  2 10  9:    9.9 
+ torsion 159:  2 10 30 19:  -57.3 
+ torsion 160: 30 10  2  1:   57.0 
+ torsion 161: 30 10  2  3:  172.3 
+ torsion 162: 30 10  2 20:   22.6 
+ torsion 163: 30 10  2 21:  -78.9 
+ torsion 164: 31 10  2  1: -112.8 
+ torsion 165: 31 10  2  3:    2.5 
+ torsion 166: 31 10  2 20: -147.2 
+ torsion 167: 31 10  2 21:  111.3 
+ torsion 168:  2 10 35 14:    5.5 
+ torsion 169: 35 10  2  1:  -21.5 
+ torsion 170: 35 10  2  3:   93.8 
+ torsion 171: 35 10  2 20:  -55.9 
+ torsion 172: 35 10  2 21: -157.4 
+ torsion 173:  2 10 19 16: -141.6 
+ torsion 174:  2 10 19 20:  -11.2 
+ torsion 175: 19 10  2  1:   45.8 
+ torsion 176: 19 10  2  3:  161.1 
+ torsion 177: 19 10  2 20:   11.3 
+ torsion 178: 19 10  2 21:  -90.2 
+ torsion 179:  2 10 14 12:  -47.5 
+ torsion 180:  2 10 14 42:   49.9 
+ torsion 181: 14 10  2  1:  -21.4 
+ torsion 182: 14 10  2  3:   93.9 
+ torsion 183: 14 10  2 20:  -55.8 
+ torsion 184: 14 10  2 21: -157.3 
+ torsion 185: 12 10  9 27:  -39.5 
+ torsion 186: 12 10  9 28: -160.8 
+ torsion 187: 12 10  9 29:   78.7 
+ torsion 188: 10 12 11 32:   61.2 
+ torsion 189: 10 12 11 33:  -56.4 
+ torsion 190: 10 12 11 34: -177.0 
+ torsion 191: 11 12 10  9:  -54.4 
+ torsion 192: 10 12 13 22:   44.9 
+ torsion 193: 13 12 10  9:  132.4 
+ torsion 194: 10 12 14 35:    1.5 
+ torsion 195: 10 12 14 42:  -61.7 
+ torsion 196: 14 12 10  9:  -45.6 
+ torsion 197: 12 10 30 19:   40.1 
+ torsion 198: 30 10 12 11:   86.4 
+ torsion 199: 30 10 12 13:  -86.9 
+ torsion 200: 30 10 12 14:   95.2 
+ torsion 201: 31 10 12 11: -167.4 
+ torsion 202: 31 10 12 13:   19.4 
+ torsion 203: 31 10 12 14: -158.6 
+ torsion 204: 12 10 19 16:  -36.7 
+ torsion 205: 12 10 19 20:   93.6 
+ torsion 206: 19 10 12 11:   91.8 
+ torsion 207: 19 10 12 13:  -81.4 
+ torsion 208: 19 10 12 14:  100.6 
+ torsion 209: 12 10  2  1:  -38.4 
+ torsion 210: 12 10  2  3:   77.0 
+ torsion 211: 12 10  2 20:  -72.8 
+ torsion 212: 12 10  2 21: -174.3 
+ torsion 213:  2 10 12 11:  130.8 
+ torsion 214:  2 10 12 13:  -42.4 
+ torsion 215:  2 10 12 14:  139.6 
+ torsion 216: 31 14 12 11: -176.0 
+ torsion 217: 31 14 12 13:    4.6 
+ torsion 218: 31 14 12 10:    7.0 
+ torsion 219: 14 31 10  9: -126.8 
+ torsion 220: 14 31 10 30:  112.5 
+ torsion 221: 14 31 10 35:   -1.2 
+ torsion 222: 14 31 10 19:  106.2 
+ torsion 223: 14 31 10  2:  119.7 
+ torsion 224: 14 31 10 12:    8.2 
+ torsion 225: 10 31 14 12: -159.2 
+ torsion 226: 31 14 42 18: -108.5 
+ torsion 227: 42 14 31 10:  -52.8 
+
+ number of improper torsions: 0
+
+ number of nonbonds: 0
+
+
+ ic1.nbonds: 43 ic2.nbonds: 43 
+ saving bond union: 43  saving angle union: 72  saving torsion union: 84  total number of coordinates: 199 
+
+ Number of OpenMP threads: 1 
+
+
+ ---- Now preparing gradients ---- 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+  grad initiated: ASE mode 
+ ---- Done preparing gradients ---- 
+
+
+
+ Begin Growing the String 
+
+ in add_linear 
+
+ creating R node: 1     iR,iP: 0 29 wR,wP: 1 -1 iN: 1 
+ bond 2 10 d0: 1.189 diff: 2.915 
+ bond 10 12 d0: 1.189 diff: 2.090 
+ bond 14 31 d0: 1.054 diff: 1.964 
+ bond 19 30 d0: 1.057 diff: 0.923 
+ bond 1 2 d0: 6.640 diff: -1.200 
+ bond 10 30 d0: 5.920 diff: -1.200 
+ bond 10 31 d0: 5.920 diff: -1.200 
+ bond 12 14 d0: 6.640 diff: -1.200 
+ bdist: 4.830 
+ dqmag: 0.800 from bdist: 4.830 
+ dqmag: 0.80 dq0[constraint]: -0.80 
+ copying Hessian from node 0 
+  nnR:  2 nnP:  1 
+ eg  setting V0 to: -578061.2 (-921.21307701 au) 
+
+ at beginning, starting V is 0.0 (-921.213077) 
+ setting active node to 1 
+
+ growing iter: 1 
+
+ bond 2 10 d0: 1.189 diff: 2.915 
+ bond 10 12 d0: 1.189 diff: 2.090 
+ bond 14 31 d0: 1.054 diff: 1.964 
+ bond 19 30 d0: 1.057 diff: 0.923 
+ bond 1 2 d0: 6.640 diff: -1.200 
+ bond 10 30 d0: 5.920 diff: -1.200 
+ bond 10 31 d0: 5.920 diff: -1.200 
+ bond 12 14 d0: 6.640 diff: -1.200 
+
+ eg eg eg eg eg eg eg eg eg eg eg eg
+ 
+ Opt step:  1  gqc: -0.369 ss: 0.337 (DMAX: 0.100) predE: -30.93  E(M): 88.40 gRMS: 0.0589 ratio: 0.852  increasing DMAX 
+ Opt step:  2  gqc: -0.291 ss: 0.216 (DMAX: 0.110) predE: -14.31  E(M): 62.05 gRMS: 0.0409 ratio: 0.846  increasing DMAX 
+ Opt step:  3  gqc: -0.261 ss: 0.210 (DMAX: 0.121) predE: -11.08  E(M): 49.94 gRMS: 0.0389 ratio: 0.862  increasing DMAX 
+ Opt step:  4  gqc: -0.237 ss: 0.232 (DMAX: 0.133) predE: -11.58  E(M): 40.39 gRMS: 0.0366 ratio: 0.955  increasing DMAX 
+ Opt step:  5  gqc: -0.201 ss: 0.282 (DMAX: 0.146) predE: -8.96  E(M): 29.34 gRMS: 0.0291 ratio: 0.922  increasing DMAX 
+ Opt step:  6  gqc: -0.161 ss: 0.201 (DMAX: 0.161) predE: -6.17  E(M): 21.07 gRMS: 0.0236 ratio: 1.060  increasing DMAX 
+ Opt step:  7  gqc: -0.124 ss: 0.176 (DMAX: 0.177) predE: -4.10  E(M): 14.54 gRMS: 0.0171 ratio: 0.917 
+ Opt step:  8  gqc: -0.096 ss: 0.191 (DMAX: 0.177) predE: -3.50  E(M): 10.78 gRMS: 0.0130 ratio: 0.660 
+ Opt step:  9  gqc: -0.070 ss: 0.142 (DMAX: 0.177) predE: -2.52  E(M): 8.46 gRMS: 0.0106 ratio: 0.737 
+ Opt step: 10  gqc: -0.054 ss: 0.121 (DMAX: 0.177) predE: -1.75  E(M): 6.61 gRMS: 0.0089 ratio: 0.631 
+ Opt step: 11  gqc: -0.051 ss: 0.106 (DMAX: 0.177) predE: -0.91  E(M): 5.50 gRMS: 0.0053 ratio: 0.838 
+ Opt step: 12  gqc: -0.041 ss: 0.096 (DMAX: 0.177) predE: -0.69  E(M): 4.74 gRMS: 0.0041 * 
+
+ cgrad: -0.041 nodemax: 1 nnR: 2 
+ check_for_reaction_g isrxn: 0 nadd+nbrk: 8 
+ in find_peaks (1) 
+ V_profile:   0.0 4.7
+ min nodes:  max nodes: 
+ found 0 significant peak(s). TOL: 1.00 
+
+ gopt_iter:  1 totalgrad: 0.046 gradrms: 0.0041 tgrads:  13 max E:   4.7 cgr: -0.041 
+ printing string to scratch/stringfile.xyz0000g1 
+
+ growing iter: 2 
+ setting active node to 2 
+ adding node: 2 between 1 29 
+ iR,iP: 1 29 iN: 2 
+ bond 2 10 d0: 1.189 diff: 2.384 
+ bond 10 12 d0: 1.189 diff: 1.927 
+ bond 14 31 d0: 1.054 diff: 1.770 
+ bond 19 30 d0: 1.057 diff: 0.689 
+ bond 1 2 d0: 6.640 diff: -1.200 
+ bond 10 30 d0: 5.920 diff: -1.200 
+ bond 10 31 d0: 5.920 diff: -1.200 
+ bond 12 14 d0: 6.640 diff: -1.200 
+ bdist: 4.332 
+ dqmag: 0.800 from bdist: 4.332 
+ dqmag: 0.80 dq0[constraint]: -0.80 
+
+ bond 2 10 d0: 1.189 diff: 2.915 
+ bond 10 12 d0: 1.189 diff: 2.090 
+ bond 14 31 d0: 1.054 diff: 1.964 
+ bond 19 30 d0: 1.057 diff: 0.923 
+ bond 1 2 d0: 6.640 diff: -1.200 
+ bond 10 30 d0: 5.920 diff: -1.200 
+ bond 10 31 d0: 5.920 diff: -1.200 
+ bond 12 14 d0: 6.640 diff: -1.200 
+
+ eg eg eg eg eg eg egQ4 egQ1 eg egQ3Q5 egQ1 eg eg eg eg
+ 
+ Opt step:  1  gqc: -0.408 ss: 0.234 (DMAX: 0.100) predE: -14.13  E(M): 112.68 gRMS: 0.0603 ratio: 1.025  increasing DMAX 
+ Opt step:  2  gqc: -0.370 ss: 0.375 (DMAX: 0.110) predE: -12.41  E(M): 98.21 gRMS: 0.0530 ratio: 1.008  increasing DMAX 
+ Opt step:  3  gqc: -0.339 ss: 0.390 (DMAX: 0.121) predE: -12.25  E(M): 85.70 gRMS: 0.0477 ratio: 1.002  increasing DMAX 
+ Opt step:  4  gqc: -0.311 ss: 0.372 (DMAX: 0.133) predE: -10.88  E(M): 73.42 gRMS: 0.0430 ratio: 1.032  increasing DMAX 
+ Opt step:  5  gqc: -0.282 ss: 0.341 (DMAX: 0.146) predE: -10.77  E(M): 62.19 gRMS: 0.0385 ratio: 1.045  increasing DMAX 
+ Opt step:  6  gqc: -0.244 ss: 0.322 (DMAX: 0.161) predE: -8.72  E(M): 50.94 gRMS: 0.0319 ratio: 1.055  increasing DMAX 
+ Opt step:  7  gqc: -0.206 ss: 0.297 (DMAX: 0.177) predE: -6.45  E(M): 41.74 gRMS: 0.0266 ratio: 1.010  increasing DMAX 
+ Opt step:  8  gqc: -0.178 ss: 0.270 (DMAX: 0.195) predE: -5.05  E(M): 35.23 gRMS: 0.0222 ratio: 0.656 
+ Opt step:  9  gqc: -0.164 ss: 0.277 (DMAX: 0.195) predE: -4.94  E(M): 31.92 gRMS: 0.0204 ratio: 1.141  increasing DMAX 
+ Opt step: 10  gqc: -0.136 ss: 0.248 (DMAX: 0.214) predE: -3.28  E(M): 26.28 gRMS: 0.0157 ratio: 0.945  increasing DMAX 
+ Opt step: 11  gqc: -0.114 ss: 0.223 (DMAX: 0.236) predE: -2.48  E(M): 23.18 gRMS: 0.0131 ratio: 0.574 
+ Opt step: 12  gqc: -0.112 ss: 0.222 (DMAX: 0.236) predE: -2.88  E(M): 21.76 gRMS: 0.0125 ratio: 1.400 
+ Opt step: 13  gqc: -0.088 ss: 0.180 (DMAX: 0.236) predE: -1.23  E(M): 17.72 gRMS: 0.0083 ratio: 1.287 
+ Opt step: 14  gqc: -0.075 ss: 0.167 (DMAX: 0.236) predE: -0.92  E(M): 16.14 gRMS: 0.0066 ratio: 1.352 
+ Opt step: 15  gqc: -0.067 ss: 0.122 (DMAX: 0.236) predE: -0.57  E(M): 14.90 gRMS: 0.0044 * 
+
+ cgrad: -0.067 nodemax: 2 nnR: 3 
+ check_for_reaction_g isrxn: 0 nadd+nbrk: 8 
+ in find_peaks (1) 
+ V_profile:   0.0 4.7 14.9
+ min nodes:  max nodes: 
+ found 0 significant peak(s). TOL: 1.00 
+
+ gopt_iter:  2 totalgrad: 0.095 gradrms: 0.0042 tgrads:  28 max E:  14.9 cgr: -0.067 
+ printing string to scratch/stringfile.xyz0000g1 
+
+ growing iter: 3 
+ setting active node to 3 
+ adding node: 3 between 2 29 
+ iR,iP: 2 29 iN: 3 
+ bond 2 10 d0: 1.189 diff: 1.848 
+ bond 10 12 d0: 1.189 diff: 1.776 
+ bond 14 31 d0: 1.054 diff: 1.566 
+ bond 19 30 d0: 1.057 diff: 0.637 
+ bond 1 2 d0: 6.640 diff: -1.200 
+ bond 10 30 d0: 5.920 diff: -1.200 
+ bond 10 31 d0: 5.920 diff: -1.200 
+ bond 12 14 d0: 6.640 diff: -1.200 
+ bdist: 3.897 
+ dqmag: 0.800 from bdist: 3.897 
+ dqmag: 0.80 dq0[constraint]: -0.80 
+
+ bond 2 10 d0: 1.189 diff: 2.915 
+ bond 10 12 d0: 1.189 diff: 2.090 
+ bond 14 31 d0: 1.054 diff: 1.964 
+ bond 19 30 d0: 1.057 diff: 0.923 
+ bond 1 2 d0: 6.640 diff: -1.200 
+ bond 10 30 d0: 5.920 diff: -1.200 
+ bond 10 31 d0: 5.920 diff: -1.200 
+ bond 12 14 d0: 6.640 diff: -1.200 
+
+ eg eg eg eg eg egQ2 egQ5 egQ1Q3 eg egQ2Q4 eg egQ1 eg eg eg eg
+ 
+ Opt step:  1  gqc: -0.388 ss: 0.268 (DMAX: 0.100) predE: -8.99  E(M): 128.04 gRMS: 0.0503 ratio: 1.032  increasing DMAX 
+ Opt step:  2  gqc: -0.369 ss: 0.429 (DMAX: 0.110) predE: -12.38  E(M): 118.76 gRMS: 0.0475 ratio: 1.031  increasing DMAX 
+ Opt step:  3  gqc: -0.342 ss: 0.410 (DMAX: 0.121) predE: -11.22  E(M): 105.99 gRMS: 0.0426 ratio: 1.022  increasing DMAX 
+ Opt step:  4  gqc: -0.318 ss: 0.409 (DMAX: 0.133) predE: -11.42  E(M): 94.53 gRMS: 0.0389 ratio: 1.023  increasing DMAX 
+ Opt step:  5  gqc: -0.288 ss: 0.373 (DMAX: 0.146) predE: -10.27  E(M): 82.85 gRMS: 0.0336 ratio: 1.039  increasing DMAX 
+ Opt step:  6  gqc: -0.255 ss: 0.379 (DMAX: 0.161) predE: -8.65  E(M): 72.18 gRMS: 0.0287 ratio: 0.943  increasing DMAX 
+ Opt step:  7  gqc: -0.228 ss: 0.375 (DMAX: 0.177) predE: -13.07  E(M): 64.02 gRMS: 0.0312 ratio: 0.593 
+ Opt step:  8  gqc: -0.190 ss: 0.305 (DMAX: 0.177) predE: -5.31  E(M): 56.27 gRMS: 0.0211 ratio: 0.508 
+ Opt step:  9  gqc: -0.173 ss: 0.307 (DMAX: 0.177) predE: -5.53  E(M): 53.57 gRMS: 0.0218 ratio: 1.050  increasing DMAX 
+ Opt step: 10  gqc: -0.150 ss: 0.290 (DMAX: 0.195) predE: -3.95  E(M): 47.76 gRMS: 0.0157 ratio: 0.668 
+ Opt step: 11  gqc: -0.118 ss: 0.326 (DMAX: 0.195) predE: -4.40  E(M): 45.12 gRMS: 0.0134 ratio: 0.122  decreasing DMAX 
+ Opt step: 12  gqc: -0.116 ss: 0.289 (DMAX: 0.162) predE: -4.32  E(M): 44.59 gRMS: 0.0115 ratio: 0.735 
+ Opt step: 13  gqc: -0.100 ss: 0.226 (DMAX: 0.162) predE: -2.86  E(M): 41.41 gRMS: 0.0089 ratio: 1.034  increasing DMAX 
+ Opt step: 14  gqc: -0.087 ss: 0.184 (DMAX: 0.179) predE: -1.20  E(M): 38.46 gRMS: 0.0062 ratio: 0.982  increasing DMAX 
+ Opt step: 15  gqc: -0.082 ss: 0.144 (DMAX: 0.196) predE: -0.95  E(M): 37.28 gRMS: 0.0056 ratio: 1.151 
+ Opt step: 16  gqc: -0.078 ss: 0.164 (DMAX: 0.196) predE: -0.67  E(M): 36.19 gRMS: 0.0030 * 
+
+ cgrad: -0.078 nodemax: 3 nnR: 4 
+ check_for_reaction_g isrxn: 0 nadd+nbrk: 8 
+ in find_peaks (1) 
+ V_profile:   0.0 4.7 14.9 36.2
+ min nodes:  max nodes: 
+ found 0 significant peak(s). TOL: 1.00 
+
+ gopt_iter:  3 totalgrad: 0.129 gradrms: 0.0039 tgrads:  44 max E:  36.2 cgr: -0.078 
+ printing string to scratch/stringfile.xyz0000g1 
+
+ growing iter: 4 
+ setting active node to 4 
+ adding node: 4 between 3 29 
+ iR,iP: 3 29 iN: 4 
+ bond 2 10 d0: 1.189 diff: 1.438 
+ bond 10 12 d0: 1.189 diff: 1.640 
+ bond 14 31 d0: 1.054 diff: 1.334 
+ bond 19 30 d0: 1.057 diff: 0.560 
+ bond 1 2 d0: 6.640 diff: -1.200 
+ bond 10 30 d0: 5.920 diff: -1.200 
+ bond 10 31 d0: 5.920 diff: -1.200 
+ bond 12 14 d0: 6.640 diff: -1.200 
+ bdist: 3.551 
+ dqmag: 0.800 from bdist: 3.551 
+ dqmag: 0.80 dq0[constraint]: -0.80 
+
+ bond 2 10 d0: 1.189 diff: 2.915 
+ bond 10 12 d0: 1.189 diff: 2.090 
+ bond 14 31 d0: 1.054 diff: 1.964 
+ bond 19 30 d0: 1.057 diff: 0.923 
+ bond 1 2 d0: 6.640 diff: -1.200 
+ bond 10 30 d0: 5.920 diff: -1.200 
+ bond 10 31 d0: 5.920 diff: -1.200 
+ bond 12 14 d0: 6.640 diff: -1.200 
+
+ eg eg eg eg eg eg eg eg eg eg eg eg eg eg eg
+ 
+ Opt step:  1  gqc: -0.316 ss: 0.351 (DMAX: 0.100) predE: -10.08  E(M): 139.90 gRMS: 0.0406 ratio: 0.947  increasing DMAX 
+ Opt step:  2  gqc: -0.289 ss: 0.420 (DMAX: 0.110) predE: -8.13  E(M): 130.36 gRMS: 0.0366 ratio: 0.985  increasing DMAX 
+ Opt step:  3  gqc: -0.268 ss: 0.402 (DMAX: 0.121) predE: -8.58  E(M): 122.35 gRMS: 0.0340 ratio: 1.020  increasing DMAX 
+ Opt step:  4  gqc: -0.245 ss: 0.360 (DMAX: 0.133) predE: -8.16  E(M): 113.60 gRMS: 0.0316 ratio: 1.027  increasing DMAX 
+ Opt step:  5  gqc: -0.217 ss: 0.362 (DMAX: 0.146) predE: -7.13  E(M): 105.22 gRMS: 0.0295 ratio: 1.030  increasing DMAX 
+ Opt step:  6  gqc: -0.192 ss: 0.343 (DMAX: 0.161) predE: -6.46  E(M): 97.87 gRMS: 0.0282 ratio: 1.065  increasing DMAX 
+ Opt step:  7  gqc: -0.167 ss: 0.343 (DMAX: 0.177) predE: -6.20  E(M): 90.99 gRMS: 0.0269 ratio: 1.054  increasing DMAX 
+ Opt step:  8  gqc: -0.143 ss: 0.318 (DMAX: 0.195) predE: -8.04  E(M): 84.46 gRMS: 0.0253 ratio: 1.081  increasing DMAX 
+ Opt step:  9  gqc: -0.114 ss: 0.362 (DMAX: 0.214) predE: -9.78  E(M): 75.77 gRMS: 0.0218 ratio: 1.056  increasing DMAX 
+ Opt step: 10  gqc: -0.078 ss: 0.333 (DMAX: 0.236) predE: -8.50  E(M): 65.44 gRMS: 0.0176 ratio: 1.051  increasing DMAX 
+ Opt step: 11  gqc: -0.052 ss: 0.355 (DMAX: 0.250) predE: -6.49  E(M): 56.52 gRMS: 0.0143 ratio: 1.069  increasing DMAX 
+ Opt step: 12  gqc: -0.034 ss: 0.312 (DMAX: 0.250) predE: -5.51  E(M): 49.58 gRMS: 0.0110 ratio: 1.130  increasing DMAX 
+ Opt step: 13  gqc: -0.013 ss: 0.336 (DMAX: 0.250) predE: -5.77  E(M): 43.35 gRMS: 0.0081 ratio: 0.998  increasing DMAX 
+ Opt step: 14  gqc: -0.001 ss: 0.308 (DMAX: 0.250) predE: -4.22  E(M): 37.59 gRMS: 0.0059 ratio: 1.147  increasing DMAX 
+ Opt step: 15  gqc: 0.010 ss: 0.323 (DMAX: 0.250) predE: -3.83  E(M): 32.75 gRMS: 0.0049 * 
+
+ cgrad: 0.010 nodemax: 3 nnR: 5 
+ constraint gradient positive! 
+ gopt_iter: SSM string done growing 
+
+ in find_uphill 
+ first node above 3.0 is 1 
+ new n0: 0 
+ copying last node, opting 
+ egQ7Wb(0.00682/1) eg egQ5Wb(0.00614/1) eg egQ1Q3Wb(0.00038/4) egQ6Wb(0.00824/1) eg eg eg eg egWb(0.04422/1) egQ7Wb(0.02117/1) egQ7Wb(0.05040/1) initial Hint ev: 0.035 0.035 0.035 0.035
+ eg eg 
+ Opt step:  1  ss: 0.286 (DMAX: 0.100) predE: -1.95  E(M): 28.4 gRMS: 0.0053 ratio: 0.722 
+ Opt step:  2  ss: 0.263 (DMAX: 0.100) predE: -1.81  E(M): 27.0 gRMS: 0.0050 ratio: 1.111  increasing DMAX 
+ Opt step:  3  ss: 0.236 (DMAX: 0.111) predE: -1.95  E(M): 24.9 gRMS: 0.0049 ratio: 0.774  increasing DMAX 
+ Opt step:  4  ss: 0.229 (DMAX: 0.123) predE: -2.07  E(M): 23.4 gRMS: 0.0049 ratio: 1.178  increasing DMAX 
+ Opt step:  5  ss: 0.213 (DMAX: 0.136) predE: -2.20  E(M): 21.0 gRMS: 0.0049 ratio: 1.035  increasing DMAX 
+ Opt step:  6  ss: 0.206 (DMAX: 0.151) predE: -2.40  E(M): 18.7 gRMS: 0.0048 ratio: 0.828  increasing DMAX 
+ Opt step:  7  ss: 0.211 (DMAX: 0.167) predE: -2.58  E(M): 16.7 gRMS: 0.0048 ratio: 1.241  increasing DMAX 
+ Opt step:  8  ss: 0.217 (DMAX: 0.185) predE: -2.89  E(M): 13.5 gRMS: 0.0049 ratio: 1.256  increasing DMAX 
+ Opt step:  9  ss: 0.211 (DMAX: 0.204) predE: -3.16  E(M): 9.9 gRMS: 0.0053 ratio: 1.274  increasing DMAX 
+ Opt step: 10  ss: 0.218 (DMAX: 0.226) predE: -3.33  E(M): 5.9 gRMS: 0.0051 ratio: 1.265 
+ Opt step: 11  ss: 0.262 (DMAX: 0.226) predE: -3.40  E(M): 1.7 gRMS: 0.0054 ratio: 0.847  increasing DMAX 
+ Opt step: 12  ss: 0.246 (DMAX: 0.249) predE: -3.85  E(M): -1.2 gRMS: 0.0053 ratio: 0.868 
+ Opt step: 13  ss: 0.255 (DMAX: 0.249) predE: -3.89  bc problem, r Ut  E(M): -4.6 gRMS: 0.0051 ratio: 0.825  increasing DMAX 
+ Opt step: 14  ss: 0.086 (DMAX: 0.250) predE: -2.09  E(M): -7.8 gRMS: 0.0049 ratio: 0.942 
+ Opt step: 15  ss: 0.098 (DMAX: 0.250) predE: -1.80  E(M): -9.7 gRMS: 0.0033
+ E(M): -9.7 final IC grad RMS: 0.0033 
+ copying last node, opting 
+ eg egQ6Wb(0.01855/1) eg egQ1Wb(0.00243/2) egQ2Wb(0.00032/3) egQ4Q7Wb(0.03047/1) initial Hint ev: 0.035 0.035 0.035 0.035
+ eg eg eg eg eg eg eg eg eg 
+ Opt step:  1  ss: 0.249 (DMAX: 0.100) predE: -1.61  E(M): -11.6 gRMS: 0.0032 ratio: 1.075  increasing DMAX 
+ Opt step:  2  ss: 0.231 (DMAX: 0.111) predE: -1.62  E(M): -13.4 gRMS: 0.0030 ratio: 0.737 
+ Opt step:  3  ss: 0.203 (DMAX: 0.111) predE: -1.48  E(M): -14.6 gRMS: 0.0029 ratio: 1.147  increasing DMAX 
+ Opt step:  4  ss: 0.188 (DMAX: 0.123) predE: -1.47  E(M): -16.3 gRMS: 0.0027 ratio: 1.066  increasing DMAX 
+ Opt step:  5  ss: 0.178 (DMAX: 0.136) predE: -1.48  E(M): -17.8 gRMS: 0.0025 ratio: 1.111  increasing DMAX 
+ Opt step:  6  ss: 0.177 (DMAX: 0.151) predE: -1.53  bc problem, r Ut  E(M): -19.5 gRMS: 0.0029 ratio: 0.859  increasing DMAX 
+ Opt step:  7  ss: 0.054 (DMAX: 0.167) predE: -0.65  E(M): -20.8 gRMS: 0.0022 ratio: 1.024 
+ Opt step:  8  ss: 0.065 (DMAX: 0.167) predE: -0.71  E(M): -21.4 gRMS: 0.0019 ratio: 1.064 
+ Opt step:  9  ss: 0.083 (DMAX: 0.167) predE: -0.84  E(M): -22.2 gRMS: 0.0019 ratio: 1.136 
+ Opt step: 10  ss: 0.115 (DMAX: 0.167) predE: -1.02  E(M): -23.2 gRMS: 0.0018 ratio: 1.222 
+ Opt step: 11  ss: 0.146 (DMAX: 0.167) predE: -1.01  E(M): -24.4 gRMS: 0.0017 ratio: 1.170 
+ Opt step: 12  ss: 0.142 (DMAX: 0.167) predE: -1.12  E(M): -25.6 gRMS: 0.0038 ratio: 1.182 
+ Opt step: 13  ss: 0.131 (DMAX: 0.167) predE: -0.76  E(M): -26.9 gRMS: 0.0019 ratio: 1.288 
+ Opt step: 14  ss: 0.137 (DMAX: 0.167) predE: -0.75  E(M): -27.9 gRMS: 0.0017 ratio: 1.254 
+ Opt step: 15  ss: 0.132 (DMAX: 0.167) predE: -0.64  E(M): -28.8 gRMS: 0.0017
+ E(M): -28.8 final IC grad RMS: 0.0017 
+
+ SSM run, growth phase over 
+ running string up to node: 7 from 0 
+ writing grown string scratch/stringfile.xyz0000g 
+ 
+ initial ic_reparam 
+ TSn: 0 rpart:  0.17 0.17 0.17 0.17 0.17 0.17
+ disp[1]: 0.10 disp[2]: 0.05 disp[3]: -0.15 disp[4]: -0.37 disp[5]: -0.50
+ disp[1]: 0.04 disp[2]: 0.00 disp[3]: -0.15 disp[4]: -0.26 disp[5]: -0.19
+ disp[1]: 0.02 disp[2]: -0.01 disp[3]: -0.13 disp[4]: -0.16 disp[5]: -0.05
+ disp[1]: 0.01 disp[2]: -0.02 disp[3]: -0.10 disp[4]: -0.09 disp[5]: -0.01
+ disp[1]: 0.00 disp[2]: -0.02 disp[3]: -0.07 disp[4]: -0.04 disp[5]: 0.00
+ disp[1]: -0.00 disp[2]: -0.02 disp[3]: -0.05 disp[4]: -0.02 disp[5]: 0.01
+ disp[1]: -0.00 disp[2]: -0.01 disp[3]: -0.04 disp[4]: -0.01 disp[5]: 0.01
+ disp[1]: -0.00 disp[2]: -0.01 disp[3]: -0.02 disp[4]: -0.00 disp[5]: 0.01
+ disp[1]: -0.00 disp[2]: -0.01 disp[3]: -0.02 disp[4]: -0.00 disp[5]: 0.00
+ disp[1]: -0.00 disp[2]: -0.01 disp[3]: -0.01 disp[4]: -0.00 disp[5]: 0.00
+ spacings (end ic_reparam, steps: 25):  1.50 1.50 1.51 1.49 1.50 1.50  disprms: 0.015 
+
+
+ Starting String opt 
+ V_profile:  0.0 4.7 14.9 36.2 32.7 -9.7 -28.8
+ 3 way tangent (3): f1: 0.86 
+
+ in find_peaks (1) 
+ V_profile:   0.0 4.7 14.9 36.2 32.7 -9.7 -28.8
+ min nodes:  max nodes:  3
+ found 1 significant peak(s). TOL: 1.00 
+ eg eg ERROR: Geometry contains NaN, exiting! 

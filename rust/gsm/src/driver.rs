@@ -55,6 +55,7 @@ impl TopWatch {
 }
 
 pub fn run_files(engine: Arc<dyn Engine>, files: HashMap<String, String>, opts: RunOptions) -> RunOutput {
+    crate::prof::init_from_env();
     let ctx = RunCtx::new(engine, files, opts.keep_log);
     if opts.stop_at_top {
         let weak = Arc::downgrade(&ctx);
@@ -72,6 +73,7 @@ pub fn run_files(engine: Arc<dyn Engine>, files: HashMap<String, String>, opts: 
         g.init("inpfileq", 0, 1);
         g.String_Method_Optimization();
     });
+    crate::prof::report();
     let (code, why) = match res {
         Ok(()) => (0, String::new()),
         Err(e) => (e.code, e.why),

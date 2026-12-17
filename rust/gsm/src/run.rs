@@ -269,6 +269,13 @@ pub fn write_file(name: &str, content: &str) {
         return;
     }
     c.files.lock().unwrap().insert(name.to_string(), content.to_string());
+    // A stop asked for while the string grew (mepd's stop at the top): the grown string is what the caller
+    // wants, so the run ends as soon as it is written, not at the next gradient request (molecularGSM would first
+    // reparametrize the string, ~1 s on 44 atoms, for nothing).
+    if name.ends_with("stringfile.xyz0000g") && c.stop.load(Ordering::SeqCst) {
+        let why = c.stop_reason.lock().unwrap().clone().unwrap_or_default();
+        gsm_exit(STOP_CODE, &why);
+    }
 }
 
 /// `ofstream(..., ios::app)` on an in-memory file.

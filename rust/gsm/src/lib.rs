@@ -12,4 +12,5 @@ pub mod ptable;
 pub mod bmat;
 pub mod gstring;
 pub mod driver;
+pub mod prof;
 mod py;

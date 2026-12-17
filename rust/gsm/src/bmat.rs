@@ -113,6 +113,7 @@ impl ICoord {
 
     ///forms the original B matrix
     pub fn bmatp_create(&mut self) -> i32 {
+        let _prof = crate::prof::Timer::new("bmatp_create");
         let nbonds = self.nbonds as usize;
         let nangles = self.nangles as usize;
         let ntor = self.ntor as usize;
@@ -300,6 +301,7 @@ impl ICoord {
 
     ///Diagonalizes G to form U
     pub fn bmatp_to_U(&mut self) -> i32 {
+        let _prof = crate::prof::Timer::new("bmatp_to_U");
         let len_icp = (self.nbonds + self.nangles + self.ntor) as usize;
         let len = len_icp + self.nxyzic as usize;
         let N3 = 3 * self.natoms as i32;
@@ -356,6 +358,7 @@ impl ICoord {
 
     ///Determines q the components of the molecular geometry in the DI space. Also forms the active B matrix.
     pub fn bmat_create(&mut self) -> i32 {
+        let _prof = crate::prof::Timer::new("bmat_create");
         let nbonds = self.nbonds as usize;
         let nangles = self.nangles as usize;
         let ntor = self.ntor as usize;
@@ -433,6 +436,7 @@ impl ICoord {
     }
 
     pub fn update_bfgsp(&mut self, makeHint: i32) {
+        let _prof = crate::prof::Timer::new("update_bfgsp");
         // updates Hintp using BFGS
         self.newHess -= 1;
         let len_icp = (self.nbonds + self.nangles + self.ntor) as usize;
@@ -498,6 +502,7 @@ impl ICoord {
     }
 
     pub fn update_bofill(&mut self) {
+        let _prof = crate::prof::Timer::new("update_bofill");
         // updates Hint, Hinv using Bofill
         //Maintain BFGS primitive Hessian
         self.update_bfgsp(0);
@@ -574,6 +579,7 @@ impl ICoord {
     }
 
     pub fn make_Hint(&mut self) {
+        let _prof = crate::prof::Timer::new("make_Hint");
         self.newHess = 5;
         let nbonds = self.nbonds as usize;
         let nangles = self.nangles as usize;
@@ -742,6 +748,7 @@ impl ICoord {
 
     /// optimizes the node to the minimum without a constraint
     pub fn opt_b(&mut self, xyzfile_string: &str, nsteps: i32) -> f64 {
+        let _prof = crate::prof::Timer::new("opt_b");
         self.printout.clear();
         let mut OPTSTEPS = nsteps;
         let len_icp = (self.nbonds + self.nangles + self.ntor) as usize;
@@ -953,6 +960,7 @@ impl ICoord {
     ///
     /// Signature change: `C` is `&mut` (opt_constraint normalizes it in place, as in the C++).
     pub fn opt_c(&mut self, xyzfile_string: &str, nsteps: i32, C: &mut [f64], C0: &[f64]) -> f64 {
+        let _prof = crate::prof::Timer::new("opt_c");
         let _ = (xyzfile_string, C0);
         self.printout.clear();
         self.use_constraint = 0; //use overlap if possible
@@ -1148,6 +1156,7 @@ impl ICoord {
     }
 
     pub fn opt_eigen_ts(&mut self, xyzfile_string: &str, nsteps: i32, C: &[f64], C0: &[f64]) -> f64 {
+        let _prof = crate::prof::Timer::new("opt_eigen_ts");
         let _ = (xyzfile_string, C0);
         self.printout.clear();
         self.use_constraint = 0; //use overlap if possible
@@ -1317,6 +1326,7 @@ impl ICoord {
 
     ///Transforms the gradient in Cartesian representation to delocalized internal coordinate representation
     pub fn grad_to_q(&mut self) -> i32 {
+        let _prof = crate::prof::Timer::new("grad_to_q");
         let N3 = 3 * self.natoms as usize;
         let len_d = self.nicd0 as usize;
         let len_icp = (self.nbonds + self.nangles + self.ntor) as usize;
@@ -1442,6 +1452,7 @@ impl ICoord {
     }
 
     fn update_ic_eigen(&mut self) {
+        let _prof = crate::prof::Timer::new("update_ic_eigen");
         self.path_overlap_n = 0;
         self.path_overlap = 0.;
         let len0 = self.nicd0 as usize;
@@ -1514,6 +1525,7 @@ impl ICoord {
     /// `update_ic_eigen_h(Cn, Dn)`. `Cn` is changed in place when the overlap is small (opt_constraint normalizes
     /// it), as in the C++. `Dn` None means Dn is Cn (opt_c passes `(Cn, Cn)`).
     fn update_ic_eigen_h(&mut self, Cn: &mut [f64], Dn: Option<&[f64]>) {
+        let _prof = crate::prof::Timer::new("update_ic_eigen_h");
         if self.use_constraint != 0 {
             self.update_ic_eigen();
             if self.isTSnode != 0 {
@@ -1718,6 +1730,7 @@ impl ICoord {
     }
 
     fn update_ic_eigen_ts(&mut self, Cn: &[f64]) {
+        let _prof = crate::prof::Timer::new("update_ic_eigen_ts");
         if self.use_constraint != 0 {
             self.update_ic_eigen();
             if self.isTSnode != 0 {
@@ -1889,6 +1902,7 @@ impl ICoord {
     }
 
     pub fn ic_to_xyz(&mut self) -> i32 {
+        let _prof = crate::prof::Timer::new("ic_to_xyz");
         const MAX_STEPS: usize = 10; //was 6
         let mut success = 1;
         let N3 = 3 * self.natoms as usize;
@@ -1975,6 +1989,7 @@ impl ICoord {
 
     /// The C++ calls itself again after a halved step ("Wr"); that tail call is the loop here.
     pub fn ic_to_xyz_opt(&mut self) -> i32 {
+        let _prof = crate::prof::Timer::new("ic_to_xyz_opt");
         const MAX_STEPS: usize = 8; //was 6
         let N3 = 3 * self.natoms as usize;
         let len = self.nicd0 as usize;
