@@ -425,6 +425,57 @@ def test_top_watch_stops_only_once_growth_has_ended_over_the_top():
                       " SSM run, growth phase over \n")
 
 
+def _run_with_gsm_output(tmp_path, monkeypatch, gsm_out, exit_code, stop_at_top):
+    """SEGSM._run on a molecularGSM stand-in that prints `gsm_out`, writes a three-node stringfile.xyz0000 (energies
+    0, 150, 120 kcal/mol) and exits with `exit_code`: the record, or the SSMFailed raised."""
+    from types import SimpleNamespace
+
+    from mepd.chain import Chain
+    from mepd.pathminimizers import segsm as mod
+
+    a = _hh(1.4, -1.0)
+    block = lambda e, z: f" 2\n {e}\nH 0.0 0.0 0.0\nH 0.0 0.0 {z}\n"  # noqa: E731
+
+    def run_binary(self, workdir, env, start, e_start, timeout_s, stop_at_top=False):
+        (workdir / "gsm.out").write_text(gsm_out)
+        (workdir / "stringfile.xyz0000").write_text(block(0.0, 0.74) + block(150.0, 1.5) + block(120.0, 2.5))
+        (workdir / "grad_calls.count").write_text("x\n" * 5)
+        return exit_code
+
+    monkeypatch.setattr(mod, "_inpfileq_text", lambda p: "SM_TYPE                 GSM\n")
+    monkeypatch.setattr(mod.SEGSM, "_write_inputs", lambda self, w, *a: (w / "scratch").mkdir(exist_ok=True))
+    monkeypatch.setattr(mod.SEGSM, "_start_engine_server", lambda self, w: None)
+    monkeypatch.setattr(mod.SEGSM, "_stop_engine_server", lambda self, server, w: None)
+    monkeypatch.setattr(mod.SEGSM, "_run_binary", run_binary)
+    s = mod.SEGSM(initial_chain=Chain.model_validate({"nodes": [a, a]}),
+                  engine=SimpleNamespace(compute_energies=lambda nodes: [-1.0]),
+                  parameters=SimpleNamespace(), drive={"break": [[0, 1]], "add": []})
+    p = SimpleNamespace(workdir_root=str(tmp_path))
+    try:
+        return s._run(a, p, stop_at_top=stop_at_top)
+    except mod.SSMFailed as exc:
+        return exc
+
+
+def test_a_run_molecularGSM_ends_past_the_top_over_product_limit_is_the_grown_string(tmp_path, monkeypatch):
+    """molecularGSM exits 1 by itself right after "growth phase over" when the last grown node is above
+    PRODUCT_LIMIT, before mepd can stop it at the top: with stop_at_top that is the grown string, not a failure."""
+    from mepd.pathminimizers.segsm import SSMFailed
+
+    out = (" growing iter: 9 \n over the hill(1)! \n gopt_iter: SSM string done growing \n"
+           " SSM run, growth phase over \n\n gopt_iter: Last node high energy 120.0 / 100.0 tgrads: 5  -exit early- \n"
+           " creating final string file  \n")
+    got = _run_with_gsm_output(tmp_path, monkeypatch, out, 1, stop_at_top=True)
+    assert not isinstance(got, SSMFailed) and got["status"] == "top" and len(got["chain"]) == 3
+    assert got["rec"]["exit"] == "ended past the top: last node above product_limit"
+    # without stop_at_top (molecularGSM's own descent) it still fails, now with its reason named
+    got = _run_with_gsm_output(tmp_path, monkeypatch, out, 1, stop_at_top=False)
+    assert isinstance(got, SSMFailed) and str(got) == "the grown string's last node is above product_limit"
+    # a growth that never went over the hill is not taken for a top
+    got = _run_with_gsm_output(tmp_path, monkeypatch, out.replace(" over the hill(1)! \n", ""), 1, stop_at_top=True)
+    assert isinstance(got, SSMFailed)
+
+
 def test_engine_server_answers_nan_once_asked_to_stop(tmp_path, monkeypatch):
     """molecularGSM exits by itself on the NaN geometry that follows: no signal to the process is needed."""
     from mepd.pathminimizers.gsm import _ENGINE_SERVER_SOURCE

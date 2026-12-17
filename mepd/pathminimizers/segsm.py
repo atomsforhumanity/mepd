@@ -41,7 +41,8 @@ MAX_DRIVE = 10      # molecularGSM's ISOMERS reader holds 10 lines of each kind 
 
 # What an SSM run can end with, read from its output. "string": a final string was written.
 _NO_STRING = (("Max'd out nodes", "ran out of nodes while growing"),
-              ("didn't find any isomers", "no driving coordinate read"))
+              ("didn't find any isomers", "no driving coordinate read"),
+              ("Last node high energy", "the grown string's last node is above product_limit"))
 
 
 GROWTH_FRAMES = 60
@@ -524,14 +525,23 @@ class SEGSM(GSM):
             self.gsm_attempts.append(outcome)
             rec.update(grad_calls=int(n_calls), stop=outcome.get("stop"), converged=bool(outcome.get("converged")),
                        opt_iters=outcome.get("opt_iters"), wall_s=round(time.time() - t0, 1))
-            if stopped == "top" and rec["exit"] != "timeout":
+            # Over the top, molecularGSM may end the run itself, before mepd can: when the growth phase ends with
+            # its last node above PRODUCT_LIMIT it writes the grown string (stringfile.xyz0000) and exits 1 ("Last
+            # node high energy ... -exit early-") right after "growth phase over", with no gradient call between.
+            # With stop_at_top that string is the grown string mepd would have stopped at the top.
+            ended_past_top = (stop_at_top and stopped is None and rec["exit"] == 1
+                              and "Last node high energy" in out and _TopWatch().feed(out + "\n")
+                              and (workdir / "stringfile.xyz0000").exists())
+            if (stopped == "top" or ended_past_top) and rec["exit"] != "timeout":
                 # ended by mepd once over the top (its NaN exit is ours): the grown string, nodes past the top in it
-                grown = self._grown_string(workdir, start, e_start, final=True)
+                grown = (self._parse_stringfile(workdir, start, e_start, self.initial_chain.parameters)
+                         if ended_past_top else self._grown_string(workdir, start, e_start, final=True))
                 if grown is not None and len(grown) >= 3:
                     if self.keep_growth:
                         rec["growth"] = _growth(workdir / "requests.log")
                     rec.update(n_nodes=len(grown), stop="over the top", converged=False, window_end="top",
-                               exit="stopped at the top")
+                               exit="stopped at the top" if stopped == "top"
+                               else "ended past the top: last node above product_limit")
                     return {"status": "top", "chain": grown, "rec": rec}
                 rec["problem"] = "stopped at the top, but its grown string is missing"
                 raise SSMFailed(rec["problem"], rec)
