@@ -115,7 +115,7 @@ footer { display: grid; grid-template-columns: auto auto 1fr 230px auto; align-i
       <div class="run-name" id="runName"></div>
       <div class="run-sub" id="runSub"></div>
       <div class="best">
-        <div class="best-cap"><span>best route, highest TS</span><span class="tag" id="bestTag"></span></div>
+        <div class="best-cap"><span>best route, highest TS above the start</span><span class="tag" id="bestTag"></span></div>
         <div class="best-top"><span class="best-num" id="bestNum">—</span><span class="best-unit">kcal/mol</span></div>
         <svg id="spark" width="190" height="24"></svg>
       </div>
@@ -302,6 +302,16 @@ function prepare(name) {
   $("#runSub").textContent = [D.subtitle, D.level, D.live && !D.done ? "running" : `${fmtT(T)} run`].filter(Boolean).join(" · ");
   }
 
+// a step's barrier from one of its ends, kcal/mol (null when the step carries no end energies)
+function barrierFrom(x, id) { const v = id === x.a ? x.from_a : id === x.b ? x.from_b : null; return v == null ? null : v; }
+// the barrier lines of a step's tooltip: from each end, then its height relative to the start
+function barrierHtml(x, what) {
+  const level = `<div class="mut">${what} ${Math.abs(x.kcal).toFixed(1)} kcal/mol ${x.kcal < 0 ? "below" : "above"} the starting reactants</div>`;
+  if (x.from_a == null) return `<div class="big">${x.kcal.toFixed(1)} <span class="mut" style="font-size:12px;font-weight:500">kcal/mol above the start</span></div>`;
+  const one = `${x.from_a.toFixed(1)} / ${x.from_b.toFixed(1)}`;
+  const from = x.a === x.b ? "kcal/mol barrier from each end (two conformers of one species)" : "kcal/mol barrier from the first / the second below";
+  return `<div class="big">${one} <span class="mut" style="font-size:12px;font-weight:500">${from}</span></div>` + level;
+}
 function lowest(e, tt) { let m = Infinity, best = null; for (const l of e.leaves) if (l.t <= tt && l.kcal < m) { m = l.kcal; best = l; } return best; }
 function bestAt(tt) {
   const adj = {};
@@ -338,6 +348,7 @@ function render() {
   const T = S.T, A = S.A, P = S.P, end = t >= T - 0.01;
   const best = bestAt(t), { since, prev } = routeChange(t), ru = ease((t - since) / A);
   const onRoute = new Set(best.nodes), routeE = new Set(best.edges.map((e) => e.k));
+  const routeFrom = {}; best.edges.forEach((e, i) => { routeFrom[e.k] = best.nodes[i]; });
   const wasE = new Set(prev ? prev.edges.map((e) => e.k) : []), wasN = new Set(prev ? prev.nodes : []);
   // energy reference for the fold: the best route, or before one exists the lowest TS so far
   const lows = Object.values(S.edges).map((e) => lowest(e, t)).filter(Boolean).map((l) => l.kcal);
@@ -379,7 +390,8 @@ function render() {
     e.bead.setAttribute("fill", ramp(l.kcal - (ref ?? l.kcal)));
     e.bead.setAttribute("stroke", ramp(l.kcal - (ref ?? l.kcal)));
     e.bead.setAttribute("class", "bead" + (onR ? " route" : ""));
-    e.lab.textContent = onR ? l.kcal.toFixed(1) : "";
+    const bar = onR ? barrierFrom(l, routeFrom[e.k]) : null;
+    e.lab.textContent = onR ? (bar != null ? bar : l.kcal).toFixed(1) : "";
   }
   for (const p of S.pieces) {
     const front = end && D.stop === "budget" && p.vis;
@@ -564,7 +576,7 @@ function bandHtml(b) {
 }
 function tipEdge(e, ed) {
   const ls = ed.leaves.filter((l) => l.t <= t), l = lowest(ed, t), ns = new Set(ls.map((x) => x.search)).size;
-  $("#tipTop").innerHTML = `<div class="big">${l.kcal.toFixed(1)} <span class="mut" style="font-size:12px;font-weight:500">kcal/mol, lowest TS on this pair</span></div>
+  $("#tipTop").innerHTML = barrierHtml(l, "lowest TS on this pair:") + `
     <div class="mut">${nm(ed.a)} ⇄ ${nm(ed.b)}</div><div class="mut">${ls.length} TS${ls.length === 1 ? "" : "s"} with IRC done, from ${ns} search${ns === 1 ? "" : "es"}${unclassified() ? " · unclassified" : ""}</div>`;
   show3d(l.tsxyz, []);
   $("#tipBot").innerHTML = l.bonds ? bondsHtml(...splitMech(l.bonds)) : bondsHtml(l.broken, l.formed);
@@ -589,7 +601,7 @@ function tipChip(e, id) {
 }
 function tipPiece(e, p) {
   if (p && p.band) {
-    $("#tipTop").innerHTML = `<div class="big">${p.band.kcal.toFixed(1)} <span class="mut" style="font-size:12px;font-weight:500">kcal/mol, the band's highest image</span></div>
+    $("#tipTop").innerHTML = barrierHtml(p.band, "the band's highest image:") + `
       <div class="mut">${nm(p.a)} ⇄ ${nm(p.b)} · an elementary step found in ${p.band.search.replace(/_/g, " ")}</div>`;
     show3d(null);
     $("#tipBot").innerHTML = `<div class="note">Not a TS yet: its TS and IRC come when the search finishes.</div>`;

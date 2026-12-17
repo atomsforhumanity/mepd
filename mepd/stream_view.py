@@ -226,7 +226,9 @@ class Watcher:
                 if not en or not kk:
                     continue             # still being written; next tick
                 a, b = (self._species(n, k) for k, n in kk)
-                self.ts[key] = {"a": a, "b": b, "kcal": round((max(en) - floor) * HARTREE_KCAL, 2), "search": sid}
+                self.ts[key] = {"a": a, "b": b, "kcal": round((max(en) - floor) * HARTREE_KCAL, 2), "search": sid,
+                                "from_a": round((max(en) - en[0]) * HARTREE_KCAL, 2),
+                                "from_b": round((max(en) - en[-1]) * HARTREE_KCAL, 2)}
                 self._see(key, {"event": "band_step", "search": sid, "a": a, "b": b, "hartree": max(en)})
             out.append(dict(self.ts[key], t=self.seen[key]))
         self.band_cache[str(folder)] = out
@@ -318,6 +320,10 @@ class Watcher:
                 a, b = (self._species(n, k) for k, n in kk)
                 self.ts[key] = {"a": a, "b": b, "e": en[0], "search": prefix + m.group(1),
                                 "tsxyz": _first_frame(tsfp), "broken": [], "formed": []}
+                irc = _floats(fp.with_suffix(".energies"))
+                if irc:                  # the barrier from each IRC end, kcal/mol
+                    self.ts[key].update(from_a=round((en[0] - irc[0]) * HARTREE_KCAL, 2),
+                                        from_b=round((en[0] - irc[-1]) * HARTREE_KCAL, 2))
                 self._see("irc:" + key, {"event": "irc_done", "search": prefix + m.group(1), "ts": fp.name,
                                          "hartree": en[0], "a": a, "b": b})
             leaf = {k: v for k, v in self.ts[key].items() if k != "e"}

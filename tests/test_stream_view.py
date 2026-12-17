@@ -148,6 +148,8 @@ def test_an_elementary_step_shows_while_its_search_runs(tmp_path):
     steps = w._band_steps(trees, "pair_0_1", -1.010)
     assert len(steps) == 1 and steps[0]["kcal"] == round(0.060 * HARTREE_KCAL, 2)
     assert steps[0]["a"] != steps[0]["b"] and steps[0]["search"] == "pair_0_1"
+    # its barrier from each end, so a step that lies below the start still reads as a positive barrier
+    assert steps[0]["from_a"] == round(0.050 * HARTREE_KCAL, 2) and steps[0]["from_b"] == round(0.070 * HARTREE_KCAL, 2)
     import shutil
     shutil.rmtree(trees)                     # removed at the end of the run: the steps stay in the replay
     assert w._band_steps(trees, "pair_0_1", -1.010) == steps
