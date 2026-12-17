@@ -1,0 +1,213 @@
+# Publish mepd-gsm (the Rust GSM in rust/gsm, Python module mepd_gsm) to PyPI from a tag: push gsm-vX.Y.Z on a
+# commit whose rust/gsm/Cargo.toml version is X.Y.Z. Built once: an sdist and abi3 wheels (one per platform, for
+# Python 3.10 and later) for Linux x86_64 and aarch64 (manylinux 2_28) and macOS arm64 and x86_64 (cross-built on
+# the arm64 runner). The same files are then smoke-tested: on Linux x86_64 in full (cargo test, mepd channels of
+# HCN -> HNC and of the Claisen rearrangement with SE-GSM and GSM on gsm_backend = "rust"); elsewhere briefly
+# (install, import, a numpy-only toy SE-GSM run, and the HCN channels run where mepd installs), to keep a tag's
+# pipeline short. Then the same files go to PyPI by trusted publishing (no token), after a maintainer approves the
+# `pypi` environment. A version can be uploaded only once, ever.
+# Run workflow (workflow_dispatch), pushes to develop and pull requests to develop that touch the Rust GSM build
+# and smoke-test only; they never publish.
+name: Publish mepd-gsm to PyPI
+
+on:
+  push:
+    tags: ["gsm-v*"]
+    branches: [develop]
+    paths: &gsm_paths       # not applied to tag pushes
+      - "rust/gsm/**"
+      - "mepd/pathminimizers/gsm*.py"
+      - "mepd/pathminimizers/segsm.py"
+      - ".github/workflows/publish-gsm.yml"
+      - ".github/scripts/gsm_rust_smoke.sh"
+      - ".github/scripts/gsm_wheel_toy.py"
+  pull_request:
+    branches: [develop]
+    paths: *gsm_paths
+  workflow_dispatch:          # build + smoke only; never publishes
+
+permissions:
+  contents: read
+
+jobs:
+  sdist:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - name: The tag names the package version
+        if: startsWith(github.ref, 'refs/tags/gsm-v')
+        run: |
+          version=$(python3 -c "import tomllib; print(tomllib.load(open('rust/gsm/Cargo.toml', 'rb'))['package']['version'])")
+          test "gsm-v$version" = "$GITHUB_REF_NAME" || { echo "tag $GITHUB_REF_NAME, rust/gsm/Cargo.toml version $version"; exit 1; }
+      - name: Build the sdist
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b  # v1.51.0
+        with:
+          working-directory: rust/gsm
+          command: sdist
+          args: --out dist
+      - name: Check, and build a wheel from the sdist (a user without a matching wheel gets this)
+        working-directory: rust/gsm
+        run: |
+          pipx run twine==6.1.0 check --strict dist/*
+          python3 -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/from-sdist" dist/*.tar.gz
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: dist-sdist
+          path: rust/gsm/dist/*.tar.gz
+
+  wheels:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, target: x86_64, manylinux: "2_28", name: linux-x86_64}
+          - {os: ubuntu-24.04-arm, target: aarch64, manylinux: "2_28", name: linux-aarch64}
+          - {os: macos-latest, target: aarch64, name: macos-arm64}
+          # x86_64 cross-built on the arm64 runner
+          - {os: macos-latest, target: x86_64, name: macos-x86_64}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Unit tests (cargo test)
+        if: matrix.name == 'linux-x86_64'
+        working-directory: rust/gsm
+        run: cargo test --release
+      - name: Build the wheel
+        uses: PyO3/maturin-action@e83996d129638aa358a18fbd1dfb82f0b0fb5d3b  # v1.51.0
+        with:
+          working-directory: rust/gsm
+          target: ${{ matrix.target }}
+          manylinux: ${{ matrix.manylinux || 'auto' }}
+          args: --release --out dist
+      - name: Check
+        run: pipx run twine==6.1.0 check --strict rust/gsm/dist/*.whl
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: dist-wheel-${{ matrix.name }}
+          path: rust/gsm/dist/*.whl
+
+  # Linux x86_64 in full: two mepd channels runs of the Claisen rearrangement (~5 min on ubuntu-latest).
+  smoke-full:
+    needs: wheels
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: dist-wheel-linux-x86_64
+          path: wheel/
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: "3.12"
+      - name: Install mepd and the wheel in a clean venv
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -m pip install --upgrade pip
+          python -m pip install ./wheel/*.whl .
+          python -c "import mepd_gsm; print('mepd_gsm', mepd_gsm.__version__)"
+          if command -v gsm; then echo "a gsm binary is on PATH; the test must not use it"; exit 1; fi
+      - name: Toy SE-GSM run (numpy engine)
+        run: |
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python .github/scripts/gsm_wheel_toy.py rust/gsm/tests/data/ssm_toy
+      - name: HCN -> HNC through the Rust GSM (quick)
+        run: |
+          source "$RUNNER_TEMP/venv/bin/activate"
+          mkdir -p "$RUNNER_TEMP/hcn" && cd "$RUNNER_TEMP/hcn"
+          printf 'path_min_method = "GSM"\n\n[path_min_inputs]\ngsm_backend = "rust"\n' > p.toml
+          time python -c "from mepd.cli import app; app()" channels 'C#N' '[C-]#[NH+]' --n-conformers 1 -i p.toml -o hcn
+      - name: Claisen through the Rust GSM (SE-GSM and GSM)
+        run: |
+          source "$RUNNER_TEMP/venv/bin/activate"
+          mkdir -p "$RUNNER_TEMP/run" && cd "$RUNNER_TEMP/run"
+          bash "$GITHUB_WORKSPACE/.github/scripts/gsm_rust_smoke.sh"
+      - name: Keep the runs' logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        with:
+          name: smoke-logs
+          path: |
+            ${{ runner.temp }}/run/*/mepd.log
+            ${{ runner.temp }}/run/*/summary.json
+          if-no-files-found: ignore
+
+  # Every other wheel, and the Python versions at the ends of the range: install, import, the toy run, and the
+  # HCN channels run where mepd is installed (mepd needs Python >= 3.11). No Claisen: it takes ~40 min on the
+  # macOS runner.
+  smoke-quick:
+    needs: wheels
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {os: ubuntu-latest, wheel: linux-x86_64, python: "3.10", mepd: false}
+          - {os: ubuntu-latest, wheel: linux-x86_64, python: "3.14", mepd: true}
+          - {os: ubuntu-24.04-arm, wheel: linux-aarch64, python: "3.12", mepd: true}
+          - {os: macos-latest, wheel: macos-arm64, python: "3.12", mepd: true}
+          # an x86_64 Python under Rosetta on the arm64 runner
+          - {os: macos-latest, wheel: macos-x86_64, python: "3.12", arch: x64, mepd: false}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262  # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          name: dist-wheel-${{ matrix.wheel }}
+          path: wheel/
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: ${{ matrix.python }}
+          architecture: ${{ matrix.arch || '' }}
+      - name: Install the wheel in a clean venv, import it, run the toy
+        run: |
+          python -m venv "$RUNNER_TEMP/venv"
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -c "import platform, sys; print(sys.version, platform.machine())"
+          python -m pip install --upgrade pip
+          python -m pip install ./wheel/*.whl
+          python .github/scripts/gsm_wheel_toy.py rust/gsm/tests/data/ssm_toy
+      - name: A Mac needs gfortran's runtime for the g-xTB program (README)
+        if: matrix.mepd && runner.os == 'macOS'
+        run: brew install gcc
+      - name: HCN -> HNC through the Rust GSM (quick)
+        if: matrix.mepd
+        run: |
+          source "$RUNNER_TEMP/venv/bin/activate"
+          python -m pip install .
+          if command -v gsm; then echo "a gsm binary is on PATH; the test must not use it"; exit 1; fi
+          mkdir -p "$RUNNER_TEMP/hcn" && cd "$RUNNER_TEMP/hcn"
+          printf 'path_min_method = "GSM"\n\n[path_min_inputs]\ngsm_backend = "rust"\n' > p.toml
+          time python -c "from mepd.cli import app; app()" channels 'C#N' '[C-]#[NH+]' --n-conformers 1 -i p.toml -o hcn
+
+  publish:
+    needs: [sdist, wheels, smoke-full, smoke-quick]
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/gsm-v')
+    runs-on: ubuntu-latest
+    environment:
+      name: pypi
+      url: https://pypi.org/project/mepd-gsm/
+    permissions:
+      id-token: write          # trusted publishing
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093  # v4.3.0
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist/
+      - run: ls -l dist/
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086  # v1.14.3
