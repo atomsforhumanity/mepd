@@ -233,13 +233,16 @@ def main():
     if a.only != "rust":
         res["cpp"] = run_cpp(a.input, a.out / "cpp", a.binary, engine, template, a.stop_at_top)
         res["cpp"].update(summary(a.out / "cpp"))
+    old = a.out / "compare.json"
+    if a.only == "rust" and old.exists() and "cpp" in json.loads(old.read_text()):
+        res["cpp"] = json.loads(old.read_text())["cpp"]      # the binary's run from before (it does not change)
     if a.only != "cpp":
         res["rust"] = run_rust(a.input, a.out / "rust", engine, template, a.stop_at_top)
         res["rust"].update(summary(a.out / "rust"))
-    if a.only is None:
+    if "cpp" in res and "rust" in res:
         res["compare"] = compare(a.out / "cpp", a.out / "rust")
     for side in ("cpp", "rust"):
-        if side in res:
+        if side in res and not (side == "cpp" and a.only == "rust"):
             n = len(requests(a.out / side)) or 1
             r = res[side]
             r["requests"] = n

@@ -1,11 +1,30 @@
 #!/bin/bash
 # The Claisen rearrangement (allyl vinyl ether -> pent-4-enal) through `mepd channels` with path_min_method SE-GSM
 # and GSM on the Rust GSM (gsm_backend = "rust"). Run in an empty directory with mepd and mepd-gsm installed.
+# Each run gets SMOKE_TIMEOUT seconds (default 1200); past that every Python thread's stack is printed (faulthandler,
+# SIGABRT) with the end of the run's log, so a hang shows where it is.
 set -euo pipefail
 for method in SE-GSM GSM; do
   echo "::group::channels $method (Rust GSM)"
   printf 'path_min_method = "%s"\n\n[path_min_inputs]\ngsm_backend = "rust"\n' "$method" > "$method.toml"
-  mepd channels 'C=CCOC=C' 'O=CCCC=C' --n-conformers 3 -i "$method.toml" -o "claisen-$method" | tee "$method.log"
+  python - "$method" <<'PY'
+import os, signal, subprocess, sys, time
+m = sys.argv[1]
+t0 = time.time()
+p = subprocess.Popen([sys.executable, "-X", "faulthandler", "-c", "from mepd.cli import app; app()", "channels",
+                      "C=CCOC=C", "O=CCCC=C", "--n-conformers", "3", "-i", f"{m}.toml", "-o", f"claisen-{m}"])
+try:
+    rc = p.wait(timeout=float(os.environ.get("SMOKE_TIMEOUT", "1200")))
+except subprocess.TimeoutExpired:
+    p.send_signal(signal.SIGABRT)
+    p.wait()
+    log = f"claisen-{m}/mepd.log"
+    if os.path.exists(log):
+        print("".join(open(log).readlines()[-80:]))
+    sys.exit(f"{m}: timed out")
+print(f"{m}: exit {rc} after {time.time() - t0:.0f} s")
+sys.exit(rc)
+PY
   python - "$method" <<'PY'
 import json, sys
 m = sys.argv[1]

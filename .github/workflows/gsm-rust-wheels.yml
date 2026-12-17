@@ -84,6 +84,12 @@ jobs:
           python -m pip install ./wheel/*.whl .
           python -c "import mepd_gsm; print('mepd_gsm', mepd_gsm.__version__)"
           if command -v gsm; then echo "a gsm binary is on PATH; the test must not use it"; exit 1; fi
+      - name: HCN -> HNC through the Rust GSM (quick)
+        run: |
+          source "$RUNNER_TEMP/venv/bin/activate"
+          mkdir -p "$RUNNER_TEMP/hcn" && cd "$RUNNER_TEMP/hcn"
+          printf 'path_min_method = "GSM"\n\n[path_min_inputs]\ngsm_backend = "rust"\n' > p.toml
+          time python -c "from mepd.cli import app; app()" channels 'C#N' '[C-]#[NH+]' --n-conformers 1 -i p.toml -o hcn
       - name: Claisen through the Rust GSM (SE-GSM and GSM)
         run: |
           source "$RUNNER_TEMP/venv/bin/activate"
