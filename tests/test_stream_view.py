@@ -129,3 +129,25 @@ def test_the_ends_are_drawn_before_their_conformers_exist(tmp_path):
         assert all(v["svg"] for v in D["species"].values())
     finally:
         stream_view.stop(proc, timeout=10)
+
+
+def test_an_elementary_step_shows_while_its_search_runs(tmp_path):
+    """An elementary step a running search's split tree has found (mepd.tree_log's nodes.jsonl) is drawn between
+    its band's two ends at the band's highest image, before its TS and IRC; started or split nodes are not."""
+    trees = tmp_path / "stream" / "live" / "trees" / "pair_0_1"
+    trees.mkdir(parents=True)
+    xyz = frames(START) + frames(END)
+    (trees / "node_3.xyz").write_text(xyz)
+    (trees / "node_3.energies").write_text("-1.000\n-0.950\n-1.020\n")
+    (trees / "node_4.xyz").write_text(xyz)
+    (trees / "node_4.energies").write_text("-1.000\n-0.900\n-1.020\n")
+    (trees / "nodes.jsonl").write_text("\n".join(json.dumps(r) for r in [
+        {"event": "started", "key": 3}, {"event": "finished", "key": 3, "outcome": "elementary"},
+        {"event": "finished", "key": 4, "outcome": "split"}]) + '\n{"event": "fin')    # a line being written
+    w = Watcher(tmp_path, "channels")
+    steps = w._band_steps(trees, "pair_0_1", -1.010)
+    assert len(steps) == 1 and steps[0]["kcal"] == round(0.060 * HARTREE_KCAL, 2)
+    assert steps[0]["a"] != steps[0]["b"] and steps[0]["search"] == "pair_0_1"
+    import shutil
+    shutil.rmtree(trees)                     # removed at the end of the run: the steps stay in the replay
+    assert w._band_steps(trees, "pair_0_1", -1.010) == steps

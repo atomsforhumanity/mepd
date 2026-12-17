@@ -12,6 +12,9 @@ What the helper reads (a plain `mepd channels` folder, or every call folder unde
   pairs/<pair>/tree/adj_matrix.txt   that search ended
   stream/live/<pair>.json       a running search's current band or string (any path method), rewritten each
                                 step: its highest image and its height (deep: stream/live/<decision>/<call>/)
+  stream/live/trees/<pair>/     what each node of a search's split tree concluded (mepd.tree_log): an elementary
+                                step is drawn between its band's two ends as soon as it is found, before its TS
+                                and IRC (dashed; its height is the band's highest image)
   ts/ts_<pair>_leaf_<k>_irc.xyz      a TS with its IRC done: its two ends are named by mepd's bond graph
                                 (deep_channels.species_key: atom order, conformation and where an ion sits
                                 do not matter), its height is the TS energy above the lowest start conformer
@@ -119,6 +122,7 @@ class Watcher:
         self.ts: dict = {}                   # irc file -> leaf (without kind)
         self.mech: dict = {}                 # folder -> (mtime, {pair: mechanism})
         self.ends: dict = {}                 # call folder -> [key, key]
+        self.band_cache: dict = {}           # tree folder -> its elementary steps found while running
         self.given: dict = {}                # side -> the end as given, drawn (before its conformers exist)
         self.version = 0
         self._event({"event": "session", "pid": os.getpid(), "kind": kind})
@@ -199,6 +203,35 @@ class Watcher:
         self.ends[str(call)] = got
         return got
 
+    def _band_steps(self, folder: Path, sid: str, floor: float) -> list:
+        """The elementary steps a search's split tree has found so far (mepd.tree_log's nodes.jsonl): each node
+        that ended as one step, between its band's two ends, at its band's highest image. Before their TS + IRC."""
+        fp = folder / "nodes.jsonl"
+        try:
+            lines = fp.read_text().splitlines()
+        except OSError:
+            return self.band_cache.get(str(folder), [])     # the live folder is removed at the end
+        out = []
+        for line in lines:
+            try:
+                r = json.loads(line)
+            except ValueError:
+                continue                 # being written
+            if not isinstance(r, dict) or r.get("event") != "finished" or r.get("outcome") != "elementary":
+                continue
+            band = folder / f"node_{r.get('key')}.xyz"
+            key = f"band:{band}"
+            if key not in self.ts:
+                en, kk = _floats(band.with_suffix(".energies")), self._keys(band) if band.is_file() else None
+                if not en or not kk:
+                    continue             # still being written; next tick
+                a, b = (self._species(n, k) for k, n in kk)
+                self.ts[key] = {"a": a, "b": b, "kcal": round((max(en) - floor) * HARTREE_KCAL, 2), "search": sid}
+                self._see(key, {"event": "band_step", "search": sid, "a": a, "b": b, "hartree": max(en)})
+            out.append(dict(self.ts[key], t=self.seen[key]))
+        self.band_cache[str(folder)] = out
+        return out
+
     @staticmethod
     def _live(folder: Path, name: str, floor: Optional[float]) -> dict:
         """A running search's current band or string (mepd.progress's live files): its highest image, its height
@@ -266,6 +299,9 @@ class Watcher:
                 if t1 is None:
                     s.update(self._live(self.out / "stream" / "live" / prefix, p.name, floor))
                 D["searches"].append(s)
+                if floor is not None:
+                    D["band_steps"] += self._band_steps(self.out / "stream" / "live" / prefix / "trees" / p.name,
+                                                        sid, floor)
         if floor is None or not (call / "ts").is_dir():
             return
         for fp in sorted((call / "ts").glob("ts_*_leaf_*_irc.xyz")):
@@ -294,6 +330,7 @@ class Watcher:
         D = {"kind": "channels" if self.kind == "channels" else "deep", "title": self.title,
              "subtitle": "deep channels" if self.kind == "deep" else "channels", "level": self.level,
              "species": {}, "searches": [], "steps": [], "pieces": [], "leaves": [], "open_pairs": [],
+             "band_steps": [],
              "mechs": [], "budget": self.budget, "live": True, "done": False, "t_classify": None,
              "dropped_at_classify": 0}
         phases = [{"t": 0, "label": "conformers"}]
@@ -473,11 +510,12 @@ def start(output: Path, kind: str, *, title: str = "", level: str = "", budget: 
     output = Path(output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     (output / "stream").mkdir(exist_ok=True)
-    # every path search reports its current chain here (what the page draws for a running search); without
-    # mepd.tree_log's per-pair trees, which the page does not read. A deep run's calls each get a folder.
+    # every path search reports its current chain here (what the page draws for a running search), and
+    # mepd.tree_log what each node of its split tree concluded (each node's final band, without its step history:
+    # the elementary steps found before the search ends). A deep run's calls each get a folder.
     live = output / "stream" / "live"
     os.environ["MEPD_STREAM_LIVE" if kind == "deep" else "MEPD_DRIVE_CHAIN_DIR"] = str(live)
-    os.environ["MEPD_DRIVE_TREES"] = "0"
+    os.environ["MEPD_DRIVE_TREES"] = "light"
     if ends is not None:
         try:
             from mepd.minmax_rounds import species_label
