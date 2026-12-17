@@ -413,7 +413,7 @@ function buildCounts() {
   $("#counts").innerHTML = `
     <div class="ct" title="${deep ? `path searches finished (the budget is ${D.budget}; calls already running when it is reached still finish)` : "path searches finished"}"><b id="cDone">0</b><span>${deep ? `searches · budget ${D.budget}` : `of ${D.planned ?? D.searches.length} searches`}</span></div>
     <div class="ct"><b class="now" id="cRun">0</b><span>running</span></div>
-    <div class="ct" id="ctBand" title="the highest image of the lowest band or string still being optimized, kcal/mol above the lowest start conformer: not a TS until its search finishes" style="display:none"><b class="now" id="cBand">—</b><span>lowest running band top</span></div>
+    <div class="ct" id="ctBand" title="the highest image of the lowest band or string still being optimized, kcal/mol above the lowest start conformer: not a TS until its search finishes" style="display:none"><b class="now" id="cBand">—</b><span>lowest band top, still running (not a TS)</span></div>
     ${deep ? (D.open_pairs.length ? '<div class="ct" title="pairs opened by a split or an exit and not yet searched in full"><b class="open" id="cOpen">0</b><span>open pairs</span></div>' : '')
            : '<div class="ct" title="path searches not started yet"><b id="cWait">0</b><span>waiting</span></div>'}`;
 }

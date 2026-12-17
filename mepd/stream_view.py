@@ -4,7 +4,7 @@
 that reads the run folder every 2 s, the way a person would look at it, and writes what it sees to
 `<output>/stream/timeline.js`; the page reloads that file and redraws. The helper writes only under
 `<output>/stream/` and `<output>/stream.html`. The one thing `start` changes in the search is that every path
-search reports its current chain to `<output>/stream/live/` (mepd.progress's live files, as `mepd web` has them;
+search and its follow-ups (TS optimizations, IRCs) report their current chains to `<output>/stream/live/` (mepd.progress's live files, as `mepd web` has them;
 no number changes); the helper removes that folder when the run ends.
 
 What the helper reads (a plain `mepd channels` folder, or every call folder under a deep run's `decisions/`):
