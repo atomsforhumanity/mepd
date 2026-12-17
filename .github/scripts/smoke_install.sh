@@ -10,9 +10,12 @@ step "bundled SLAPMapper" python -c "from mepd._vendor.slapmapper.aam import Sla
 step "minimize at g-xTB" mepd optimize water.xyz -o opt
 
 # The first command a new user runs: START END, piped (one line per stage), results in claisen/.
-step "channels quickstart" mepd channels 'C=CCOC=C' 'O=CCCC=C' --n-conformers 3 -o claisen | tee channels.log
-grep -q "^✓ Channels" channels.log || { echo "no Channels stage line"; exit 1; }
-python -c "import json, sys; s = json.load(open('claisen/summary.json')); sys.exit(0 if s['channels'] else 'no channel found')"
+# SMOKE_CHANNELS=0 skips it (the macOS runner takes ~30 min for it; Linux runs it in ~4).
+if [ "${SMOKE_CHANNELS:-1}" = 1 ]; then
+  step "channels quickstart" mepd channels 'C=CCOC=C' 'O=CCCC=C' --n-conformers 3 -o claisen | tee channels.log
+  grep -q "^✓ Channels" channels.log || { echo "no Channels stage line"; exit 1; }
+  python -c "import json, sys; s = json.load(open('claisen/summary.json')); sys.exit(0 if s['channels'] else 'no channel found')"
+fi
 
 # A missing add-on stops before any calculation with exit code 2 and its install command.
 printf 'engine_name = "mlip"\n\n[mlip_engine_kwds]\nmodel = "aimnet2"\n' > ml.toml

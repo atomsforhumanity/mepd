@@ -80,6 +80,9 @@ jobs:
           "$RUNNER_TEMP/venv/bin/pip" install --dry-run --ignore-installed --quiet --report "$RUNNER_TEMP/report.json" dist/*.whl
           python -c "import json, sys; r = json.load(open(sys.argv[1])); print('\n'.join(i['metadata']['name'] + ' ' + i['metadata']['version'] for i in r['install'] if not i['download_info']['url'].endswith('.whl')) or 'none')" "$RUNNER_TEMP/report.json"
       - name: Smoke test
+        env:
+          # the channels quickstart on Linux only: it takes ~30 min on the macOS runner, ~4 on Linux
+          SMOKE_CHANNELS: ${{ runner.os == 'macOS' && '0' || '1' }}
         run: |
           mkdir "$RUNNER_TEMP/work" && cd "$RUNNER_TEMP/work"
           source "$RUNNER_TEMP/venv/bin/activate"
