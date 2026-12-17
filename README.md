@@ -22,7 +22,10 @@ installed and run on Linux (Python 3.11 to 3.14) and macOS (3.12) before it is p
 x86_64 with Python 3.12 and glibc 2.39 or newer everything installs from wheels; elsewhere one
 dependency, pynauty, compiles from source and needs a C compiler. On a Mac, first run
 `xcode-select --install` (the compiler) and `brew install gcc` (GCC's runtime library, which the
-g-xTB program needs).
+g-xTB program needs). The program is much
+slower than axtb (on GitHub's 3-core macOS runner, `mepd channels 'C=CCOC=C' 'O=CCCC=C' --n-conformers 3`
+takes 33 to 49 minutes with it and under 5 with axtb): with a Rust toolchain (`rustup`),
+`pip install "axtb<0.2"` builds axtb in about 2 minutes and mepd then uses it.
 
 Add-ons, when you need them:
 
