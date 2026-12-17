@@ -13,6 +13,8 @@ frequency check) also bumps that method's epoch in `mepd/numerics.py` and says s
 
 ## [Unreleased]
 
+- `--stream-results`: the number beside a pair's running searches is always how many run; it no longer switched to the lowest band top (kcal/mol, no unit) once a band reported.
+
 - `--stream-results`: a step now shows its barrier from each end, with its height relative to the starting reactants second; steps between intermediates below the start no longer read as negative barriers. Best-route labels show the barrier in the route's direction.
 
 ### Added
