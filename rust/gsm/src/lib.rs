@@ -8,6 +8,7 @@ pub mod utils;
 pub mod grad;
 pub mod icoord;
 pub mod icoord_impl;
+pub mod ptable;
 pub mod bmat;
 pub mod gstring;
 pub mod driver;

@@ -1,0 +1,705 @@
+ isOpt: 1 use_xyz: 0 
+ in make_frags() 
+  merging: 0/2
+ atom[0] frag: 0 
+ atom[1] frag: 0 
+ atom[2] frag: 0 
+ atom[3] frag: 0 
+ atom[4] frag: 0 
+ atom[5] frag: 0 
+ atom[6] frag: 0 
+ atom[7] frag: 0 
+ atom[8] frag: 0 
+ atom[9] frag: 0 
+ atom[10] frag: 1 
+ atom[11] frag: 1 
+ atom[12] frag: 1 
+ atom[13] frag: 1 
+ atom[14] frag: 0 
+ atom[15] frag: 0 
+ atom[16] frag: 0 
+ atom[17] frag: 0 
+ atom[18] frag: 0 
+ atom[19] frag: 0 
+ atom[20] frag: 0 
+ atom[21] frag: 0 
+ atom[22] frag: 0 
+ atom[23] frag: 0 
+ atom[24] frag: 0 
+ atom[25] frag: 0 
+ atom[26] frag: 0 
+ atom[27] frag: 0 
+ atom[28] frag: 0 
+ atom[29] frag: 0 
+ atom[30] frag: 0 
+ atom[31] frag: 1 
+ atom[32] frag: 1 
+ atom[33] frag: 1 
+ atom[34] frag: 1 
+ atom[35] frag: 0 
+ atom[36] frag: 0 
+ atom[37] frag: 0 
+ atom[38] frag: 0 
+ atom[39] frag: 0 
+ atom[40] frag: 0 
+ atom[41] frag: 0 
+ atom[42] frag: 0 
+ atom[43] frag: 0 
+ nfrags:  2 
+ in bond_frags() 
+ connecting frag 1 to frag 0:  bond pair1 added : 33 1  bond pair2 added : 35 5  bond pair3 added : 13 7 
+ linear angle (1 of 1): 0 32 10 (162.06) 
+ linear angle: 0 32 10 
+ adding bond via linear_ties(t): 0 10 
+ adding torsion via linear_ties(t):  1  0 10 11 
+ adding torsion via linear_ties(t): 19  0 10 11 
+ adding torsion via linear_ties(t):  1  0 10 31 
+ adding torsion via linear_ties(t): 19  0 10 31 
+ adding torsion via linear_ties(t):  1  0 10 33 
+ adding torsion via linear_ties(t): 19  0 10 33 
+ linear ties complete 
+ isOpt: 1 use_xyz: 0 
+ in make_frags() 
+  merging: 0/2
+ atom[0] frag: 0 
+ atom[1] frag: 0 
+ atom[2] frag: 0 
+ atom[3] frag: 0 
+ atom[4] frag: 0 
+ atom[5] frag: 0 
+ atom[6] frag: 0 
+ atom[7] frag: 0 
+ atom[8] frag: 0 
+ atom[9] frag: 0 
+ atom[10] frag: 1 
+ atom[11] frag: 1 
+ atom[12] frag: 1 
+ atom[13] frag: 1 
+ atom[14] frag: 0 
+ atom[15] frag: 0 
+ atom[16] frag: 0 
+ atom[17] frag: 0 
+ atom[18] frag: 0 
+ atom[19] frag: 0 
+ atom[20] frag: 0 
+ atom[21] frag: 0 
+ atom[22] frag: 0 
+ atom[23] frag: 0 
+ atom[24] frag: 0 
+ atom[25] frag: 0 
+ atom[26] frag: 0 
+ atom[27] frag: 0 
+ atom[28] frag: 0 
+ atom[29] frag: 0 
+ atom[30] frag: 0 
+ atom[31] frag: 1 
+ atom[32] frag: 1 
+ atom[33] frag: 1 
+ atom[34] frag: 1 
+ atom[35] frag: 0 
+ atom[36] frag: 0 
+ atom[37] frag: 0 
+ atom[38] frag: 0 
+ atom[39] frag: 0 
+ atom[40] frag: 0 
+ atom[41] frag: 0 
+ atom[42] frag: 0 
+ atom[43] frag: 0 
+ nfrags:  2 
+ in bond_frags() 
+ connecting frag 1 to frag 0:  bond pair1 added : 33 1  bond pair2 added : 35 5  bond pair3 added : 13 7 
+ linear angle (1 of 1): 0 32 10 (162.06) 
+ linear angle: 0 32 10 
+ adding bond via linear_ties(t): 0 10 
+ adding torsion via linear_ties(t):  1  0 10 11 
+ adding torsion via linear_ties(t): 19  0 10 11 
+ adding torsion via linear_ties(t):  1  0 10 31 
+ adding torsion via linear_ties(t): 19  0 10 31 
+ adding torsion via linear_ties(t):  1  0 10 33 
+ adding torsion via linear_ties(t): 19  0 10 33 
+ linear ties complete 
+  not using break_planes 
+
+ setting SSM bonds 
+ nbonds: 47 nangles: 83 ntor: 121 
+ added add bond: 18 40 
+  deleting angle < 30 degrees:  1-11-33 
+  deleting angle < 30 degrees: 11- 1-33 
+  deleting angle < 30 degrees: 40-18-16 
+  deleting angle < 30 degrees: 18-40-17 
+ printing ic1 ic's 
+
+ printing internals 
+ number of bonds: 48
+ bond  1:  2 to  1:  1.41 
+ bond  2:  3 to  2:  1.51 
+ bond  3:  4 to  3:  1.39 
+ bond  4:  5 to  4:  1.38 
+ bond  5:  6 to  5:  1.38 
+ bond  6:  7 to  6:  1.38 
+ bond  7:  8 to  3:  1.38 
+ bond  8:  8 to  7:  1.38 
+ bond  9: 10 to  2:  1.45 
+ bond 10: 10 to  9:  1.45 
+ bond 11: 12 to 11:  1.49 
+ bond 12: 13 to 12:  1.20 
+ bond 13: 14 to 12:  1.35 
+ bond 14: 16 to 15:  1.51 
+ bond 15: 17 to 16:  1.52 
+ bond 16: 18 to 16:  1.52 
+ bond 17: 19 to 16:  1.45 
+ bond 18: 20 to  1:  1.38 
+ bond 19: 20 to 19:  1.31 
+ bond 20: 21 to  2:  1.10 
+ bond 21: 22 to  4:  1.08 
+ bond 22: 23 to  5:  1.08 
+ bond 23: 24 to  6:  1.08 
+ bond 24: 25 to  7:  1.08 
+ bond 25: 26 to  8:  1.08 
+ bond 26: 27 to  9:  1.09 
+ bond 27: 28 to  9:  1.09 
+ bond 28: 29 to  9:  1.09 
+ bond 29: 30 to 19:  1.01 
+ bond 30: 31 to 10:  1.00 
+ bond 31: 32 to 11:  1.09 
+ bond 32: 33 to 11:  1.09 
+ bond 33: 34 to 11:  1.09 
+ bond 34: 35 to 14:  0.97 
+ bond 35: 36 to 15:  1.09 
+ bond 36: 37 to 15:  1.09 
+ bond 37: 38 to 15:  1.09 
+ bond 38: 39 to 17:  1.09 
+ bond 39: 40 to 17:  1.09 
+ bond 40: 41 to 17:  1.09 
+ bond 41: 42 to 18:  1.09 
+ bond 42: 43 to 18:  1.09 
+ bond 43: 44 to 18:  1.09 
+ bond 44: 33 to  1:  2.26 
+ bond 45: 35 to  5:  6.77 
+ bond 46: 13 to  7:  7.73 
+ bond 47:  1 to 11:  0.00 
+ bond 48: 18 to 40:  0.00 
+
+ number of angles: 91
+ angle   1:  3  2  1:  112.8 
+ angle   2:  4  3  2:  120.1 
+ angle   3:  5  4  3:  120.7 
+ angle   4:  6  5  4:  120.1 
+ angle   5:  7  6  5:  119.5 
+ angle   6:  8  3  2:  120.9 
+ angle   7:  8  3  4:  118.9 
+ angle   8:  8  7  6:  120.3 
+ angle   9:  7  8  3:  120.5 
+ angle  10: 10  2  1:  111.7 
+ angle  11: 10  2  3:  110.3 
+ angle  12:  9 10  2:  112.7 
+ angle  13: 13 12 11:  126.5 
+ angle  14: 14 12 11:  112.1 
+ angle  15: 14 12 13:  121.4 
+ angle  16: 17 16 15:  110.1 
+ angle  17: 18 16 15:  110.0 
+ angle  18: 18 16 17:  110.3 
+ angle  19: 19 16 15:  111.1 
+ angle  20: 19 16 17:  108.0 
+ angle  21: 19 16 18:  107.3 
+ angle  22: 20  1  2:  125.0 
+ angle  23: 20 19 16:  124.7 
+ angle  24: 19 20  1:  112.7 
+ angle  25: 21  2  1:  103.1 
+ angle  26: 21  2  3:  108.0 
+ angle  27: 21  2 10:  110.7 
+ angle  28: 22  4  3:  120.3 
+ angle  29: 22  4  5:  119.0 
+ angle  30: 23  5  4:  119.8 
+ angle  31: 23  5  6:  120.2 
+ angle  32: 24  6  5:  120.2 
+ angle  33: 24  6  7:  120.3 
+ angle  34: 25  7  6:  120.1 
+ angle  35: 25  7  8:  119.6 
+ angle  36: 26  8  3:  118.6 
+ angle  37: 26  8  7:  121.0 
+ angle  38: 27  9 10:  108.8 
+ angle  39: 28  9 10:  108.8 
+ angle  40: 28  9 27:  108.6 
+ angle  41: 29  9 10:  113.0 
+ angle  42: 29  9 27:  108.3 
+ angle  43: 29  9 28:  109.4 
+ angle  44: 30 19 16:  115.5 
+ angle  45: 30 19 20:  119.5 
+ angle  46: 31 10  2:  107.8 
+ angle  47: 31 10  9:  109.2 
+ angle  48: 32 11 12:  109.9 
+ angle  49: 33 11 12:  109.8 
+ angle  50: 33 11 32:  107.5 
+ angle  51: 34 11 12:  109.9 
+ angle  52: 34 11 32:  109.8 
+ angle  53: 34 11 33:  109.9 
+ angle  54: 35 14 12:  107.7 
+ angle  55: 36 15 16:  109.2 
+ angle  56: 37 15 16:  110.5 
+ angle  57: 37 15 36:  109.3 
+ angle  58: 38 15 16:  110.5 
+ angle  59: 38 15 36:  109.2 
+ angle  60: 38 15 37:  108.0 
+ angle  61: 39 17 16:  110.7 
+ angle  62: 40 17 16:  110.2 
+ angle  63: 40 17 39:  108.5 
+ angle  64: 41 17 16:  110.4 
+ angle  65: 41 17 39:  108.3 
+ angle  66: 41 17 40:  108.6 
+ angle  67: 42 18 16:  110.8 
+ angle  68: 43 18 16:  110.3 
+ angle  69: 43 18 42:  108.4 
+ angle  70: 44 18 16:  110.4 
+ angle  71: 44 18 42:  108.3 
+ angle  72: 44 18 43:  108.7 
+ angle  73: 33  1  2:  114.1 
+ angle  74: 33  1 20:  115.9 
+ angle  75:  1 33 11:  162.1 
+ angle  76: 35  5  4:   31.5 
+ angle  77: 35  5  6:  114.2 
+ angle  78: 35  5 23:  116.1 
+ angle  79:  5 35 14:   77.0 
+ angle  80: 13  7  6:  113.9 
+ angle  81: 13  7  8:   33.0 
+ angle  82:  7 13 12:   56.5 
+ angle  83: 13  7 25:  115.5 
+ angle  84: 11  1  2:  108.9 
+ angle  85:  1 11 12:  103.9 
+ angle  86: 11  1 20:  119.6 
+ angle  87:  1 11 32:  100.7 
+ angle  88:  1 11 34:  122.0 
+ angle  89: 40 18 42:   96.7 
+ angle  90: 40 18 43:  134.7 
+ angle  91: 40 18 44:   97.8 
+
+ number of torsions: 127
+ torsion   1:  4  3  2  1:  175.3 
+ torsion   2:  5  4  3  2:  178.1 
+ torsion   3:  6  5  4  3:   -0.4 
+ torsion   4:  7  6  5  4:   -0.6 
+ torsion   5:  8  3  2  1:   -8.1 
+ torsion   6:  8  3  4  5:    1.4 
+ torsion   7:  8  7  6  5:    0.5 
+ torsion   8:  7  8  3  2: -178.1 
+ torsion   9:  7  8  3  4:   -1.5 
+ torsion  10:  3  8  7  6:    0.5 
+ torsion  11: 10  2  3  4:   49.7 
+ torsion  12: 10  2  3  8: -133.7 
+ torsion  13:  9 10  2  1:   58.3 
+ torsion  14:  9 10  2  3: -175.4 
+ torsion  15: 20  1  2  3:  -66.7 
+ torsion  16: 20  1  2 10:   58.2 
+ torsion  17: 20 19 16 15:   -7.5 
+ torsion  18: 20 19 16 17:  113.3 
+ torsion  19: 20 19 16 18: -127.7 
+ torsion  20: 19 20  1  2:   -9.5 
+ torsion  21:  1 20 19 16:  179.9 
+ torsion  22: 21  2  1 20:  177.1 
+ torsion  23: 21  2  3  4:  -71.4 
+ torsion  24: 21  2  3  8:  105.2 
+ torsion  25: 21  2 10  9:  -56.0 
+ torsion  26: 22  4  3  2:   -1.6 
+ torsion  27: 22  4  3  8: -178.3 
+ torsion  28: 22  4  5  6:  179.3 
+ torsion  29: 23  5  4  3:  179.8 
+ torsion  30: 23  5  4 22:   -0.5 
+ torsion  31: 23  5  6  7:  179.2 
+ torsion  32: 24  6  5  4:  179.9 
+ torsion  33: 24  6  5 23:   -0.3 
+ torsion  34: 24  6  7  8: -179.9 
+ torsion  35: 25  7  6  5: -179.3 
+ torsion  36: 25  7  6 24:    0.2 
+ torsion  37: 25  7  8  3: -179.7 
+ torsion  38: 26  8  3  2:    2.1 
+ torsion  39: 26  8  3  4:  178.8 
+ torsion  40: 26  8  7  6: -179.7 
+ torsion  41: 26  8  7 25:    0.1 
+ torsion  42: 27  9 10  2:  -65.2 
+ torsion  43: 28  9 10  2:  176.6 
+ torsion  44: 29  9 10  2:   55.0 
+ torsion  45: 30 19 16 15:  178.9 
+ torsion  46: 30 19 16 17:  -60.3 
+ torsion  47: 30 19 16 18:   58.6 
+ torsion  48: 30 19 20  1:   -6.6 
+ torsion  49: 31 10  2  1:  178.9 
+ torsion  50: 31 10  2  3:  -54.9 
+ torsion  51: 31 10  2 21:   64.6 
+ torsion  52: 31 10  9 27:  175.1 
+ torsion  53: 31 10  9 28:   56.9 
+ torsion  54: 31 10  9 29:  -64.7 
+ torsion  55: 32 11 12 13:  124.6 
+ torsion  56: 32 11 12 14:  -55.5 
+ torsion  57: 33 11 12 13: -117.3 
+ torsion  58: 33 11 12 14:   62.5 
+ torsion  59: 34 11 12 13:    3.7 
+ torsion  60: 34 11 12 14: -176.4 
+ torsion  61: 35 14 12 11: -179.8 
+ torsion  62: 35 14 12 13:    0.1 
+ torsion  63: 36 15 16 17:   61.2 
+ torsion  64: 36 15 16 18:  -60.7 
+ torsion  65: 36 15 16 19: -179.3 
+ torsion  66: 37 15 16 17:  -59.2 
+ torsion  67: 37 15 16 18:  179.0 
+ torsion  68: 37 15 16 19:   60.3 
+ torsion  69: 38 15 16 17: -178.7 
+ torsion  70: 38 15 16 18:   59.5 
+ torsion  71: 38 15 16 19:  -59.1 
+ torsion  72: 39 17 16 15:  178.9 
+ torsion  73: 39 17 16 18:  -59.4 
+ torsion  74: 39 17 16 19:   57.5 
+ torsion  75: 40 17 16 15:   58.8 
+ torsion  76: 40 17 16 18: -179.6 
+ torsion  77: 40 17 16 19:  -62.6 
+ torsion  78: 41 17 16 15:  -61.1 
+ torsion  79: 41 17 16 18:   60.5 
+ torsion  80: 41 17 16 19:  177.5 
+ torsion  81: 42 18 16 15:  179.8 
+ torsion  82: 42 18 16 17:   58.1 
+ torsion  83: 42 18 16 19:  -59.3 
+ torsion  84: 43 18 16 15:  -60.2 
+ torsion  85: 43 18 16 17:  178.1 
+ torsion  86: 43 18 16 19:   60.7 
+ torsion  87: 44 18 16 15:   59.9 
+ torsion  88: 44 18 16 17:  -61.8 
+ torsion  89: 44 18 16 19: -179.2 
+ torsion  90: 33  1  2  3:  139.6 
+ torsion  91: 33  1  2 10:  -95.6 
+ torsion  92: 33  1  2 21:   23.4 
+ torsion  93: 33  1 20 19:  143.8 
+ torsion  94:  1 33 11 12:  -62.3 
+ torsion  95:  1 33 11 32:   57.2 
+ torsion  96:  1 33 11 34:  176.6 
+ torsion  97: 11 33  1  2:   25.2 
+ torsion  98: 11 33  1 20: -131.1 
+ torsion  99: 35  5  4  3:  -88.1 
+ torsion 100: 35  5  4 22:   91.5 
+ torsion 101: 35  5  6  7:   34.3 
+ torsion 102: 35  5  6 24: -145.3 
+ torsion 103:  5 35 14 12:  122.4 
+ torsion 104: 14 35  5  4:   32.7 
+ torsion 105: 14 35  5  6:  -75.8 
+ torsion 106: 14 35  5 23:  137.7 
+ torsion 107: 13  7  6  5:  -36.1 
+ torsion 108: 13  7  6 24:  143.5 
+ torsion 109: 13  7  8  3:   88.4 
+ torsion 110: 13  7  8 26:  -91.8 
+ torsion 111:  7 13 12 11:   97.9 
+ torsion 112:  7 13 12 14:  -81.9 
+ torsion 113: 12 13  7  6:   86.5 
+ torsion 114: 12 13  7  8:  -22.8 
+ torsion 115: 25  7 13 12: -128.5 
+ torsion 116: 11  1  2  3:  142.2 
+ torsion 117: 11  1  2 10:  -93.0 
+ torsion 118: 11  1  2 21:   26.0 
+ torsion 119:  1 11 12 13: -128.4 
+ torsion 120:  1 11 12 14:   51.5 
+ torsion 121: 12 11  1  2:  -34.9 
+ torsion 122: 11  1 20 19:  138.8 
+ torsion 123: 20  1 11 12:  172.1 
+ torsion 124: 32 11  1  2:   78.8 
+ torsion 125: 32 11  1 20:  -74.1 
+ torsion 126: 34 11  1  2: -159.5 
+ torsion 127: 34 11  1 20:   47.5 
+
+ number of improper torsions: 10
+ imptor  1:  2  8  3  4: 176.7 
+ imptor  2: 11 14 12 13: 179.9 
+ imptor  3:  5 22  4  3: 179.6 
+ imptor  4:  6 23  5  4: 179.8 
+ imptor  5:  7 24  6  5: 179.6 
+ imptor  6:  8 25  7  6: 179.8 
+ imptor  7:  7 26  8  3: 179.8 
+ imptor  8: 20 30 19 16: 174.0 
+ imptor  9: 34  1 11 33: 3.7 
+ imptor 10: 43 40 18 16: 2.9 
+
+ number of nonbonds: 808
+
+ ic1.nbonds: 48 ic2.nbonds: 47 
+ saving bond union: 48  saving angle union: 91  saving torsion union: 127  total number of coordinates: 266 
+
+
+ actual IC's 
+
+ printing internals 
+ number of bonds: 48
+ bond  1:  2 to  1:  1.41 
+ bond  2:  3 to  2:  1.51 
+ bond  3:  4 to  3:  1.39 
+ bond  4:  5 to  4:  1.38 
+ bond  5:  6 to  5:  1.38 
+ bond  6:  7 to  6:  1.38 
+ bond  7:  8 to  3:  1.38 
+ bond  8:  8 to  7:  1.38 
+ bond  9: 10 to  2:  1.45 
+ bond 10: 10 to  9:  1.45 
+ bond 11: 12 to 11:  1.49 
+ bond 12: 13 to 12:  1.20 
+ bond 13: 14 to 12:  1.35 
+ bond 14: 16 to 15:  1.51 
+ bond 15: 17 to 16:  1.52 
+ bond 16: 18 to 16:  1.52 
+ bond 17: 19 to 16:  1.45 
+ bond 18: 20 to  1:  1.38 
+ bond 19: 20 to 19:  1.31 
+ bond 20: 21 to  2:  1.10 
+ bond 21: 22 to  4:  1.08 
+ bond 22: 23 to  5:  1.08 
+ bond 23: 24 to  6:  1.08 
+ bond 24: 25 to  7:  1.08 
+ bond 25: 26 to  8:  1.08 
+ bond 26: 27 to  9:  1.09 
+ bond 27: 28 to  9:  1.09 
+ bond 28: 29 to  9:  1.09 
+ bond 29: 30 to 19:  1.01 
+ bond 30: 31 to 10:  1.00 
+ bond 31: 32 to 11:  1.09 
+ bond 32: 33 to 11:  1.09 
+ bond 33: 34 to 11:  1.09 
+ bond 34: 35 to 14:  0.97 
+ bond 35: 36 to 15:  1.09 
+ bond 36: 37 to 15:  1.09 
+ bond 37: 38 to 15:  1.09 
+ bond 38: 39 to 17:  1.09 
+ bond 39: 40 to 17:  1.09 
+ bond 40: 41 to 17:  1.09 
+ bond 41: 42 to 18:  1.09 
+ bond 42: 43 to 18:  1.09 
+ bond 43: 44 to 18:  1.09 
+ bond 44: 33 to  1:  2.26 
+ bond 45: 35 to  5:  6.77 
+ bond 46: 13 to  7:  7.73 
+ bond 47:  1 to 11:  3.31 
+ bond 48: 18 to 40:  3.44 
+
+ number of angles: 91
+ angle   1:  3  2  1:  112.8 
+ angle   2:  4  3  2:  120.1 
+ angle   3:  5  4  3:  120.7 
+ angle   4:  6  5  4:  120.1 
+ angle   5:  7  6  5:  119.5 
+ angle   6:  8  3  2:  120.9 
+ angle   7:  8  3  4:  118.9 
+ angle   8:  8  7  6:  120.3 
+ angle   9:  7  8  3:  120.5 
+ angle  10: 10  2  1:  111.7 
+ angle  11: 10  2  3:  110.3 
+ angle  12:  9 10  2:  112.7 
+ angle  13: 13 12 11:  126.5 
+ angle  14: 14 12 11:  112.1 
+ angle  15: 14 12 13:  121.4 
+ angle  16: 17 16 15:  110.1 
+ angle  17: 18 16 15:  110.0 
+ angle  18: 18 16 17:  110.3 
+ angle  19: 19 16 15:  111.1 
+ angle  20: 19 16 17:  108.0 
+ angle  21: 19 16 18:  107.3 
+ angle  22: 20  1  2:  125.0 
+ angle  23: 20 19 16:  124.7 
+ angle  24: 19 20  1:  112.7 
+ angle  25: 21  2  1:  103.1 
+ angle  26: 21  2  3:  108.0 
+ angle  27: 21  2 10:  110.7 
+ angle  28: 22  4  3:  120.3 
+ angle  29: 22  4  5:  119.0 
+ angle  30: 23  5  4:  119.8 
+ angle  31: 23  5  6:  120.2 
+ angle  32: 24  6  5:  120.2 
+ angle  33: 24  6  7:  120.3 
+ angle  34: 25  7  6:  120.1 
+ angle  35: 25  7  8:  119.6 
+ angle  36: 26  8  3:  118.6 
+ angle  37: 26  8  7:  121.0 
+ angle  38: 27  9 10:  108.8 
+ angle  39: 28  9 10:  108.8 
+ angle  40: 28  9 27:  108.6 
+ angle  41: 29  9 10:  113.0 
+ angle  42: 29  9 27:  108.3 
+ angle  43: 29  9 28:  109.4 
+ angle  44: 30 19 16:  115.5 
+ angle  45: 30 19 20:  119.5 
+ angle  46: 31 10  2:  107.8 
+ angle  47: 31 10  9:  109.2 
+ angle  48: 32 11 12:  109.9 
+ angle  49: 33 11 12:  109.8 
+ angle  50: 33 11 32:  107.5 
+ angle  51: 34 11 12:  109.9 
+ angle  52: 34 11 32:  109.8 
+ angle  53: 34 11 33:  109.9 
+ angle  54: 35 14 12:  107.7 
+ angle  55: 36 15 16:  109.2 
+ angle  56: 37 15 16:  110.5 
+ angle  57: 37 15 36:  109.3 
+ angle  58: 38 15 16:  110.5 
+ angle  59: 38 15 36:  109.2 
+ angle  60: 38 15 37:  108.0 
+ angle  61: 39 17 16:  110.7 
+ angle  62: 40 17 16:  110.2 
+ angle  63: 40 17 39:  108.5 
+ angle  64: 41 17 16:  110.4 
+ angle  65: 41 17 39:  108.3 
+ angle  66: 41 17 40:  108.6 
+ angle  67: 42 18 16:  110.8 
+ angle  68: 43 18 16:  110.3 
+ angle  69: 43 18 42:  108.4 
+ angle  70: 44 18 16:  110.4 
+ angle  71: 44 18 42:  108.3 
+ angle  72: 44 18 43:  108.7 
+ angle  73: 33  1  2:  114.1 
+ angle  74: 33  1 20:  115.9 
+ angle  75:  1 33 11:  162.1 
+ angle  76: 35  5  4:   31.5 
+ angle  77: 35  5  6:  114.2 
+ angle  78: 35  5 23:  116.1 
+ angle  79:  5 35 14:   77.0 
+ angle  80: 13  7  6:  113.9 
+ angle  81: 13  7  8:   33.0 
+ angle  82:  7 13 12:   56.5 
+ angle  83: 13  7 25:  115.5 
+ angle  84: 11  1  2:  108.9 
+ angle  85:  1 11 12:  103.9 
+ angle  86: 11  1 20:  119.6 
+ angle  87:  1 11 32:  100.7 
+ angle  88:  1 11 34:  122.0 
+ angle  89: 40 18 42:   96.7 
+ angle  90: 40 18 43:  134.7 
+ angle  91: 40 18 44:   97.8 
+
+ number of torsions: 127
+ torsion   1:  4  3  2  1:  175.3 
+ torsion   2:  5  4  3  2:  178.1 
+ torsion   3:  6  5  4  3:   -0.4 
+ torsion   4:  7  6  5  4:   -0.6 
+ torsion   5:  8  3  2  1:   -8.1 
+ torsion   6:  8  3  4  5:    1.4 
+ torsion   7:  8  7  6  5:    0.5 
+ torsion   8:  7  8  3  2: -178.1 
+ torsion   9:  7  8  3  4:   -1.5 
+ torsion  10:  3  8  7  6:    0.5 
+ torsion  11: 10  2  3  4:   49.7 
+ torsion  12: 10  2  3  8: -133.7 
+ torsion  13:  9 10  2  1:   58.3 
+ torsion  14:  9 10  2  3: -175.4 
+ torsion  15: 20  1  2  3:  -66.7 
+ torsion  16: 20  1  2 10:   58.2 
+ torsion  17: 20 19 16 15:   -7.5 
+ torsion  18: 20 19 16 17:  113.3 
+ torsion  19: 20 19 16 18: -127.7 
+ torsion  20: 19 20  1  2:   -9.5 
+ torsion  21:  1 20 19 16:  179.9 
+ torsion  22: 21  2  1 20:  177.1 
+ torsion  23: 21  2  3  4:  -71.4 
+ torsion  24: 21  2  3  8:  105.2 
+ torsion  25: 21  2 10  9:  -56.0 
+ torsion  26: 22  4  3  2:   -1.6 
+ torsion  27: 22  4  3  8: -178.3 
+ torsion  28: 22  4  5  6:  179.3 
+ torsion  29: 23  5  4  3:  179.8 
+ torsion  30: 23  5  4 22:   -0.5 
+ torsion  31: 23  5  6  7:  179.2 
+ torsion  32: 24  6  5  4:  179.9 
+ torsion  33: 24  6  5 23:   -0.3 
+ torsion  34: 24  6  7  8: -179.9 
+ torsion  35: 25  7  6  5: -179.3 
+ torsion  36: 25  7  6 24:    0.2 
+ torsion  37: 25  7  8  3: -179.7 
+ torsion  38: 26  8  3  2:    2.1 
+ torsion  39: 26  8  3  4:  178.8 
+ torsion  40: 26  8  7  6: -179.7 
+ torsion  41: 26  8  7 25:    0.1 
+ torsion  42: 27  9 10  2:  -65.2 
+ torsion  43: 28  9 10  2:  176.6 
+ torsion  44: 29  9 10  2:   55.0 
+ torsion  45: 30 19 16 15:  178.9 
+ torsion  46: 30 19 16 17:  -60.3 
+ torsion  47: 30 19 16 18:   58.6 
+ torsion  48: 30 19 20  1:   -6.6 
+ torsion  49: 31 10  2  1:  178.9 
+ torsion  50: 31 10  2  3:  -54.9 
+ torsion  51: 31 10  2 21:   64.6 
+ torsion  52: 31 10  9 27:  175.1 
+ torsion  53: 31 10  9 28:   56.9 
+ torsion  54: 31 10  9 29:  -64.7 
+ torsion  55: 32 11 12 13:  124.6 
+ torsion  56: 32 11 12 14:  -55.5 
+ torsion  57: 33 11 12 13: -117.3 
+ torsion  58: 33 11 12 14:   62.5 
+ torsion  59: 34 11 12 13:    3.7 
+ torsion  60: 34 11 12 14: -176.4 
+ torsion  61: 35 14 12 11: -179.8 
+ torsion  62: 35 14 12 13:    0.1 
+ torsion  63: 36 15 16 17:   61.2 
+ torsion  64: 36 15 16 18:  -60.7 
+ torsion  65: 36 15 16 19: -179.3 
+ torsion  66: 37 15 16 17:  -59.2 
+ torsion  67: 37 15 16 18:  179.0 
+ torsion  68: 37 15 16 19:   60.3 
+ torsion  69: 38 15 16 17: -178.7 
+ torsion  70: 38 15 16 18:   59.5 
+ torsion  71: 38 15 16 19:  -59.1 
+ torsion  72: 39 17 16 15:  178.9 
+ torsion  73: 39 17 16 18:  -59.4 
+ torsion  74: 39 17 16 19:   57.5 
+ torsion  75: 40 17 16 15:   58.8 
+ torsion  76: 40 17 16 18: -179.6 
+ torsion  77: 40 17 16 19:  -62.6 
+ torsion  78: 41 17 16 15:  -61.1 
+ torsion  79: 41 17 16 18:   60.5 
+ torsion  80: 41 17 16 19:  177.5 
+ torsion  81: 42 18 16 15:  179.8 
+ torsion  82: 42 18 16 17:   58.1 
+ torsion  83: 42 18 16 19:  -59.3 
+ torsion  84: 43 18 16 15:  -60.2 
+ torsion  85: 43 18 16 17:  178.1 
+ torsion  86: 43 18 16 19:   60.7 
+ torsion  87: 44 18 16 15:   59.9 
+ torsion  88: 44 18 16 17:  -61.8 
+ torsion  89: 44 18 16 19: -179.2 
+ torsion  90: 33  1  2  3:  139.6 
+ torsion  91: 33  1  2 10:  -95.6 
+ torsion  92: 33  1  2 21:   23.4 
+ torsion  93: 33  1 20 19:  143.8 
+ torsion  94:  1 33 11 12:  -62.3 
+ torsion  95:  1 33 11 32:   57.2 
+ torsion  96:  1 33 11 34:  176.6 
+ torsion  97: 11 33  1  2:   25.2 
+ torsion  98: 11 33  1 20: -131.1 
+ torsion  99: 35  5  4  3:  -88.1 
+ torsion 100: 35  5  4 22:   91.5 
+ torsion 101: 35  5  6  7:   34.3 
+ torsion 102: 35  5  6 24: -145.3 
+ torsion 103:  5 35 14 12:  122.4 
+ torsion 104: 14 35  5  4:   32.7 
+ torsion 105: 14 35  5  6:  -75.8 
+ torsion 106: 14 35  5 23:  137.7 
+ torsion 107: 13  7  6  5:  -36.1 
+ torsion 108: 13  7  6 24:  143.5 
+ torsion 109: 13  7  8  3:   88.4 
+ torsion 110: 13  7  8 26:  -91.8 
+ torsion 111:  7 13 12 11:   97.9 
+ torsion 112:  7 13 12 14:  -81.9 
+ torsion 113: 12 13  7  6:   86.5 
+ torsion 114: 12 13  7  8:  -22.8 
+ torsion 115: 25  7 13 12: -128.5 
+ torsion 116: 11  1  2  3:  142.2 
+ torsion 117: 11  1  2 10:  -93.0 
+ torsion 118: 11  1  2 21:   26.0 
+ torsion 119:  1 11 12 13: -128.4 
+ torsion 120:  1 11 12 14:   51.5 
+ torsion 121: 12 11  1  2:  -34.9 
+ torsion 122: 11  1 20 19:  138.8 
+ torsion 123: 20  1 11 12:  172.1 
+ torsion 124: 32 11  1  2:   78.8 
+ torsion 125: 32 11  1 20:  -74.1 
+ torsion 126: 34 11  1  2: -159.5 
+ torsion 127: 34 11  1 20:   47.5 
+
+ number of improper torsions: 0
+
+ number of nonbonds: 0
+
+
+ ic1.nbonds: 43 ic2.nbonds: 43 
+ saving bond union: 43  saving angle union: 72  saving torsion union: 89  total number of coordinates: 204 
+
