@@ -39,7 +39,7 @@ jobs:
       - name: Unit tests (cargo test)
         if: runner.os == 'Linux'
         working-directory: rust/gsm
-        run: cargo test --release --lib
+        run: cargo test --release
       - name: Build the wheel
         uses: PyO3/maturin-action@v1
         with:
