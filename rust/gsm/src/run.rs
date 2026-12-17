@@ -406,3 +406,31 @@ fn install_quiet_hook() {
         }));
     });
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Energy = first coordinate; NaN (a point the engine could not compute) when it is negative.
+    struct Flaky;
+    impl Engine for Flaky {
+        fn eval(&self, _ids: &[i32], coords: &[Vec<f64>]) -> Vec<EvalResult> {
+            coords.iter().map(|c| Ok((if c[0] < 0.0 { f64::NAN } else { c[0] }, vec![c[0]; c.len()]))).collect()
+        }
+    }
+
+    #[test]
+    fn a_failed_point_gets_the_nodes_last_result_or_minus_one_hartree() {
+        let ctx = RunCtx::new(Arc::new(Flaky), HashMap::new(), true);
+        let ok = with_ctx(&ctx, || ctx.gradient(3, &[2.0, 0.0, 0.0]));
+        assert_eq!(ok, (2.0, vec![2.0; 3]));
+        // node 3 fails: molecularGSM reads the GRAD file node 3's last call left
+        let stale = with_ctx(&ctx, || ctx.gradient(3, &[-1.0, 0.0, 0.0]));
+        assert_eq!(stale, (2.0, vec![2.0; 3]));
+        // node 4 never computed: no GRAD file, -1 Hartree and a zero gradient
+        let none = with_ctx(&ctx, || ctx.gradient(4, &[-1.0, 0.0, 0.0]));
+        assert_eq!(none, (-1.0, vec![0.0; 3]));
+        assert_eq!(ctx.n_engine_failures.load(Ordering::Relaxed), 2);
+        assert!(ctx.log.lock().unwrap().0.contains("Error opening gradient file!"));
+    }
+}
