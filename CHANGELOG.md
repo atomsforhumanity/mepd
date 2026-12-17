@@ -13,6 +13,8 @@ frequency check) also bumps that method's epoch in `mepd/numerics.py` and says s
 
 ## [Unreleased]
 
+- `--stream-results`: a step now shows its barrier from each end, with its height relative to the starting reactants second; steps between intermediates below the start no longer read as negative barriers. Best-route labels show the barrier in the route's direction.
+
 ### Added
 
 - **`--stream-results` follows a search while it runs, for every path method** (Jan: "using se-gsm is not updating the live stream as it was when we were using FSM-TS"). Before, the window showed a search only once it had ended (its TS and IRC done), so a slow method (NEB, SE-GSM, a large system) sat at "searches started" for minutes. Now every running search reports its current band or string to `<output>/stream/live/` (mepd.progress's live files, as `mepd web` has them; a deep run's calls each get a folder; no number changes) and the window shows, while it follows the run: the lowest running band's highest image above the lowest start conformer (top right), the same per pair beside its running searches, and on hover a search's profile now and its highest image in 3D. NEB, FSM-TS and GSM write the chain (`<pair>.json`), SE-GSM its walk (`segsm_<pair>.json`, which now records its reference energy). `mepd.tree_log`'s per-pair trees stay off for this (`MEPD_DRIVE_TREES=0`). The live folder is removed when the run ends; the replay page is unchanged.
