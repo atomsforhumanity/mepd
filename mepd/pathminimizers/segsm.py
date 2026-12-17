@@ -271,6 +271,15 @@ class SEGSM(GSM):
         NNODES says, and allocates every node up front (about 0.2 MB per node at 17 atoms, more for bigger molecules;
         nnodes = 10000004 took about 11 GB a process)."""
         total = int(getattr(self.parameters, "nnodes", 9) or 9)
+        if str(getattr(self.parameters, "growth", None) or "molecularGSM").lower() == "geodesic":
+            out = self._grow_geodesic(self.initial_chain.nodes[0])
+            if self._irc():
+                out = self._descended(out, None)
+            self.record = out["rec"]
+            self.optimized = out["chain"]
+            self.chain_trajectory = [out["chain"]]
+            self.search_converged = bool(self.record["converged"])
+            return None
         if total <= int(getattr(self.parameters, "single_run_max", None) or SINGLE_RUN_MAX):
             start = self.initial_chain.nodes[0]
             out = self._run(start, self.parameters, **({"stop_at_top": True} if self._irc() else {}))
@@ -479,6 +488,84 @@ class SEGSM(GSM):
         info["wall_s"] = round(time.time() - t0, 1)
         self.ts_node, self.irc_ends = ts, (back, down)       # find_ts's TS: its frequencies on it
         return new, info
+
+    def _grow_geodesic(self, start) -> dict:
+        """The string grown with geodesic node placement (`growth = "geodesic"`, an experiment): each new node is put
+        `dr` along the geodesic interpolation from the string's tip to the pair's end (`self.target`), then relaxed
+        perpendicular to that geodesic (the freezing string's node step, mepd.pathminimizers.fneb), until the string
+        is over its top (its newest node `split_drop_kcal` below the highest) or reaches the end. `dr` is the
+        start-to-end geodesic length / (`geodesic_nodes` + 1), 15 by default. The same {"status", "chain", "rec"}
+        as `_run`: "top" over the top, "done" at the end."""
+        from mepd import chainhelpers as ch
+        from mepd.chain import Chain
+        from mepd.inputs import RunInputs
+        from mepd.pathminimizers.fneb import FreezingNEB
+
+        t0 = time.time()
+        p = self.parameters
+        target = self.target
+        ri = RunInputs(path_min_method="FNEB")
+        gi = self.gi_inputs or ri.gi_inputs
+        optimizer = getattr(self, "optimizer", None) or ri.optimizer
+        params = ri.path_min_inputs
+        helper = FreezingNEB(initial_chain=Chain.model_validate({"nodes": [start, target],
+                                                                  "parameters": self.initial_chain.parameters}),
+                             engine=self.engine, parameters=params, optimizer=optimizer, gi_inputs=gi)
+        geo = dict(nimages=gi.nimages, nudge=gi.nudge, friction=gi.friction, align=gi.align,
+                   random_seed=gi.random_seed, return_smoother=True)
+        _, smoother = ch.run_geodesic([start, target], **geo)
+        n = int(getattr(p, "geodesic_nodes", None) or 15)
+        dr = float(smoother.length) / (n + 1)
+        drop = float(getattr(p, "split_drop_kcal", 0.5) or 0.5) / KCAL
+        e_start = self._energy_of(start)
+        nodes = [start]
+        rec = {"drive": {"add": [list(map(int, x)) for x in self.drive.get("add") or []],
+                         "break": [list(map(int, x)) for x in self.drive.get("break") or []]},
+               "exit": "geodesic growth", "stop": None, "converged": False, "grad_calls": 0, "n_nodes": None,
+               "problem": None, "growth": "geodesic", "dr_bohr": round(dr, 4)}
+        self.record = rec
+        status = None
+        for _ in range(3 * (n + 1)):
+            tip = nodes[-1]
+            _, sm = ch.run_geodesic([tip, target], **geo)
+            if float(sm.length) <= 1.5 * dr:
+                nodes.append(target)
+                status, rec["stop"] = "done", "reached the end"
+                break
+            grown, tangents, idx, _ = helper.grow_nodes(
+                Chain.model_validate({"nodes": [tip, target], "parameters": self.initial_chain.parameters}),
+                dr=dr, indices=(0, 1))
+            raw = Chain.model_validate({"nodes": [tip, grown[idx[0]], target],
+                                        "parameters": self.initial_chain.parameters})
+            raw = helper._min_node(raw, tangents[0], 1)
+            new = raw[1]
+            self._energy_of(new)
+            nodes.append(new)
+            if self.on_live is not None:
+                try:
+                    self.on_live([((float(x.energy) - e_start) * KCAL,
+                                   (np.asarray(x.coords) * 0.529177210903).tolist()) for x in nodes])
+                except Exception:  # noqa: BLE001   (display only)
+                    pass
+            e = [float(x.energy) for x in nodes]
+            top = max(range(len(e)), key=e.__getitem__)
+            if 0 < top < len(e) - 1 and e[top] - e[-1] > drop:
+                status, rec["stop"] = "top", "over the top"
+                break
+        else:
+            status, rec["stop"] = "done", "node limit"
+        self.grad_calls_made += helper.grad_calls_made
+        rec.update(grad_calls=int(helper.grad_calls_made), n_nodes=len(nodes), wall_s=round(time.time() - t0, 1),
+                   converged=status == "done" and rec["stop"] == "reached the end")
+        return {"status": status, "chain": Chain.model_validate({"nodes": nodes,
+                                                                 "parameters": self.initial_chain.parameters}),
+                "rec": rec}
+
+    def _energy_of(self, node) -> float:
+        if getattr(node, "_cached_energy", None) is None:
+            node._cached_energy = float(self.engine.compute_energies([node])[0])
+            self.grad_calls_made += 1
+        return float(node._cached_energy)
 
     def _run(self, start, p, window: bool = False, stop_at_top: bool = False) -> dict:
         """One molecularGSM run from `start` with parameters `p`: {"status": "done", "chain", "rec"}, or raises
@@ -1087,7 +1174,8 @@ class SEGSMPath(PathMinimizer):
         while True:
             drive_now = drive_toward(bonds(node.structure), bonds(target.structure))
             s = SEGSM(initial_chain=self._chain([node, node]), engine=self.engine, parameters=SimpleNamespace(**ssm),
-                      drive=drive_now)
+                      drive=drive_now, gi_inputs=self.gi_inputs)
+            s.target, s.optimizer = target, self.optimizer     # growth = "geodesic": toward the end
             if walk is not None:
                 self._energy(node)
                 entry = walk.begin(None, drive_now, node, "returned" if returns else "piece")
