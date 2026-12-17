@@ -5,12 +5,20 @@ build-backend = "maturin"
 [project]
 name = "mepd-gsm"
 description = "The growing string method (DE-GSM, SE-GSM) in Rust for mepd: molecularGSM ported, engines called in-process"
+readme = "README.md"
 requires-python = ">=3.10"
 license = { text = "MIT" }
 dependencies = ["numpy>=1.22"]
 dynamic = ["version"]
 
+[project.urls]
+Homepage = "https://mepd.afh.org"
+Source = "https://github.com/atomsforhumanity/mepd"
+Issues = "https://github.com/atomsforhumanity/mepd/issues"
+
 [tool.maturin]
 python-source = "python"
 module-name = "mepd_gsm._gsm"
 features = ["extension-module"]
+# The [patch.crates-io] copies in Cargo.toml: cargo package leaves them out of the sdist, which then fails to build.
+include = [{ path = "third_party/**/*", format = "sdist" }]
