@@ -265,3 +265,36 @@ def test_retry_rung_warnings_are_counted_not_logged_per_call(caplog):
     assert sum("Further ones like it are counted" in m for m in lines) == 2
     assert any(m.startswith("axtb: 100 SCFs") for m in lines)
     assert ab._warn_rungs({"parts": {"gxtb": {}}}, "g-xTB in solvent") is None
+
+
+# Two geometries from a Diels-Alder string (butadiene + ethene, double-ended GSM requests). With axtb's
+# default guess, B's SCF started from A's wavefunction lands 13.2 kcal/mol below B's own start: the energy
+# hung on what the thread computed before.
+_DA_SYMBOLS = "CCCCCCHHHHHHHHHH"
+_DA_A = """-0.402601 -1.186740 -1.331521 -1.612309 -1.103868 -0.803789 -1.951487 -0.386689 0.449988
+-1.129714 -0.194617 1.460227 2.412119 0.661524 -0.045494 1.560398 1.679490 0.077407 0.434944 -0.608019
+-0.967964 -0.259541 -1.744347 -2.233268 -2.454231 -1.507977 -1.367864 -2.969359 -0.032625 0.481165
+-1.440695 0.391251 2.310958 -0.154910 -0.681159 1.499958 2.020099 -0.133767 0.565465 1.124911 1.834843
+1.064597 1.421181 2.443694 -0.680294 3.401196 0.569006 -0.479572"""
+_DA_B = """-0.695332 0.430824 -1.461215 -1.256797 -0.607855 -0.792764 -1.335253 -0.731356 0.650959 -0.544211
+-0.070692 1.540084 1.505748 -0.271506 0.423965 1.392104 0.831159 -0.418481 -0.449261 0.326035 -2.508137
+-0.956335 1.422133 -1.144651 -1.525223 -1.501657 -1.347661 -1.873935 -1.597295 1.016322 -0.466024
+-0.487198 2.536060 -0.423455 1.001209 1.502725 2.484389 -0.401803 0.873126 1.066507 -1.212220 0.150691
+0.740608 1.667311 -0.217019 2.336469 1.202909 -0.804003"""
+
+
+def test_a_g_xtb_energy_does_not_depend_on_what_ran_before_it():
+    from mepd.engines import axtb_backend
+
+    def node(flat):
+        xyz = "\n".join(f"{s} {' '.join(c)}" for s, c in zip(_DA_SYMBOLS, np.array(flat.split()).reshape(-1, 3)))
+        return StructureNode(structure=Structure.from_xyz(f"{len(_DA_SYMBOLS)}\n\n{xyz}\n"))
+
+    a, b = node(_DA_A), node(_DA_B)
+    axtb_backend._thread_cache().clear()
+    alone = axtb_backend.point(b)
+    axtb_backend._thread_cache().clear()
+    axtb_backend.point(a)
+    after_a = axtb_backend.point(b)            # axtb's default guess here: 13.2 kcal/mol lower
+    assert after_a["energy"] == alone["energy"]
+    assert np.array_equal(after_a["gradient"], alone["gradient"])

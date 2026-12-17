@@ -23,7 +23,8 @@ from typing import Iterable, Optional
 # method -> epoch. History (newest last); bump on any change of numbers.
 EPOCHS: dict[str, int] = {
     # 2: ce07475, an engine no longer returns an energy or gradient another level computed.
-    "energies": 2,
+    # 3: g-xTB through axtb starts every SCF from its own guess, not the thread's previous wavefunction.
+    "energies": 3,
     # 2: 44480c3, translations and rotations projected out instead of dropping the six smallest modes.
     "frequencies": 2,
     "interpolation": 1,

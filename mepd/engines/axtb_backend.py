@@ -134,9 +134,12 @@ def _remember(cache: dict, key, calc, limit: int = 16) -> None:
 
 def _calculator(numbers: tuple, positions: np.ndarray, charge: int, uhf: int | None, threads: int,
                 conventions: str | None, settings: dict, method: str = METHOD):
-    """This thread's axtb Calculator for one molecule and settings (made once, then reused: g-xTB
-    starts every SCF from the program's own guess, so a reused one gives the same numbers as a new
-    one). A forked child makes its own."""
+    """This thread's axtb Calculator for one molecule and settings (made once, then reused). A reused
+    one gives the same numbers as a new one only with settings {"guess": "fresh"}, which `point` and
+    `hessian` set unless told otherwise: axtb's default starts each SCF from the previous call's
+    wavefunction, and for g-xTB that moved energies by up to 78 kcal/mol with the order of the calls
+    (144 Diels-Alder string geometries, 2026-12-16), so results hung on scheduling and worker count.
+    A forked child makes its own."""
     cache = _thread_cache()
     key = (method, numbers, charge, uhf, threads, conventions, tuple(sorted(settings.items())))
     calc = cache.get(key)
@@ -232,7 +235,8 @@ def point(node, *, threads: int = 1, conventions: str | None = None, settings: d
     `conventions` ("gxtb": the three programs mepd ran before, rung for rung)."""
     from mepd.errors import ElectronicStructureError
 
-    settings = dict(settings or {})
+    # Each SCF from the method's own start, whatever ran before on this thread (see `_calculator`).
+    settings = {"guess": "fresh", **dict(settings or {})}
     if solvation:
         settings.update(solvation_settings(solvation["solvent"], solvation.get("model", "alpb")))
     numbers, positions, charge, uhf = _molecule(node)
@@ -280,7 +284,7 @@ def hessian(node, *, threads: int = 1, conventions: str | None = None, settings:
     without its threads and waits on forever."""
     from mepd.errors import ElectronicStructureError
 
-    settings = dict(settings or {})
+    settings = {"guess": "fresh", **dict(settings or {})}      # as `point`
     if solvation:
         settings.update(solvation_settings(solvation["solvent"], solvation.get("model", "alpb")))
     numbers, positions, charge, uhf = _molecule(node)
