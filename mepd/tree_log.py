@@ -139,7 +139,7 @@ _lock = threading.Lock()
 
 def _live_dir() -> Path | None:
     directory = os.environ.get("MEPD_DRIVE_CHAIN_DIR", "").strip()
-    if not directory:
+    if not directory or os.environ.get("MEPD_DRIVE_TREES", "").strip() == "0":     # "light": no step history
         return None
     from mepd import progress
 
@@ -194,7 +194,8 @@ def finished(key: int, node, n_children: int | None = None) -> None:
     # The files first, so a viewer that sees "finished" finds them.
     data = getattr(node, "data", None)
     if data is not None and getattr(data, "chain_trajectory", None):
-        _quietly(lambda: data.write_to_disk(fp=folder / f"node_{int(key)}.xyz", write_history=True))
+        history = os.environ.get("MEPD_DRIVE_TREES", "").strip() != "light"
+        _quietly(lambda: data.write_to_disk(fp=folder / f"node_{int(key)}.xyz", write_history=history))
     elif getattr(node, "failed_chain", None) is not None:
         _quietly(lambda: node.failed_chain.write_to_disk(folder / f"node_{int(key)}_failed.xyz"))
     elif getattr(node, "rejected_chain", None) is not None:

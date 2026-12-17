@@ -51,6 +51,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 
 .piece { stroke: #8ea3b7; stroke-width: 1.3; fill: none; stroke-dasharray: 5 5; }
 .piece.front { stroke: var(--warn); stroke-width: 1.8; }
+.piece.band { stroke: var(--now); stroke-width: 1.6; stroke-dasharray: 3 4; }
 .edge { stroke: var(--edge); fill: none; stroke-width: 1.6; stroke-linecap: round; }
 .route-u { stroke: var(--route); fill: none; stroke-linecap: round; stroke-width: 9; }
 .node { fill: #fff; stroke: var(--border-strong); stroke-width: 1; }
@@ -66,6 +67,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text);
 .run-dot { fill: #fff; stroke: var(--now); stroke-width: 1.6; }
 .run-dot:hover { fill: var(--now); }
 .run-n { font: 700 11px var(--font-mono); fill: var(--now); paint-order: stroke; stroke: var(--bg); stroke-width: 3px; }
+#tip .band { display: block; margin: 6px 0 2px; }
 .hit { cursor: pointer; }
 
 footer { display: grid; grid-template-columns: auto auto 1fr 230px auto; align-items: center; gap: 12px;
@@ -177,6 +179,12 @@ function prepare(name) {
     const a = R(o.a), b = R(o.b); if (a === b) return;
     S.pieces.push({ a, b, t: o.t, closed: o.closed ?? Infinity });
   });
+  // elementary steps a running search's split tree has found, before their TS + IRC: until a verified step joins the pair
+  (D.band_steps || []).forEach((o) => {
+    const a = R(o.a), b = R(o.b); if (a === b) return;
+    const e = S.edges[[a, b].sort().join("|")];
+    S.pieces.push({ a, b, t: o.t, closed: e ? Math.max(o.t, e.first) : Infinity, band: o });
+  });
   // when each drawn species first exists, and what it came from (its anchor)
   const arrive = {};
   const see = (id, tt, from) => { if (!isEnd(id) && (!arrive[id] || tt < arrive[id].t)) arrive[id] = { t: tt, from }; };
@@ -247,8 +255,8 @@ function prepare(name) {
   });
   S.pieces.forEach((p) => {
     const a = P[p.a], b = P[p.b];
-    p.line = el("line", { class: "piece hit", x1: a.x, y1: a.y, x2: b.x, y2: b.y }, $("#gPiece"));
-    p.line.addEventListener("pointerenter", (e) => tipPiece(e));
+    p.line = el("line", { class: "piece hit" + (p.band ? " band" : ""), x1: a.x, y1: a.y, x2: b.x, y2: b.y }, $("#gPiece"));
+    p.line.addEventListener("pointerenter", (e) => tipPiece(e, p));
     p.line.addEventListener("pointerleave", hideTip);
   });
   // a folded-steps chip per anchor species
@@ -377,7 +385,7 @@ function render() {
     const front = end && D.stop === "budget" && p.vis;
     setOp(p.line, p.vis ? (front ? 0.95 : 0.7 * ease((t - p.t) / A)) : 0);
     p.line.style.display = p.vis ? "" : "none";
-    p.line.setAttribute("class", "piece hit" + (front ? " front" : ""));
+    p.line.setAttribute("class", "piece hit" + (p.band ? " band" : front ? " front" : ""));
   }
   for (const id in S.chips) {
     const c = S.chips[id], n = c.list.length;
@@ -386,7 +394,12 @@ function render() {
   // running searches
   let running = 0;
   for (const r of S.runs) {
-    if (r.lab) { const n = r.arr.filter((s) => s.t0 <= t && t < s.t1).length; r.lab.textContent = n >= 3 ? n : ""; continue; }
+    if (r.lab) {
+      const on = r.arr.filter((s) => s.t0 <= t && t < s.t1), tops = nowLive() ? on.filter((s) => s.band).map((s) => s.band.peak) : [];
+      r.lab.textContent = tops.length ? Math.min(...tops).toFixed(0) : (on.length >= 3 ? on.length : "");
+      r.lab.setAttribute("title", tops.length ? "highest image of this pair's lowest running band, kcal/mol" : "");
+      continue;
+    }
     const s = r.s, on = t >= s.t0 && t < s.t1;
     r.c.style.display = on ? "" : "none";
     if (on) { running++; setOp(r.c, ease((t - s.t0) / (A * 0.6))); grow(r.pos[0] - 8, r.pos[1] - 8, r.pos[0] + 8, r.pos[1] + 8); }
@@ -407,6 +420,7 @@ function buildCounts() {
   $("#counts").innerHTML = `
     <div class="ct" title="${deep ? `path searches finished (the budget is ${D.budget}; calls already running when it is reached still finish)` : "path searches finished"}"><b id="cDone">0</b><span>${deep ? `searches · budget ${D.budget}` : `of ${D.planned ?? D.searches.length} searches`}</span></div>
     <div class="ct"><b class="now" id="cRun">0</b><span>running</span></div>
+    <div class="ct" id="ctBand" title="the highest image of the lowest band or string still being optimized, kcal/mol above the lowest start conformer: not a TS until its search finishes" style="display:none"><b class="now" id="cBand">—</b><span>lowest band top, still running (not a TS)</span></div>
     ${deep ? (D.open_pairs.length ? '<div class="ct" title="pairs opened by a split or an exit and not yet searched in full"><b class="open" id="cOpen">0</b><span>open pairs</span></div>' : '')
            : '<div class="ct" title="path searches not started yet"><b id="cWait">0</b><span>waiting</span></div>'}`;
 }
@@ -414,6 +428,9 @@ function hud(best, running) {
   const T = S.T, real = D.searches.filter((s) => !s.skipped);
   const done = real.filter((s) => s.t1 <= t).length;
   $("#cDone").textContent = done; $("#cRun").textContent = running;
+  const tops = nowLive() ? real.filter((s) => s.band && s.t0 <= t && t < s.t1).map((s) => s.band.peak) : [];
+  $("#ctBand").style.display = tops.length ? "" : "none";
+  if (tops.length) $("#cBand").textContent = Math.min(...tops).toFixed(1);
   if ($("#cOpen")) $("#cOpen").textContent = openCount();
   if ($("#cWait")) $("#cWait").textContent = D.planned != null ? Math.max(0, D.planned - real.filter((s) => s.t0 <= t).length) : real.filter((s) => s.t0 > t).length;
   const num = $("#bestNum");
@@ -519,6 +536,7 @@ function placeTip(e) {
   let x = e.clientX - r.left + 16; if (x + w > r.width - 8) x = e.clientX - r.left - w - 16;
   tip.style.left = x + "px"; tip.style.top = clamp(e.clientY - r.top - h / 2, 8, r.height - h - 8) + "px";
 }
+const nowLive = () => D && D.live && !D.done && S && t >= S.T - 2.5;
 let pending = null;          // live data that came in while a panel was open: drawn when it closes
 function hideTip() { $("#tip").classList.remove("show"); if (pending) { const d = pending; pending = null; window.mepdStream(d); } }
 const nm = (id) => (id === D.start ? "start" : id === D.end ? "target" : D.species[id].draw);
@@ -527,10 +545,22 @@ function tipSearch(e, s) {
   const mb = mechBonds(s.mechstr, s.peakxyz), [br, fo] = splitMech(s.mechstr);
   $("#tipTop").innerHTML = `<div class="ttl">Path search · ${s.label}</div><div class="mut">${s.pair.map((id) => nm(S.repOf[id])).join(" → ")} · ${run}</div>`;
   show3d(s.peakxyz, mb.list);
-  $("#tipBot").innerHTML = (s.peakxyz ? `<div class="note">The band's highest image.</div>` : "") +
+  const b = nowLive() && t < s.t1 ? s.band : null;
+  $("#tipBot").innerHTML = (b ? bandHtml(b) : "") + (s.peakxyz && b ? `<div class="note">The band's highest image (3D above).</div>` : "") +
     (s.mechstr ? `<div class="mut" style="margin-top:6px">built for${mb.ok ? " (dashed in 3D)" : ""}</div>${bondsHtml(br, fo)}` : `<div class="mut" style="margin-top:6px">searched as found, no mapping proposed</div>`) +
 '';
   placeTip(e);
+}
+// a running search's band or string as it is now: heights above the lowest start conformer, one dot per image
+function bandHtml(b) {
+  const y = b.kcal, lo = Math.min(...y), hi = Math.max(...y), W = 220, H = 54;
+  const X = (i) => 4 + (i / Math.max(1, y.length - 1)) * (W - 8), Y = (v) => (hi === lo ? H / 2 : 4 + ((hi - v) / (hi - lo)) * (H - 8));
+  const k = y.indexOf(hi), pts = y.map((v, i) => `${X(i).toFixed(1)},${Y(v).toFixed(1)}`).join(" ");
+  return `<div class="big">${b.peak.toFixed(1)} <span class="mut" style="font-size:12px;font-weight:500">kcal/mol, the band's highest image now</span></div>
+    <svg class="band" width="${W}" height="${H}"><polyline points="${pts}" fill="none" stroke="var(--now)" stroke-width="1.5"/>
+    <circle cx="${X(k)}" cy="${Y(hi)}" r="3" fill="var(--now)"/></svg>
+    <div class="mut">${y.length} images · not a TS until the search finishes${b.age > 30 ? ` · updated ${fmtT(b.age)} ago` : ""}</div>
+    ${b.caption ? `<div class="mut mono" style="font-size:10.5px">${b.caption.replace(/</g, "&lt;")}</div>` : ""}`;
 }
 function tipEdge(e, ed) {
   const ls = ed.leaves.filter((l) => l.t <= t), l = lowest(ed, t), ns = new Set(ls.map((x) => x.search)).size;
@@ -557,7 +587,16 @@ function tipChip(e, id) {
   $("#tipBot").innerHTML = list.slice(0, 8).map(([ed, l]) => `<div class="mono">${l.kcal.toFixed(1)} · ${nm(ed.a)} ⇄ ${nm(ed.b)}</div>`).join("") + (list.length > 8 ? `<div class="mut">…</div>` : "");
   placeTip(e);
 }
-function tipPiece(e) { $("#tipTop").innerHTML = `<div class="mut">${t >= S.T - 0.01 ? "left open when the budget ran out" : "opened, not yet searched in full"}</div>`; show3d(null); $("#tipBot").innerHTML = ""; placeTip(e); }
+function tipPiece(e, p) {
+  if (p && p.band) {
+    $("#tipTop").innerHTML = `<div class="big">${p.band.kcal.toFixed(1)} <span class="mut" style="font-size:12px;font-weight:500">kcal/mol, the band's highest image</span></div>
+      <div class="mut">${nm(p.a)} ⇄ ${nm(p.b)} · an elementary step found in ${p.band.search.replace(/_/g, " ")}</div>`;
+    show3d(null);
+    $("#tipBot").innerHTML = `<div class="note">Not a TS yet: its TS and IRC come when the search finishes.</div>`;
+    placeTip(e); return;
+  }
+  $("#tipTop").innerHTML = `<div class="mut">${t >= S.T - 0.01 ? "left open when the budget ran out" : "opened, not yet searched in full"}</div>`; show3d(null); $("#tipBot").innerHTML = ""; placeTip(e);
+}
 
 $("#keyBtn").addEventListener("click", () => $("#keypop").classList.toggle("show"));
 $("#keypop").innerHTML = `
@@ -607,7 +646,11 @@ if (DATA0) {                       // a replay: the run's last timeline is in th
     const follow = !S || t >= S.T - 0.5;
     fix(d); RUNS.run = d;
     if (d.sig !== sig || !S) { sig = d.sig; prepare("run"); }
-    else { D = d; S.T = d.T; buildScrub(); }
+    else {
+      const byId = Object.fromEntries(d.searches.map((s) => [s.id, s]));
+      S.runs.forEach((r) => { if (r.s && byId[r.s.id]) { r.s.band = byId[r.s.id].band; r.s.peakxyz = byId[r.s.id].peakxyz; } });
+      D = d; S.T = d.T; buildScrub();
+    }
     if (follow && !playing) t = S.T;
     render();
     if (!d.live || d.done) stopped = true;

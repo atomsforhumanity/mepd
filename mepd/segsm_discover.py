@@ -130,7 +130,7 @@ class LiveWalk:
         self.e_ref = e_ref
         self.data = {"tag": tag, "direction": direction, "mechanism": mechanism, "symbols": [str(x) for x in symbols],
                      "start_label": start_label, "target_label": target_label, "status": "starting", "stop": None,
-                     "strings": []}
+                     "e_ref_hartree": None if e_ref is None else float(e_ref), "strings": []}
         self._t = 0.0
         # MSMEP searches split branches in threads (up to 4, one walk per pair): each string is its own entry, and
         # every change goes through this lock (before: all wrote to "the newest string", and one branch's growth

@@ -188,6 +188,9 @@ def _call(job: dict, ctx: dict) -> dict:
     from mepd.qcdata_structure_helpers import read_multiple_structure_from_file
 
     folder = Path(job["folder"])
+    live = os.environ.get("MEPD_STREAM_LIVE", "").strip()
+    if live:    # --stream-results: this call's path searches show their current bands (a forked worker: local)
+        os.environ["MEPD_DRIVE_CHAIN_DIR"] = str(Path(live) / folder.parent.name / folder.name)
     q, m = ctx["charge"], ctx["multiplicity"]
     spent = ctx["spent"]
     rec = {"decision": job["decision"], "kind": job["kind"], "folder": str(folder), "depth": job["depth"],
