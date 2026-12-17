@@ -704,7 +704,7 @@ def test_op_splits_at_a_new_conformer_and_ends_when_one_repeats(monkeypatch):
     ends = iter([_ethane(60.0, e=-0.999), _ethane(0.0, e=-1.0)])   # eclipsed, then staggered again
 
     class FakeSEGSM:
-        def __init__(self, initial_chain, engine, parameters, drive):
+        def __init__(self, initial_chain, engine, parameters, drive, gi_inputs=None):
             self.start = initial_chain.nodes[0]
 
         def optimize_chain(self):
@@ -739,7 +739,7 @@ def test_a_split_after_an_irc_descent_hands_its_ts_to_the_first_piece(monkeypatc
     ts = _ethane(0.0, cc=1.9, e=-0.9)
 
     class FakeSEGSM:
-        def __init__(self, initial_chain, engine, parameters, drive):
+        def __init__(self, initial_chain, engine, parameters, drive, gi_inputs=None):
             self.start, self.grad_calls_made, self.search_converged = initial_chain.nodes[0], 1, True
 
         def optimize_chain(self):
@@ -876,3 +876,146 @@ def test_a_step_off_the_string_is_kept_and_the_pair_split_around_it_nearest_ends
     assert not res.is_elem_step and p.split_points == [near_start, near_end]
     done = segsm._DONE[segsm._key(near_start, near_end)]
     assert done["path"][0] is near_start and done["ts"] is ts
+
+
+def _geodesic_line(monkeypatch, energy):
+    """growth = "geodesic" on a line: a node is H2 with its first atom at x = s (bohr); the geodesic between two
+    nodes is the straight line in s (its length |s1 - s0|), FreezingNEB.grow_nodes puts the new node `dr` along it,
+    its perpendicular relaxation keeps the node where it is (counted), and the engine's energy is `energy(s)`."""
+    import numpy as np
+
+    from types import SimpleNamespace
+
+    import mepd.chainhelpers as chainhelpers
+    from mepd.nodes.node import StructureNode
+    from mepd.pathminimizers.fneb import FreezingNEB
+    from qcdata import Structure
+
+    def node(s):
+        return StructureNode(structure=Structure(symbols=["H", "H"], geometry=[[s, 0.0, 0.0], [s + 1.4, 0.0, 0.0]]))
+
+    def s_of(n):
+        return float(np.asarray(n.coords)[0][0])
+
+    class Engine:
+        def compute_energies(self, nodes):
+            return np.array([energy(s_of(n)) for n in nodes])
+
+    calls = {"relaxed": 0}
+    monkeypatch.setattr(chainhelpers, "run_geodesic",
+                        lambda nodes, **kw: (None, SimpleNamespace(length=abs(s_of(nodes[-1]) - s_of(nodes[0])))))
+
+    def grow(self, chain, dr, indices=None):
+        a, b = s_of(chain[indices[0]]), s_of(chain[indices[1]])
+        return [node(a + dr * (1 if b > a else -1))], [np.ones((2, 3))], (0,), None
+
+    def relax(self, raw, tangent, i):
+        calls["relaxed"] += 1
+        self.grad_calls_made += 1
+        return raw
+
+    monkeypatch.setattr(FreezingNEB, "grow_nodes", grow)
+    monkeypatch.setattr(FreezingNEB, "_min_node", relax)
+    return node, s_of, Engine(), calls
+
+
+def _geodesic_segsm(start, end, engine, **params):
+    from types import SimpleNamespace
+
+    from mepd.chain import Chain
+    from mepd.pathminimizers.segsm import SEGSM
+
+    s = SEGSM(initial_chain=Chain.model_validate({"nodes": [start, start]}), engine=engine,
+              parameters=SimpleNamespace(growth="geodesic", **params), drive={"break": [[0, 1]], "add": []})
+    s.target = end
+    return s
+
+
+def test_geodesic_growth_stops_once_past_the_top(monkeypatch):
+    import math
+
+    # a 20 kcal/mol hill at s = 4 on the way from s = 0 to s = 10
+    node, s_of, engine, calls = _geodesic_line(
+        monkeypatch, lambda s: -1.0 + 20 / KCAL * math.exp(-((s - 4.0) ** 2) / 2.0) - 0.002 * s)
+    s = _geodesic_segsm(node(0.0), node(10.0), engine, geodesic_nodes=9)
+    out = s._grow_geodesic(s.initial_chain.nodes[0])
+    xs = [s_of(n) for n in out["chain"].nodes]
+    assert out["status"] == "top" and out["rec"]["stop"] == "over the top" and not out["rec"]["converged"]
+    assert out["rec"]["growth"] == "geodesic" and out["rec"]["dr_bohr"] == pytest.approx(1.0)
+    assert xs == pytest.approx([0, 1, 2, 3, 4, 5])      # one dr a node; ends one node past the top at s = 4
+    e = [float(n.energy) for n in out["chain"].nodes]
+    assert max(range(len(e)), key=e.__getitem__) == 4 and (e[4] - e[-1]) * KCAL > 0.5
+    assert calls["relaxed"] == 5 and out["rec"]["n_nodes"] == 6 and out["rec"]["grad_calls"] == 5
+
+
+def test_geodesic_growth_reaches_the_end_when_there_is_no_top(monkeypatch):
+    node, s_of, engine, calls = _geodesic_line(monkeypatch, lambda s: -1.0 + 0.001 * s)   # uphill all the way
+    end = node(10.0)
+    s = _geodesic_segsm(node(0.0), end, engine, geodesic_nodes=4)
+    out = s._grow_geodesic(s.initial_chain.nodes[0])
+    xs = [s_of(n) for n in out["chain"].nodes]
+    assert out["status"] == "done" and out["rec"]["stop"] == "reached the end" and out["rec"]["converged"]
+    assert out["chain"].nodes[-1] is end and xs == pytest.approx([0, 2, 4, 6, 8, 10])   # dr = 10 / (4 + 1)
+
+
+def test_geodesic_growth_ignores_a_drop_below_split_drop_kcal(monkeypatch):
+    import math
+
+    # a 0.3 kcal/mol bump at s = 2, then uphill: under split_drop_kcal (0.5) it is not a top
+    node, s_of, engine, _ = _geodesic_line(
+        monkeypatch, lambda s: -1.0 + 0.3 / KCAL * math.exp(-((s - 2.0) ** 2) / 0.1) + (0.4 / KCAL) * max(0.0, s - 4))
+    s = _geodesic_segsm(node(0.0), node(10.0), engine, geodesic_nodes=9, split_drop_kcal=0.5)
+    out = s._grow_geodesic(s.initial_chain.nodes[0])
+    assert out["status"] == "done" and out["rec"]["stop"] == "reached the end"
+
+
+def test_geodesic_nodes_sets_the_step(monkeypatch):
+    node, s_of, engine, calls = _geodesic_line(monkeypatch, lambda s: -1.0 + 0.001 * s)
+    for n, dr in ((None, 10.0 / 16), (24, 10.0 / 25)):         # 15 nodes by default
+        params = {} if n is None else {"geodesic_nodes": n}
+        s = _geodesic_segsm(node(0.0), node(10.0), engine, **params)
+        out = s._grow_geodesic(s.initial_chain.nodes[0])
+        assert out["rec"]["dr_bohr"] == pytest.approx(dr, abs=1e-4)
+        steps = [b - a for a, b in zip([s_of(x) for x in out["chain"].nodes], [s_of(x) for x in out["chain"].nodes][1:])]
+        assert all(x == pytest.approx(dr) for x in steps[:-1]) and steps[-1] <= 1.5 * dr + 1e-9
+
+
+def test_geodesic_growth_has_a_node_limit(monkeypatch):
+    # a geodesic that never comes nearer the end (the tip's own geodesic is always as long): the loop stops at
+    # 3 * (geodesic_nodes + 1) nodes, not never
+    import mepd.chainhelpers as chainhelpers
+
+    node, s_of, engine, _ = _geodesic_line(monkeypatch, lambda s: -1.0 + 0.001 * s)
+    from types import SimpleNamespace
+    import numpy as np
+
+    from mepd.pathminimizers.fneb import FreezingNEB
+
+    monkeypatch.setattr(chainhelpers, "run_geodesic", lambda nodes, **kw: (None, SimpleNamespace(length=10.0)))
+    monkeypatch.setattr(FreezingNEB, "grow_nodes",
+                        lambda self, chain, dr, indices=None: ([node(s_of(chain[0]) + dr)], [np.ones((2, 3))], (0,), None))
+    s = _geodesic_segsm(node(0.0), node(10.0), engine, geodesic_nodes=3)
+    out = s._grow_geodesic(s.initial_chain.nodes[0])
+    assert out["status"] == "done" and out["rec"]["stop"] == "node limit" and not out["rec"]["converged"]
+    assert out["rec"]["n_nodes"] == 1 + 3 * 4
+
+
+def test_geodesic_growth_goes_down_by_ts_and_irc_without_a_molecularGSM_rerun(monkeypatch):
+    import math
+
+    from mepd.pathminimizers.segsm import SEGSM
+
+    node, s_of, engine, _ = _geodesic_line(
+        monkeypatch, lambda s: -1.0 + 20 / KCAL * math.exp(-((s - 4.0) ** 2) / 2.0) - 0.002 * s)
+    seen = {}
+
+    def descended(self, out, rerun, dx=None):
+        seen["status"], seen["rerun"] = out["status"], rerun
+        return out
+
+    monkeypatch.setattr(SEGSM, "_descended", descended)
+    monkeypatch.setattr(SEGSM, "_run", lambda *a, **k: pytest.fail("molecularGSM must not run"))
+    s = _geodesic_segsm(node(0.0), node(10.0), engine, geodesic_nodes=9, descent="irc")
+    s.optimize_chain()
+    assert seen == {"status": "top", "rerun": None}
+    assert s.record["growth"] == "geodesic" and len(s.optimized.nodes) == 6 and s.search_converged is False
