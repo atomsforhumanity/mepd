@@ -666,6 +666,26 @@ def test_a_conformer_ts_far_below_the_top_is_not_the_strings_barrier(monkeypatch
     assert info["down"] == "another conformer of the start" and info["ts_kcal"] < 1.5
 
 
+def test_a_high_top_with_no_bond_changed_is_not_searched(monkeypatch):
+    # The Ugi at g-xTB (2026-12-16): a top 71 kcal/mol up with every bond as at the start, its TS a methyl rotor
+    from types import SimpleNamespace
+
+    import mepd.compute as compute
+    from mepd.chain import Chain
+    from mepd.pathminimizers.segsm import SEGSM, _NoDescent
+
+    def no_search(*a, **k):
+        raise AssertionError("no TS search from a strained top")
+
+    monkeypatch.setattr(compute, "find_ts", no_search)
+    a = _ethane(0.0, e=-1.0)
+    s = SEGSM(initial_chain=Chain.model_validate({"nodes": [a, a]}), engine=None,
+              parameters=SimpleNamespace(nnodes=30), drive={"break": [[0, 1]], "add": []})
+    strained = [a, *[_ethane(4.0 * k, e=-1.0 + 0.012 * min(k, 10 - k)) for k in range(1, 9)]]   # top 38 kcal/mol
+    with pytest.raises(_NoDescent, match="no bond has changed"):
+        s._descend(strained)
+
+
 def test_descent_that_does_not_lead_back_falls_back_to_molecularGSM(monkeypatch):
     from types import SimpleNamespace
 

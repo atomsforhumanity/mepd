@@ -376,6 +376,14 @@ class SEGSM(GSM):
         top = max(range(1, len(e)), key=e.__getitem__)
         if not at_top and top == len(e) - 1:
             raise _NoDescent("the string rises to its last node: no top to go down from")
+        if (e[top] - e[0]) * KCAL > BUMP_KCAL and same_molecule(nodes[-1], start):
+            # No bond has changed by the string's tip, yet its top is higher than any conformer barrier: strain on
+            # the approach (fragments pushed into each other), not a barrier, and a TS search from it ends on a rotor
+            # or a conformer change of the start (the 4-component Ugi at g-xTB, 2026-12-16: a top 71 kcal/mol up, 8
+            # negative Hessian eigenvalues, its TS a methyl rotor; the search and IRC cost about 2 minutes). A lower
+            # top can be a real conformer bump on the way, which the descent keeps as a step.
+            raise _NoDescent(f"no bond has changed by the string's tip and its top ({(e[top] - e[0]) * KCAL:.1f} "
+                             "kcal/mol) is above any conformer barrier: not a reaction's barrier")
         if dx is None:
             steps = _mw_steps(nodes[:top + 1])
             dx = float(np.median(steps)) if steps else None
@@ -876,6 +884,7 @@ WINDOW_NODES = 50      # nodes per molecularGSM run of a longer string (memory p
 IRC_STALL_KCAL = 1.0  # an IRC side that ends less than this below its TS has stopped short: taken again at dx 0.1
 KEEP_NODES = 240       # nodes of a longer string kept in mepd: the ends, the peak and its neighbours, the rest by length
 FLAT_KCAL = 0.5        # a window molecularGSM called dissociative that rose less than this: the string ends there
+BUMP_KCAL = 25.0       # a top this high above the start, with no bond changed by the tip, is strain, not a conformer bump
 TOP_DROP_KCAL = 5.0    # a string whose tip is this far below its highest node has crossed its barrier
 ROOM_PAST_TOP = 5      # nodes added to a window that crossed its barrier with no room left, when it is run again
 RETRIES_PAST_TOP = 3
