@@ -794,3 +794,34 @@ def test_a_descent_records_how_near_its_top_was_to_the_ts():
     out = _top_vs_ts(moved, SimpleNamespace(coords=g), eng)
     assert 0 < out["top_ts_rmsd_A"] < 0.3 * 0.53 and out["top_fmax_eV_A"] == 0.0
     assert _top_vs_ts(SimpleNamespace(coords=None), SimpleNamespace(coords=g), None) == {}
+
+
+def test_a_step_off_the_string_is_kept_and_the_pair_split_around_it_nearest_ends_matched(monkeypatch):
+    """The top's TS + IRC joined two other minima: SE-GSM keeps that step (with its TS) and splits the pair at its
+    ends, matched to the pair's ends by distance (here given the wrong way round: it is turned)."""
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    import mepd.compare
+    from mepd.nodes.node import StructureNode
+    from mepd.pathminimizers import segsm
+    from qcdata import Structure
+
+    def node(z, e):
+        n = StructureNode(structure=Structure(symbols=["H", "C", "N"],
+                                              geometry=np.array([[0, 0, z], [0, 0, 0], [0, 0, 2.2]])))
+        n._cached_energy = e
+        return n
+
+    start, end = node(-2.0, -1.0), node(6.0, -1.1)
+    near_end, ts, near_start = node(5.0, -0.9), node(2.0, -0.8), node(-2.5, -0.95)
+    monkeypatch.setattr(mepd.compare, "same_molecule", lambda a, b: False)
+    p = segsm.SEGSMPath.__new__(segsm.SEGSMPath)
+    p.initial_chain = SimpleNamespace(parameters=None, nodes=[start, end])
+    p.segsm_record, p._chain = {}, (lambda nodes: SimpleNamespace(nodes=list(nodes)))
+    s = SimpleNamespace(off_path=([near_end, ts, near_start], 1), search_converged=True)
+    res = p._split_around(s, start, start, end)
+    assert not res.is_elem_step and p.split_points == [near_start, near_end]
+    done = segsm._DONE[segsm._key(near_start, near_end)]
+    assert done["path"][0] is near_start and done["ts"] is ts
